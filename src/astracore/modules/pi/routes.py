@@ -983,7 +983,8 @@ def _first_build_md(k: Optional[dict]) -> list:
             + (" (includes an estimate: no cached market price for some)" if c.get("estimated_cc") else ""),
             f"- Command center upgrades (wallet, in game): {fmt.isk(c['upgrades'])}",
             f"- Structures (wallet, in game): {fmt.isk(c['structures'])}",
-            f"- Optional factory starter stock (market): {fmt.isk(c['supplies'])}", ""]
+            f"- Optional factory starter stock (quoted goods and delivery): {fmt.isk(c.get('supplies_landed', c['supplies']))}",
+            k.get("purchase_note", ""), ""]
     out += ["### 1 · Buy on the market", ""]
     if k["command_centers"]:
         out += ["| Item | Qty | Where | Each | Goods | Hauling | Landed |", "|---|---|---|---|---|---|---|"]
@@ -1001,7 +1002,7 @@ def _first_build_md(k: Optional[dict]) -> list:
         out += [f"### Optional · Factory starter stock ({fmt.num(k['supply_days'], 1)} days of inputs)", "",
                 "| Item | Qty | Where | Goods | Hauling | Landed | For |", "|---|---|---|---|---|---|---|"]
         out += [f"| {x['item']} | {fmt.num(x['qty'])} | {_where_md(x) if x['where'] else '–'} "
-                f"| {fmt.isk(x['isk']) if x['where'] else '–'} | {_haul_md(x) if x['where'] else '–'} "
+                f"| {('Included in combined quote' if x.get('combined_quote') else fmt.isk(x['isk'])) if x['where'] else '–'} | {_haul_md(x) if x['where'] else '–'} "
                 f"| {fmt.isk(x.get('landed_isk', x['isk'])) if x['where'] else '–'} | {', '.join(x['for'])} |"
                 for x in k["supplies"]]
         out += ["", "Multibuy list:", "", "```", k["supplies_multibuy"], "```", "",
@@ -1025,8 +1026,8 @@ def _first_build_md(k: Optional[dict]) -> list:
             out.append(f"- {(c['provider'] + ' courier') if c.get('provider') else 'Courier'} {c['from']} → {c['to']}{what}: {fmt.m3(c['m3'])}, collateral "
                        f"{fmt.isk(c['collateral'])},{extra} fee {fmt.isk(c['fee'])}{split}{carry}.{diy}{approx}")
         if hl.get("self_haul"):
-            out.append(f"- From {' and '.join(hl['self_haul'])}: no courier route to your drop-off is known, "
-                       "so you haul it yourself and the hauling isn't priced.")
+            out.append(f"- From {' and '.join(hl['self_haul'])}: own hauling; "
+                       "journey time, fuel and loss risk are not priced.")
         out.append("")
     out += ["### 2 · Upgrade and build, per character and planet", "",
             "Follow each character's pickup route; costs are EVE's standard planetary prices.", ""]
@@ -1151,24 +1152,26 @@ async def export_shopping(request: Request):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["section", "item", "qty", "where", "unit_isk", "isk", "estimated", "for",
-                "haul_isk", "landed_isk", "hauling", "pickup"])
+                "haul_isk", "landed_isk", "hauling", "pickup", "quote_basis"])
 
     def haul(x):
-        return [x.get("haul_isk", ""), x.get("landed_isk", ""), x.get("haul_note") or "",
-                (x.get("pickup") or {}).get("text", "")]
+        return ["" if x.get("combined_quote") else x.get("haul_isk", ""),
+                x.get("landed_isk", ""), x.get("haul_note") or "",
+                (x.get("pickup") or {}).get("text", ""),
+                "saved plan unit quote" if x.get("plan_quote") else "current cached quote"]
     for c in k.get("command_centers", []):
         w.writerow(["command_center", c["name"], c["qty"], c["where"], c["unit_isk"], c["isk"],
                     int(bool(c["estimated"])), ""] + haul(c))
     for x in k.get("supplies", []):
         priced = bool(x["where"])
         w.writerow(["starter_stock", x["item"], x["qty"], x["where"] or "", x["unit_isk"] if priced else "",
-                    x["isk"] if priced else "", "", "; ".join(x["for"])] + (haul(x) if priced else ["", "", "", ""]))
+                    ("" if x.get("combined_quote") else x["isk"]) if priced else "", "", "; ".join(x["for"])] + (haul(x) if priced else ["", "", "", "", ""]))
     if k.get("todo"):
         costs = k["costs"]
         w.writerow(["in_game", "Command center upgrades", "", "Planetary interface", "", costs["upgrades"], "", "",
-                    "", "", "", ""])
+                    "", "", "", "", ""])
         w.writerow(["in_game", "Structures", "", "Planetary interface", "", costs["structures"], "", "",
-                    "", "", "", ""])
+                    "", "", "", "", ""])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="astracore-pi-shopping.csv"'})
 

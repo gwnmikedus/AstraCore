@@ -74,7 +74,7 @@ CHARS = [
 
 
 def _build(pi, plan=PLAN, local=False, books=CC_BOOKS, settings=None, **kw):
-    return checklist.build(pi, plan, CHARS, books, _templates(), settings or {"cycle_days": 2}, local,
+    return checklist.build(pi, plan, CHARS, books, _templates(), {"use_self_haul": False, **(settings or {"cycle_days": 2})}, local,
                            {99: {"name": "Old Rock", "system": "FAR"}}, **kw)
 
 
@@ -242,7 +242,7 @@ def test_plan_md_export_includes_the_first_build_checklist(browser, eve, pi, mon
     assert "| Barren Command Center | 2 | Jita 4-4 |" in md
     assert "```\nBiofuels\t1920\nPrecious Metals\t1920\n```" in md          # optional starter stock (2 days)
     assert "Estimated startup cost" in md and "Command center upgrades (wallet, in game)" in md
-    assert "Structures (wallet, in game)" in md and "Optional factory starter stock (market)" in md
+    assert "Structures (wallet, in game)" in md and "Optional factory starter stock (quoted goods and delivery)" in md
     assert "#### Exporter" in md and "**Fits**" in md
     assert "    1. Fly to HUB with a Barren Command Center" in md           # per-character steps, route order
     assert md.index("**Planet 11**") < md.index("**Planet 21**")

@@ -108,7 +108,7 @@
 {% endif %}
 
 {% macro buy_where(x) -%}
-  {{ x.where }}{% if x.pickup %}<br><span class="muted">{{ x.pickup.text }}</span>{% endif %}
+  {{ x.where }}<br><span class="muted">{{ "Saved plan quote" if x.plan_quote else "Current cached quote" }}</span>{% if x.pickup %}<br><span class="muted">{{ x.pickup.text }}</span>{% endif %}
   {%- if x.short %}<br><span class="warn">only {{ (x.qty - x.short)|num }} listed in the cached price levels</span>{% endif %}
 {%- endmacro %}
 {% macro haul_cell(x) -%}
@@ -133,9 +133,10 @@
     <div class="card"><div class="v">{{ k.costs.total|isk }}</div><div class="l">estimated startup cost, without starter stock{% if k.costs.hauling %} · incl. {{ k.costs.hauling|isk }} courier{% endif %}</div></div>
     <div class="card"><div class="v">{{ k.costs.command_centers|isk }}</div><div class="l">{{ k.cc_qty }} command center{{ 's' if k.cc_qty != 1 }} (market){% if k.costs.estimated_cc %} · estimate{% endif %}</div></div>
     <div class="card"><div class="v">{{ (k.costs.upgrades + k.costs.structures)|isk }}</div><div class="l">upgrades + structures (wallet, in game)</div></div>
-    <div class="card"><div class="v">{{ k.costs.supplies|isk }}</div><div class="l">optional factory starter stock</div></div>
+    <div class="card"><div class="v">{{ k.costs.supplies_landed|isk }}</div><div class="l">optional factory starter stock, with priced delivery</div></div>
   </div>
 
+  <p class="muted">{{ k.purchase_note }}</p>
   <div class="first-build-buy">
     <div>
       <b>1 · Buy on the market</b>
@@ -162,7 +163,7 @@
       <div class="scroll"><table><caption>Factory starter stock to buy</caption><thead><tr><th>Item</th><th>Qty</th><th>Where</th><th>Goods</th><th>Hauling</th><th>Landed</th></tr></thead><tbody>
       {% for s in k.supplies %}
       <tr><td>{{ eve_img(s.item, 16) }}{{ s.item }}<br><span class="muted">for {{ s['for']|join(', ') }}</span></td><td>{{ s.qty|num }}</td>
-        <td>{{ buy_where(s) if s.where else '–' }}</td><td>{{ s.isk|isk if s.where else '–' }}</td>
+        <td>{{ buy_where(s) if s.where else '–' }}</td><td>{% if s.combined_quote %}Included in combined quote{% else %}{{ s.isk|isk if s.where else '–' }}{% endif %}</td>
         <td>{{ haul_cell(s) if s.where else '–' }}</td><td>{{ s.landed_isk|isk if s.where else '–' }}</td></tr>
       {% endfor %}</tbody></table></div>
       <textarea class="paste" readonly aria-label="Multibuy list: factory starter stock">{{ k.supplies_multibuy }}</textarea>
@@ -187,7 +188,7 @@
           ({{ c.self_haul_trips }} trip{{ 's' if c.self_haul_trips != 1 }} of ≈ 60,000 m³) flying it yourself may be cheaper; AstraCore doesn’t price that trip or its risk.{% endif %}
         {% if c.approx %}<span class="warn">Approximation:</span> the courier’s tariff lists {{ c.to }} → {{ c.from }} only; the same rate is assumed this way. {% if c.provider_site %}Check it on {{ external_link(c.provider_site, c.provider) }}{% else %}Check it with the courier{% endif %} before you contract.{% endif %}</li>
     {% endfor %}
-    {% if hl.self_haul %}<li>From {{ hl.self_haul|join(' and ') }}: no courier route to your drop-off is known, so you haul it yourself and the hauling isn’t priced.</li>{% endif %}
+    {% if hl.self_haul %}<li>From {{ hl.self_haul|join(' and ') }}: own hauling; journey time, fuel and loss risk are not priced.</li>{% endif %}
     </ul>
   </div>
   {% endif %}
@@ -285,19 +286,25 @@
 {% set rb = restock_buy %}
 <div class="box" id="input-purchases">
   <h5>{{ icon('wallet') }} Inputs to buy for each restock</h5>
-  <p class="muted compact-copy">Your plan runs factories on bought inputs. Every {{ rb.cycle_days|num(1) }} days, buy this
-    and bring it to {{ rb.dropoff }}: ≈ {{ rb.landed|isk }} per round{% if rb.hauling %}, {{ rb.hauling|isk }} of it courier{% endif %}.
-    {% if rb.capital_isk %}About {{ rb.capital_isk|isk }} stays tied up in inputs until the products are sold{% if rb.budget_isk %} (your budget: {{ rb.budget_isk|isk }}){% endif %}.{% endif %}</p>
+  <p class="muted compact-copy">Every {{ rb.cycle_days|num(1) }} days, bring these inputs to {{ rb.dropoff }}.
+    Purchase and delivery allowance: ≈ {{ rb.landed|isk }} per round{% if rb.hauling %}, including {{ rb.hauling|isk }} of recorded or quoted freight{% endif %}.
+    {% if rb.combined_quotes %}Some older source quotes combine goods and freight without recording their split.{% endif %}
+    {% if rb.capital_isk %}Saved plan working capital: {{ rb.capital_isk|isk }}{% if rb.budget_isk %} (budget: {{ rb.budget_isk|isk }}){% endif %}.{% endif %}</p>
+  <p class="muted">Recorded sources keep the saved plan’s source mix and unit costs, scaled to this round; they are not current orders or courier contracts.
+    {% if rb.legacy_fallback %}<span class="warn">Some older inputs have no recorded source: those rows use current cached quotes under the saved settings. Recalculate before relying on their effect on profit or working capital.</span>{% endif %}
+    {% if rb.transport_unknown %}<span class="warn">This older plan does not record a delivery choice. Confirm transport; no mandatory courier is assumed.</span>{% endif %}
+    Customs are separate from the purchase quotes{% if rb.customs_per_day %}: the plan already counts ≈ {{ rb.customs_per_day|isk }}/day for imports and exports{% endif %}.
+    Own-trip time, fuel and loss risk are not priced. Historical plan income and capital have not been recalculated here.</p>
   <div class="scroll"><table><caption>Inputs to buy per restock round</caption><thead><tr><th>Item</th><th>Qty</th><th>Where</th><th>Goods</th><th>Hauling</th><th>Landed</th></tr></thead><tbody>
   {% for s in rb.rows %}
   <tr><td>{{ eve_img(s.item, 16) }}{{ s.item }}</td><td>{{ s.qty|num }}</td>
-    <td>{{ buy_where(s) if s.where else '–' }}</td><td>{{ s.isk|isk if s.where else '–' }}</td>
+    <td>{{ buy_where(s) if s.where else '–' }}</td><td>{% if s.combined_quote %}Included in combined quote{% else %}{{ s.isk|isk if s.where else '–' }}{% endif %}</td>
     <td>{{ haul_cell(s) if s.where else '–' }}</td><td>{{ s.landed_isk|isk if s.where else '–' }}</td></tr>
   {% endfor %}</tbody></table></div>
   <textarea class="paste" readonly aria-label="Multibuy list: inputs per restock round">{{ rb.multibuy }}</textarea>
   <button class="copy outline" data-copy="{{ rb.multibuy }}">{{ icon('copy') }} Copy multibuy list</button>
-  <p class="muted">Prices are the cached order books; AstraCore never buys or places orders for you. Check the price in
-    game before you buy.{% if rb.unpriced %} No seller cached for {{ rb.unpriced|join(', ') }}.{% endif %}</p>
+  <p class="muted">Saved-plan rows retain their recorded unit quotes; current cached prices apply only to fallback rows.
+    AstraCore never buys or places orders for you. Check current prices and delivery in game before you buy.{% if rb.unpriced %} No seller cached for {{ rb.unpriced|join(', ') }}.{% endif %}</p>
 </div>
 {% endif %}
 

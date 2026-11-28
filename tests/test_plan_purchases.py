@@ -146,6 +146,7 @@ def test_real_shopping_exports_keep_split_source_quantities_and_unknown_componen
     assert all(row['quote_basis'] == 'saved plan unit quote' for row in rows)
     md = c.get(f'/pi/export/plan.md?plan={rid}').text
     assert 'Biofuels\t1920' in md
+    assert 'no courier route to your drop-off is known' not in md
     if mode == 'legacy':
         assert len(rows) == 1 and rows[0]['isk'] == rows[0]['haul_isk'] == ''
         assert rows[0]['landed_isk'] == '1152000'

@@ -997,8 +997,8 @@ def _first_build_md(k: Optional[dict]) -> list:
             out.append(f"- {(c['provider'] + ' courier') if c.get('provider') else 'Courier'} {c['from']} → {c['to']}{what}: {fmt.m3(c['m3'])}, collateral "
                        f"{fmt.isk(c['collateral'])},{extra} fee {fmt.isk(c['fee'])}{split}{carry}.{diy}{approx}")
         if hl.get("self_haul"):
-            out.append(f"- From {' and '.join(hl['self_haul'])}: no courier route to your drop-off is known, "
-                       "so you haul it yourself and the hauling isn't priced.")
+            out.append(f"- From {' and '.join(hl['self_haul'])}: own hauling; "
+                       "journey time, fuel and loss risk are not priced.")
         out.append("")
     out += ["### 2 · Upgrade and build, per character and planet", "",
             "Follow each character's pickup route; costs are EVE's standard planetary prices.", ""]

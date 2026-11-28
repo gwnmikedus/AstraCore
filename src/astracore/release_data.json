@@ -1,6 +1,72 @@
 {
-  "current_version": "0.5.0",
+  "current_version": "0.6.0",
   "releases": [
+    {
+      "version": "0.6.0",
+      "date": "2026-11-28",
+      "title": "Fewer screens, feedback right where you are, and a faster AstraCore",
+      "changes": [
+        "Tell us what you think without leaving the page: a new Feedback button on every page while you're signed in takes one line (confusing, idea or bug) and can point at the part of the page you mean. It stays private; only the maintainer reads it. The plan result and Operate also ask \"Was this clear?\" with 👍/👎.",
+        "Fewer places to look. The top bar now has four: Plan, Operate, Characters and Community; the AstraCore logo takes you Home. Area and Settings moved inside Plan (Settings is now Plan assumptions), and old links and bookmarks still work.",
+        "Home is a short summary that tells you how many things need you and hands you to Operate. Community is three tabs: Roadmap, Your feedback and About & credits.",
+        "The guided Plan setup is easier to get through: Continue always says why it's waiting, a missing courier route no longer blocks the first question, the first question fits on a phone screen, and the finished plan shows progress while it's worked out and is shorter to scroll.",
+        "When your corporation or alliance moves, AstraCore follows: Area shows your new space even for characters whose EVE login expired and suggests a fresh selection. If your active plan uses systems outside your area, Operate and Home ask you to replan.",
+        "Operate and Home always describe your active plan; trying other answers in the wizard no longer changes them until you save. The Advanced planner can save a plan and make it active, and saved plans you don't need can be deleted.",
+        "Plans price couriers with Humpback Whale Logistic now that VOC Hauling has stopped, and a new Couriers page lists the services and rates AstraCore uses. The local market follows the home regions instead of Delve.",
+        "Fairer numbers: a wider answer never shows less ISK than a narrower one, sell orders are only valued where recent trades show they sell, and \"How you get paid\" explains how batch payouts relate to the plan's ISK/day.",
+        "Faster pages: they're compressed, icons come from one cached file, the home film only downloads when it plays, and Plan and Operate open straight away while newer market prices load in the background.",
+        "A calmer, more consistent look: tool pages start with a slim title so the work sits higher on the screen, pages use consistent widths, Characters uses the full width, small grey text is easier to read, and moving between pages fades softly instead of flashing.",
+        "The landing page is shorter and moves clearly between sections, with hand-drawn space scenes on every screen size.",
+        "AstraCore is open to every EVE pilot; the admin can switch invite limits back on. Character, corporation and alliance names keep EVE's exact case.",
+        "For the curious: the theme switch warns about a flashbang again, and AstraCore hides 15 easter eggs. Find three to open your capsuleer's logbook."
+      ],
+      "limitations": [
+        "Feedback notes are private and never published automatically. When one becomes a public GitHub issue, the maintainer rewrites it first.",
+        "Settings is now called Plan assumptions and lives under Plan; the old Area and Settings links redirect there.",
+        "After an alliance move, check the suggested area before you replan: the old selection is replaced."
+      ],
+      "technical": [
+        "Area and Settings are Plan sub-views (/pi/plan/area, /pi/plan/assumptions) with 301s from /pi/area and /pi/settings; the PI sub-nav is gone and the menu holds only what the header lacks.",
+        "Quick notes live in a new community_notes table (migration v11, additive); context is scrubbed server-side and promotion reuses the preview and consent flow.",
+        "Corporation and alliance refresh through the public /characters/affiliation/ endpoint for every character; selections reset when the area's sources change.",
+        "Pages are gzip-compressed (not the event stream), icons come from one hashed SVG sprite, market and courier refreshes run in the background, the wizard and Advanced planner scripts moved to static/js, head scripts are deferred and same-origin page transitions use view transitions.",
+        "CSS gained a type scale, named z-index layers and three layout widths; dead selectors were removed."
+      ],
+      "references": [
+        {
+          "label": "Feedback where you are (#301)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/301"
+        },
+        {
+          "label": "Fewer screens (#312–#316)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/312"
+        },
+        {
+          "label": "Wizard flow (#300)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/300"
+        },
+        {
+          "label": "Following an alliance move (#298)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/298"
+        },
+        {
+          "label": "Speed (#303, #304)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/303"
+        },
+        {
+          "label": "Design consistency (#317–#319)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/318"
+        },
+        {
+          "label": "Couriers (#263)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/263"
+        },
+        {
+          "label": "Issues completed in this release",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues?q=is%3Aissue+label%3Astatus%3Areleased"
+        }
+      ]
+    },
     {
       "version": "0.5.0",
       "date": "2026-10-21",

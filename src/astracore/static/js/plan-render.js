@@ -372,6 +372,24 @@ function renderSelling(res) {
 // Can the output actually be sold there? Visible buyers, recent trades and real proceeds per product.
 const DEMAND_STATUS = {ok: ['ok', 'Enough buyers'], thin: ['warn', 'Thin market'], short: ['bad', 'Not enough buyers'],
                        slow: ['warn', 'Slow to sell'], unknown: ['muted', 'Little evidence']};
+// Small figures for the demand table (#369): a share bar, a day-count strip and price levels walked.
+// Drawn as SVG: sizes are attributes, because the page's CSP blocks inline style attributes.
+function meterHTML(fraction, tone, title) {
+  const w = Math.max(2, Math.min(100, fraction * 100));
+  return `<svg class="meter ${tone}" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="${esc(title)}"><title>${esc(title)}</title>` +
+    `<rect class="track" width="100" height="6"/><rect class="fill" width="${w.toFixed(1)}" height="6"/></svg>`;
+}
+function segmentsHTML(days, window, n = 10) {
+  const on = window ? Math.round(days / window * n) : 0;
+  return `<span class="segments" aria-hidden="true">${Array.from({length: n}, (_, i) => `<i${i < on ? ' class="on"' : ''}></i>`).join('')}</span>`;
+}
+function levelsHTML(levels) {
+  if (!(levels > 1)) return '';
+  const k = Math.min(levels, 5);
+  const bars = Array.from({length: k}, (_, i) => { const h = 12 - i * (7 / k); return `<rect x="${i * 4}" y="${(12 - h).toFixed(1)}" width="3" height="${h.toFixed(1)}"/>`; }).join('');
+  return ` <svg class="levels" viewBox="0 0 ${k * 4 - 1} 12" width="${k * 4 - 1}" height="12" role="img" aria-label="${levels} price levels">` +
+    `<title>Selling the whole batch walks ${levels} price levels down the order book</title>${bars}</svg>`;
+}
 function renderDemand(d) {
   if (!d || !d.rows || !d.rows.length) return '';
   const lo = Math.round(d.capture[0] * 100), hi = Math.round(d.capture[1] * 100);
@@ -388,16 +406,24 @@ function renderDemand(d) {
          dropped.map(r => `<li>Dropped ${esc(r.item)}${r.reason ? `: ${esc(r.reason)}` : ''}.</li>`).join('') +
          `</ul><p class="muted">"Counted at" is what one batch really earns per shipping cycle: what the visible buyers pay, or the share of slow sell orders that sells in time. The batch totals above use these values.</p></details>`;
   }
-  h += `<div class="scroll"><table class="demand"><thead><tr><th>Product</th><th>Sold via</th><th>Output / day</th><th>Per batch</th>
-    <th>Visible buyers</th><th>Traded / day</th><th>Selling the batch</th><th>Assessment</th></tr></thead><tbody>`;
+  h += `<div class="scroll"><table class="demand demand-charts"><thead><tr><th>Product</th><th>Per batch</th>
+    <th>Your share of daily trade</th><th>Trading days</th><th>Selling the batch</th><th>Status</th></tr></thead><tbody>`;
   for (const r of d.rows) {
     const regional = r.location_unverified || r.channel === 'local_buy' || r.market === 'home';
     const [cls, label] = regional ? ['warn', 'Buyer location unverified'] : r.book_missing ? ['muted', 'Not checked'] : DEMAND_STATUS[r.status] || DEMAND_STATUS.unknown;
     const advice = String(r.advice || '').replace(LEGACY_CAVEAT, '');
     const hs = r.history;
-    const traded = hs && hs.days
-      ? `${num(hs.avg_volume)}<br><span class="muted">${hs.days}/${hs.window} days with trades${Number.isFinite(r.volume_share) ? ` · plan = ${AC.pct(r.volume_share * 100, 0)}` : ''}</span>`
+    // Share of what the market trades a day: a bar, so "buyers may not refill" is visible at a glance.
+    const share = Number.isFinite(r.volume_share) ? r.volume_share : null;
+    const shareCell = hs && hs.days
+      ? `${share != null ? meterHTML(share, share > 0.5 ? 'bad' : share > 0.25 ? 'warn' : 'ok',
+          `Plan output ${num(r.per_day)}/day against ${num(hs.avg_volume)} traded/day`) : ''}
+        <span class="muted text-xs">${num(r.per_day)} of ${num(hs.avg_volume)} / day${share != null ? ` · plan = ${AC.pct(share * 100, 0)}` : ''}</span>`
       : '<span class="muted">no history</span>';
+    // How many days of the window had any trade: a row of segments, filled in proportion (not which days).
+    const daysCell = hs && hs.days
+      ? `${segmentsHTML(hs.days, hs.window)}<span class="muted text-xs">${hs.days}/${hs.window} days with trades</span>`
+      : '<span class="muted">–</span>';
     let sale = '<span class="muted">Buyback</span>';
     if (r.book_missing) {
       sale = '<span class="muted">order book not loaded</span>';
@@ -405,18 +431,18 @@ function renderDemand(d) {
       sale = '<span class="bad">only minimum-volume buy orders</span>';
     } else if (r.immediate) {
       const im = r.immediate;
-      sale = !im.filled ? '<span class="bad">no visible buyers</span>' : `≈ ${num(im.avg_net, 2)} net / unit<br><span class="muted">${im.short ? `fills ${num(im.filled)} of ${num(r.qty)}` : `fills all`} · ${im.levels} price level${im.levels === 1 ? '' : 's'}${im.avg_net < im.quoted_net ? ` · quoted ${num(im.quoted_net, 2)}` : ''}</span>`;
+      sale = !im.filled ? '<span class="bad">no visible buyers</span>'
+        : `≈ ${num(im.avg_net, 2)} net / unit${levelsHTML(im.levels)}<br><span class="muted text-xs">${im.short ? `fills ${num(im.filled)} of ${num(r.qty)}` : 'fills all'}` +
+          `${im.avg_net < im.quoted_net ? ` · quoted ${num(im.quoted_net, 2)}` : ''}${r.side !== 'sell' && !r.book_missing ? ` · ${num(r.visible_units)} visible` : ''}</span>`;
     } else if (r.side === 'sell') {
       sale = r.horizon_days ? `est. ${num(r.horizon_days[0], 1)}–${num(r.horizon_days[1], 1)} days` : '<span class="muted">no estimate</span>';
-      if (Number.isFinite(r.price_uncertainty_pct)) sale += `<br><span class="muted">price moved ±${AC.pct(r.price_uncertainty_pct)}</span>`;
+      if (Number.isFinite(r.price_uncertainty_pct)) sale += `<br><span class="muted text-xs">price moved ±${AC.pct(r.price_uncertainty_pct)}</span>`;
     }
-
-    h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td>
-      <td>${esc(r.market_label)}${r.hold ? '<br><span class="muted">held for a later batch</span>' : ''}</td>
-      <td>${num(r.per_day)}</td><td>${num(r.qty)}</td>
-      <td>${r.side === 'sell' ? '<span class="muted">n/a (sell orders)</span>' : r.book_missing ? '<span class="muted">not loaded</span>' : `${num(r.visible_units)}<br><span class="muted">${r.visible_levels} price level${r.visible_levels === 1 ? '' : 's'}</span>`}</td>
-      <td>${traded}</td><td>${sale}</td>
-      <td>${regional ? estTag(label, 'Home-market sale: see Assumptions') : `<span class="${cls}">${esc(label)}</span>`}${advice ? `<br><span class="muted text-xs">${esc(advice)}</span>` : ''}</td></tr>`;
+    const status = regional ? estTag(label, 'Home-market sale: see Assumptions') : `<span class="status-pill ${cls}">${esc(label)}</span>`;
+    h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span>
+        <br><span class="muted text-xs">${esc(regional ? String(r.market_label || '').replace(/\s*\(.*\)$/, '') : r.market_label)}${r.hold ? ' · held for a later batch' : ''}</span></td>
+      <td>${num(r.qty)}</td><td class="demand-viz">${shareCell}</td><td class="demand-viz">${daysCell}</td><td>${sale}</td>
+      <td>${status}${advice ? `<details class="demand-why"><summary class="muted text-xs">Why</summary><p class="muted text-xs">${esc(advice)}</p></details>` : ''}</td></tr>`;
   }
   return h + `</tbody></table></div>`;
 }

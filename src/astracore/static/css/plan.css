@@ -87,3 +87,20 @@
 .template-credit { margin: 0 0 var(--space-1); }
 .page-guide .g-head .adv-links { margin: var(--space-3) 0 0; }
 .page-guide .g-head .adv-links .adv { margin: 0; }
+
+/* Market demand as figures (#369) */
+.demand-charts td { vertical-align: top; }
+.demand-charts .demand-viz { min-width: 140px; }
+.demand-charts .demand-viz > .text-xs { display: block; margin-top: 4px; }
+.meter { display: block; width: 100%; height: 6px; }
+.meter .track { fill: var(--line); }
+.meter .fill { fill: var(--tone, var(--ink-muted)); }
+.meter.ok { --tone: var(--status-ok); } .meter.warn { --tone: var(--status-warn); } .meter.bad { --tone: var(--status-danger); }
+.segments { display: flex; gap: 2px; }
+.segments i { flex: 1; height: 6px; background: var(--line); }
+.segments i.on { background: var(--ink-muted); }
+.levels { vertical-align: -1px; margin-left: 4px; fill: var(--status-warn); }
+.status-pill { display: inline-block; padding: 0 6px; border: 1px solid currentColor; font-size: var(--fs-xs); line-height: 18px; white-space: nowrap; }
+.demand-why { margin: 4px 0 0; }
+.demand-why summary { min-height: 0; }
+.demand-why p { margin: 4px 0 0; max-width: 32ch; }

@@ -250,3 +250,18 @@ test('a character whose colonies share one upkeep rhythm says it once', () => {
   assert.equal(context.sharedUpkeep([]), null);
   assert.equal(context.upkeepLine(miner(2)), 'visit every 2 days · 100 m³ buffer');
 });
+
+// Market demand as figures (#369): a share bar, a day-count strip, price levels walked and the reason behind a disclosure.
+test('market demand rows draw the share, trading days and price levels as figures', () => {
+  const html = demandRow({side: 'buy', status: 'thin', volume_share: 0.55, history: {days: 14, window: 30, avg_volume: 50550},
+    per_day: 27565, qty: 192956, visible_units: 984579, advice: 'Buyers may not refill fast enough.',
+    immediate: {filled: 192956, short: 0, avg_net: 480, quoted_net: 575, levels: 3}});
+  assert.match(html, /<svg class="meter bad"[^>]*role="img" aria-label="Plan output 27,565\/day against 50,550 traded\/day">.*<rect class="fill" width="55\.0" height="6"\/><\/svg>/);
+  assert.doesNotMatch(html, /style="/);   // the CSP blocks inline style attributes
+  assert.equal((html.match(/<i class="on"><\/i>/g) || []).length, 5);    // 14 of 30 days → 5 of 10 segments
+  assert.match(html, /14\/30 days with trades/);
+  assert.match(html, /class="levels"[^>]*aria-label="3 price levels"/);
+  assert.match(html, /<span class="status-pill warn">Thin market<\/span>/);
+  assert.match(html, /<details class="demand-why"><summary[^>]*>Why<\/summary><p[^>]*>Buyers may not refill fast enough\.<\/p><\/details>/);
+  assert.doesNotMatch(demandRow({side: 'buy', immediate: {filled: 70, short: 0, avg_net: 1, quoted_net: 1, levels: 1}}), /class="levels"/);
+});

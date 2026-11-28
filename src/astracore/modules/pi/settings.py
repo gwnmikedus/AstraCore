@@ -34,6 +34,7 @@ class Settings:
     """Everything the planner can be tuned with. Persisted as JSON in the DB."""
 
     # --- Space (step 2) ----------------------------------------------------------
+    auto_area: bool = False                     # compare nearby areas instead of manual constellations
     extra_area: str = ""                         # extra names (region/constellation/system)
     selected_constellations: List[int] = field(default_factory=list)
     hub_system: str = ""                         # drop-off / hub; empty = auto (prefers a courier pickup)

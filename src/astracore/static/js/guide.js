@@ -119,6 +119,7 @@ STEPS.find(s => s.id === 'sell').intro = 'Each product goes to whichever enabled
 // ---- state ----------------------------------------------------------------------------------
 // `st` is what the cards are planned with. Only an answer the user picked (or saw pre-selected) is saved.
 const st = {...S};
+if (!(S.answered || []).includes('area') && !S.selected_constellations?.length) st.auto_area = true;
 if (Array.isArray(st.product_blacklist)) st.product_blacklist = st.product_blacklist.join(', ');
 const answered = new Set(S.answered || []);
 const saved = {...st};     // what the server has: an answer left without Continue falls back to this
@@ -409,7 +410,7 @@ function setHint(text) {
 // That's a Selling question: it never blocks the earlier steps. Their comparisons assume the pilot's own trip
 // (and say so), and Selling, where it's the only way left, is where it's chosen and saved.
 function needsOwnTrip() {
-  return !!st.selected_constellations?.length && !SELL_COVERAGE.local && !SELL_COVERAGE.courier && !SELL_COVERAGE.trade_hub && !st.use_self_haul;
+  return !st.auto_area && !!st.selected_constellations?.length && !SELL_COVERAGE.local && !SELL_COVERAGE.courier && !SELL_COVERAGE.trade_hub && !st.use_self_haul;
 }
 function compareBase() { return needsOwnTrip() ? {...st, ...SELL.self} : {...st}; }
 function ownTripNoteHTML(step) {
@@ -424,7 +425,7 @@ function stepOptions(step) {
   let options = step.options.filter(o => !o.isCustom);
   if (step.id === 'sell') {
     step.allOptions ||= [...options];
-    options = step.allOptions.filter(o => o.id === 'self' ||
+    options = step.allOptions.filter(o => st.auto_area || o.id === 'self' ||
       (o.id === 'nohaul' ? SELL_COVERAGE.local : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
     if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier)
       options = options.map(o => o.id === 'courier' ? {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'} : o);
@@ -562,6 +563,7 @@ async function load(step) {
      onEvent: event => {
        if (my !== seq) return;
        if (event.queue) setHint(queueText(event.queue));
+       if (event.area_progress) setHint(`Comparing nearby areas: ${event.area_progress.completed} of ${event.area_progress.total} for this answer…`);
        if (event.card) { cards[event.card.id] = event.card; results[step.id] = cards; paint(step); }
      }});
   if (my !== seq || end.superseded) return;            // user moved on
@@ -573,7 +575,7 @@ async function load(step) {
     return;
   }
   const coverage = rows.find(r => r.selling_coverage)?.selling_coverage;
-  if (coverage && JSON.stringify(coverage) !== JSON.stringify(SELL_COVERAGE)) {
+  if (!st.auto_area && coverage && JSON.stringify(coverage) !== JSON.stringify(SELL_COVERAGE)) {
     SELL_COVERAGE = coverage;
     if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
   }
@@ -590,6 +592,17 @@ async function load(step) {
     ? 'Your earlier answer no longer works with your other choices. Pick another to continue.'
     : 'Click an answer to compare. You can come back and change it later.');
   if (kept && !kept.error) prefetchNext(step);
+  if (step.isArea && PLANNABLE > 0 && st.auto_area && !st.use_self_haul &&
+      rows.every(row => row.error) && rows.some(row => row.error_steps?.includes('sell'))) {
+    $('advice').innerHTML += `<div class="flash warn"><div><strong>Try a selling method before choosing your area.</strong>
+      <p>These previews could not build a productive plan with your current selling choices. You can try hauling to Jita or Amarr yourself. Journey time, fuel and loss risk are not priced. Continue keeps this choice for the next previews; confirm or change it at Selling.</p>
+      <button type="button" class="outline" id="preview-area-self-haul">Preview with my own hauling</button></div></div>`;
+    $('preview-area-self-haul').onclick = () => {
+      Object.assign(st, SELL.self, {area_self_haul_preview: true});
+      delete picks[step.id];
+      load(step);
+    };
+  }
 }
 
 // The same answers as a table: income, your time, effort and uncertainty in one place.
@@ -756,7 +769,9 @@ function advice(step, rec, pick) {
 
 // ---- Area step: constellations + drop-off (advanced) --------------------------------------------
 function areaAdvanced() {
-  return `<p id="area-summary" class="muted">Checking the area suggested by your colonies and alliance…</p>
+  return `<label class="check"><input type="checkbox" id="auto-area" ${st.auto_area ? 'checked' : ''}> Let AstraCore choose</label>
+    <p class="muted">Compare up to five nearby areas in the space loaded below, using your answers and estimated upkeep. Check that you can use the space; sovereignty alone does not grant access.</p>
+    <p id="area-summary" class="muted">Checking the area suggested by your colonies and alliance…</p>
     <div class="area-start" id="guided-area-start" ${st.selected_constellations?.length ? 'hidden' : ''}>
       <h3>Where do you want to do PI?</h3>
       <p>No colonies or sovereignty to start from? Find the region, constellation or system where you fly.</p>
@@ -789,13 +804,24 @@ async function wireArea(step) {
       return;
     }
     if (!det.isConnected || visit !== areaSeq) return;
-    if (replaceSelection || (!preserveSelection && !st.selected_constellations?.length)) st.selected_constellations = a.selected || [];
+    if (replaceSelection || (!preserveSelection && !st.selected_constellations?.length)) st.selected_constellations =
+      replaceSelection && a.added_constellations?.length ? a.added_constellations : a.selected || [];
     SELL_COVERAGE = a.selling_coverage;
     if (needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
     $('guided-area-start').hidden = !!st.selected_constellations.length;
-    $('area-summary').textContent = st.selected_constellations.length ? `Suggested area: ${st.selected_constellations.length} constellation${st.selected_constellations.length === 1 ? '' : 's'}. Continue confirms this area and your travel choice.` : 'No planets found yet. Search for your operating region below.';
+    const manualSummary = `Suggested area: ${st.selected_constellations.length} constellation${st.selected_constellations.length === 1 ? '' : 's'}. Continue confirms this area and your travel choice.`;
+    $('area-summary').textContent = !st.selected_constellations.length
+      ? 'No planets found yet. Search for your operating region below.'
+      : st.auto_area ? 'AstraCore will compare nearby areas across your loaded space. Continue confirms this and your travel choice.' : manualSummary;
     const sel = new Set((st.selected_constellations && st.selected_constellations.length ? st.selected_constellations : a.selected).map(Number));
+    const matches = (a.matches || []).map(match => {
+      const missing = match.incomplete ? 'Could not check all alliance tickers; try again.'
+        : 'not found. Coalitions are not in EVE’s data; add their member alliances.';
+      const description = match.kind === 'missing' ? missing : `${esc(match.name)} (${match.system_ids.length} systems)`;
+      return `<li>${esc(match.input)}: ${description}</li>`;
+    }).join('');
     $('area-body').innerHTML = `
+      ${matches ? `<ul class="muted">${matches}</ul>` : ''}
       <p class="muted">Constellations your characters can use (best first). The pickup round only visits systems in these.</p>
       <div class="cons">${(a.constellations || []).map(c => `<label><input type="checkbox" value="${c.id}" ${sel.has(c.id) ? 'checked' : ''}>
         ${esc(c.name)} <span class="muted">${esc(c.region)} · ${c.systems} systems${c.has_colonies ? ' · your colonies' : ''}</span></label>`).join('')}</div>
@@ -810,6 +836,8 @@ async function wireArea(step) {
       comparisonRequest?.abort();
       clearTimeout(prefetchTimer);
       if (!ids.length) { $('area-summary').textContent = 'Choose at least one constellation below.'; st.selected_constellations = []; delete results[step.id]; setNext(nextReason(step)); setHint('Select at least one constellation.'); return; }
+      st.auto_area = false;
+      if ($('auto-area')) $('auto-area').checked = false;
       st.selected_constellations = ids; st.hub_system = $('area-hub').value;
       delete results[step.id];
       paint(step);
@@ -819,6 +847,12 @@ async function wireArea(step) {
     det.querySelectorAll('input[type=checkbox]').forEach(x => x.onchange = apply);
     $('area-hub').onchange = apply;
     load(step);
+  };
+  if ($('auto-area')) $('auto-area').onchange = () => {
+    st.auto_area = $('auto-area').checked;
+    if (st.auto_area) st.hub_system = '';
+    delete results[step.id];
+    loadArea(st.extra_area || null);
   };
   $('find-area').onclick = () => {
     const search = $('area-search').value.trim();
@@ -869,7 +903,8 @@ async function save(step, target, confirmOptions = false) {
     body.answered = [...new Set([...body.answered, ...OPTIONAL_IDS])];
     Object.assign(body, {per_planet: st.per_planet, cross_character: st.cross_character, ship_every_days: st.ship_every_days});
   }
-  if (step.isArea) Object.assign(body, {selected_constellations: st.selected_constellations, hub_system: st.hub_system || '', extra_area: st.extra_area || ''});
+  if (step.isArea) Object.assign(body, {auto_area: !!st.auto_area, selected_constellations: st.selected_constellations, hub_system: st.hub_system || '', extra_area: st.extra_area || ''});
+  if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(body, SELL.self);
   const result = await AC.post(API + '/save', body);
   if (result.ok) {
     answered.add(step.id);
@@ -878,6 +913,8 @@ async function save(step, target, confirmOptions = false) {
       Object.assign(saved, {per_planet: body.per_planet, cross_character: body.cross_character, ship_every_days: body.ship_every_days});
     }
     Object.assign(saved, o ? o.patch : {}, {hour_isk: body.hour_isk});
+    if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
+    if (step.id === 'sell') delete st.area_self_haul_preview;
   }
   return result;
 }

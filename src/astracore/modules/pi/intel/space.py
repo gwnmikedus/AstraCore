@@ -44,7 +44,7 @@ async def load(esi: ESIClient, characters: List[dict], extra: str = "", force: b
     if not query:
         return None
     area = None if force else area_mod.cached(query)
-    if area is None or "region" not in next(iter(area["systems"].values()), {"region": ""}):
+    if area is None or "matches" not in area or "region" not in next(iter(area["systems"].values()), {"region": ""}):
         area = await area_mod.resolve(esi, query, force=force)
     area["sources"] = src
     return area
@@ -108,3 +108,11 @@ def default_selection(groups: List[dict]) -> List[int]:
 def selected_systems(area: dict, constellation_ids: List[int]) -> Dict[int, dict]:
     want = set(constellation_ids)
     return {int(k): v for k, v in area["systems"].items() if v["constellation_id"] in want}
+
+
+def added_constellations(area: dict, names: List[str]) -> List[int]:
+    """Constellations covered by the requested extra names, including ticker aliases."""
+    wanted = {n.strip().casefold() for n in names if n.strip()}
+    systems = {sid for match in area.get("matches", []) if match["input"].casefold() in wanted
+               for sid in match["system_ids"]}
+    return sorted({s["constellation_id"] for s in area["systems"].values() if s["system_id"] in systems})

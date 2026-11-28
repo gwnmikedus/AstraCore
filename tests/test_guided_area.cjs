@@ -183,3 +183,41 @@ test('clearing the last constellation discards a pending coverage response', asy
   assert.equal(get('next').blocked, true);
   assert.deepEqual(renders, []);
 });
+
+test('Continue retains an explicitly chosen own-haul preview until the Selling confirmation', async () => {
+  const calls = [];
+  const ctx = {
+    hourSave: Promise.resolve(), picks: {area: 'near'}, answered: new Set(['goal', 'cycle']),
+    OPTIONAL_IDS: new Set(['share', 'chain', 'batch']),
+    st: {selected_constellations: [1], auto_area: true, area_self_haul_preview: true, use_self_haul: true},
+    SELL: {self: {use_self_haul: true, use_local: false, use_jita: true, use_amarr: true}}, saved: {},
+    answerOf: () => ({patch: {max_systems: 3, max_jumps: 3}}), API: '/pi/api',
+    AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
+  };
+  vm.createContext(ctx);
+  const start = guide.indexOf('async function save(');
+  vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
+  await ctx.save({id: 'area', isArea: true}, 3);
+  assert.equal(calls[0].use_self_haul, true);
+  assert.equal(calls[0].use_local, false);
+  assert.equal(ctx.saved.use_self_haul, true);
+  assert.equal(calls[0].answered.includes('sell'), false);
+});
+
+
+test('an earlier Area preview never overwrites a later confirmed Selling answer', async () => {
+  const calls = [];
+  const ctx = {
+    hourSave: Promise.resolve(), picks: {area: 'near'}, answered: new Set(['goal', 'cycle', 'sell']),
+    OPTIONAL_IDS: new Set(), st: {selected_constellations: [1], auto_area: true, area_self_haul_preview: true},
+    SELL: {self: {use_self_haul: true}}, saved: {use_self_haul: false},
+    answerOf: () => ({patch: {max_systems: 3, max_jumps: 3}}), API: '/pi/api',
+    AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
+  };
+  vm.createContext(ctx);
+  const start = guide.indexOf('async function save(');
+  vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
+  await ctx.save({id: 'area', isArea: true}, 3);
+  assert.equal(calls[0].use_self_haul, undefined);
+  assert.equal(ctx.saved.use_self_haul, false);
+});

@@ -3,7 +3,7 @@
 {% block content %}
 {% set empty_area = not sources.alliances and not sources.colony_constellations and not sources.extra %}
 <hgroup class="ac-page-header context-header">
-  <div class="eyebrow">PI / Your operating space</div>
+  {% with here='area' %}{% include "pi/_plan_subview.html" %}{% endwith %}
   <h1 class="page-title">Area</h1>
   <p>Where your characters do PI, and where you collect products and ship them from.</p>
   <p class="muted">Found from your characters:
@@ -15,7 +15,7 @@
 {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </hgroup>
 
-<form method="post" action="/pi/area">
+<form method="post" action="/pi/plan/area">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {% if area %}
 {% set maxscore = groups|map(attribute='constellations')|map('map', attribute='score')|map('max')|max %}
@@ -116,9 +116,9 @@
   </div>
 </div>
 </form>
-{% if scan_systems %}<form method="post" action="/pi/area/richness" id="scan-richness">
+{% if scan_systems %}<form method="post" action="/pi/plan/area/richness" id="scan-richness">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}"></form>{% endif %}
-{% for o in overrides %}<form method="post" action="/pi/area/richness" id="rm-richness-{{ o.planet_id }}">
+{% for o in overrides %}<form method="post" action="/pi/plan/area/richness" id="rm-richness-{{ o.planet_id }}">
   <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="planet_id" value="{{ o.planet_id }}">
   <input type="hidden" name="richness" value=""></form>{% endfor %}
 {% endblock %}

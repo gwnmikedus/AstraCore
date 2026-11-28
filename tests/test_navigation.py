@@ -40,8 +40,8 @@ def _links(html, marker, end="</nav>"):
     ("/", "/", "page"),
     ("/pi/plan", "/pi/plan", "page"),
     ("/pi/plan?view=advanced", "/pi/plan", "page"),
-    ("/pi/area", "/pi/plan", "true"),
-    ("/pi/settings", "/pi/plan", "true"),
+    ("/pi/plan/area", "/pi/plan", "true"),
+    ("/pi/plan/assumptions", "/pi/plan", "true"),
     ("/pi/operate", "/pi/operate", "page"),
     ("/profile", "/profile", "page"),
 ])
@@ -60,17 +60,34 @@ def test_operation_destinations_and_current_section(navigator, path, selected, c
     assert 'class="brand" href="/" aria-label="AstraCore home"' in response.text
 
 
-@pytest.mark.parametrize("path,selected", [
-    ("/pi/plan", "/pi/plan"), ("/pi/plan?view=advanced", "/pi/plan"),
-    ("/pi/area", "/pi/area"), ("/pi/settings", "/pi/settings"),
-])
-def test_area_and_settings_are_contextual_plan_links(navigator, path, selected):
+@pytest.mark.parametrize("path,here", [("/pi/plan/area", "Area"), ("/pi/plan/assumptions", "Assumptions")])
+def test_area_and_assumptions_are_plan_sub_views(navigator, path, here):
+    """No PI sub-nav or menu "Plan setup" group (#312): Area and Assumptions link back to Plan and to each other."""
     html = navigator.get(path).text
-    setup = _links(html, 'aria-label="Plan setup"')
-    assert [link["attrs"]["href"] for link in setup] == ["/pi/plan", "/pi/area", "/pi/settings"]
-    assert [link["attrs"]["href"] for link in setup if link["attrs"].get("aria-current") == "page"] == [selected]
-    assert 'href="/pi/plan?view=advanced"' in navigator.get("/pi/plan").text
-    assert 'aria-label="Plan setup"' not in navigator.get("/pi/operate").text
+    links = _links(html, '<nav class="eyebrow plan-subview" aria-label="Plan">')
+    assert [link["attrs"]["href"] for link in links] == ["/pi/plan"] + [
+        href for href in ("/pi/plan/area", "/pi/plan/assumptions") if href != path]
+    assert f'<span aria-current="page">{here}</span>' in html
+    for page in (html, navigator.get("/pi/plan").text, navigator.get("/pi/operate").text):
+        assert 'aria-label="Plan setup"' not in page and 'class="subnav"' not in page
+        assert 'menu-pi-setup-title' not in page
+
+
+def test_plan_page_reaches_area_and_assumptions(navigator):
+    html = navigator.get("/pi/plan").text
+    for href in ('href="/pi/plan?view=advanced"', 'href="/pi/plan/area"', 'href="/pi/plan/assumptions"'):
+        assert href in html
+    assert 'href="/pi/plan/area"' in navigator.get("/pi/plan?view=advanced").text
+
+
+@pytest.mark.parametrize("old,new", [
+    ("/pi/area", "/pi/plan/area"), ("/pi/settings", "/pi/plan/assumptions"),
+    ("/pi/settings?expert=1", "/pi/plan/assumptions?expert=1"),
+    ("/space", "/pi/plan/area"), ("/settings", "/pi/plan/assumptions"),
+])
+def test_area_and_settings_urls_redirect_into_plan(browser, old, new):
+    r = browser().get(old, follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == new
 
 
 @pytest.mark.parametrize("path", ["/about", "/project", "/credits", "/releases", "/roadmap", "/community/feedback",
@@ -134,22 +151,10 @@ def test_menu_feedback_links_and_single_footer_community_destination(navigator):
         ("Report a bug", "/feedback?kind=bug"), ("Suggest an idea", "/feedback?kind=idea")]
     footer = _links(html, '<footer class="site-footer">', '</footer>')
     assert [link["attrs"]["href"] for link in footer if link["attrs"]["href"] in ("/community", "/roadmap")] == ["/community"]
-    assert '<h2 id="menu-pi-setup-title">Plan setup</h2>' in html
-
-
-def test_plan_setup_comes_from_the_module_nav(navigator):
-    """One source: the PI module's `nav` drives both the plan sub-nav and the menu's Plan setup group (#244)."""
-    nav = registry.get("pi").nav
-    html = navigator.get("/pi/area").text
-    assert [link["attrs"]["href"] for link in _links(html, 'aria-label="Plan setup"')] == [n[1] for n in nav]
-    menu = _links(html, '<h2 id="menu-pi-setup-title">', "</section>")
-    # Plan is already a main destination; the setup group adds the rest with the module's descriptions
-    assert [(link["attrs"]["href"], link["text"].strip()) for link in menu] == [
-        (href, f"{label}{description}") for label, href, _, description in nav if href != "/pi/plan"]
 
 
 @pytest.mark.parametrize("path,selected", [("/pi/reset", "/profile"), ("/pi/glossary", None)])
-def test_reset_and_glossary_do_not_show_the_plan_sub_nav(navigator, path, selected):
+def test_reset_and_glossary_keep_their_own_section(navigator, path, selected):
     response = navigator.get(path)
     assert response.status_code == 200
     assert 'aria-label="Plan setup"' not in response.text
@@ -169,7 +174,7 @@ def test_footer_carries_the_data_credit_line(browser):
 
 def test_old_paths_redirect_permanently(browser):
     c = browser()
-    for old, new in (("/space", "/pi/area"), ("/planner?view=advanced", "/pi/plan?view=advanced"),
+    for old, new in (("/space", "/pi/plan/area"), ("/planner?view=advanced", "/pi/plan?view=advanced"),
                      ("/operate", "/pi/operate"), ("/characters", "/profile"), ("/export/plan.md", "/pi/export/plan.md")):
         r = c.get(old, follow_redirects=False)
         assert r.status_code == 301 and r.headers["location"] == new

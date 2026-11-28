@@ -53,7 +53,7 @@
     <div class="ctl">
       <label>Your colonies per planet <output id="o-per_planet"></output></label>
       <input type="range" id="per_planet" min="1" max="3" step="1">
-      <div class="hint">More than 1 = your characters share planets. A 2nd/3rd colony on the same resource is counted at {{ s.stack_yield_pct|round|int }}% / {{ (s.stack_yield_pct ** 2 / 100)|round|int }}% yield (shared deposit: <a href="/pi/settings?expert=1#expert-sharing">Expert</a>).</div>
+      <div class="hint">More than 1 = your characters share planets. A 2nd/3rd colony on the same resource is counted at {{ s.stack_yield_pct|round|int }}% / {{ (s.stack_yield_pct ** 2 / 100)|round|int }}% yield (shared deposit: <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert</a>).</div>
     </div>
     <div class="ctl">
       <label class="strong-label"><span><input type="checkbox" role="switch" id="cross_character"> Characters supply each other</span></label>
@@ -101,7 +101,7 @@
     <div class="hint">
       {% if calibrated %}<span class="ok">Yield calibrated from your extractors: {{ head_yield|num }} P0/h per head</span>{% else %}Yield estimate: {{ head_yield|num }} P0/h per head{% endif %}
       (<a href="{{ expert_url }}">Expert</a>)
-      · <a href="/pi/area">change area</a> · Operate tracks your saved active plan: <a href="{{ operate_url }}">Operate {{ icon('arrow-right') }}</a>
+      · <a href="{{ area_url }}">change area</a> · Operate tracks your saved active plan: <a href="{{ operate_url }}">Operate {{ icon('arrow-right') }}</a>
     </div>
   </aside>
 

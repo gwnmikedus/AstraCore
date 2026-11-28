@@ -44,9 +44,9 @@ def test_signed_in_navigation_keeps_operation_and_account_actions_on_public_page
         response = client.get(path)
         assert response.status_code == 200
         header = response.text.split('<header class="topbar site-header">')[1].split('</header>')[0]
-        for href in ("/", "/pi/operate", "/pi/plan", "/pi/area", "/pi/settings", "/profile", "/community"):
+        for href in ("/", "/pi/operate", "/pi/plan", "/profile", "/community"):
             assert f'href="{href}"' in header
-        for href in ("/about", "/credits", "/project", "/roadmap", "/releases"):
+        for href in ("/about", "/credits", "/project", "/roadmap", "/releases", "/pi/plan/area", "/pi/plan/assumptions"):
             assert f'href="{href}"' not in header
         assert 'method="post" action="/auth/logout"' in header
         assert 'name="csrf_token"' in header

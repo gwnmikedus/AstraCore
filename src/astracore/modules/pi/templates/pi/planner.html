@@ -12,6 +12,7 @@
 <div class="eyebrow">PI / Advanced planning</div>
 <h1 class="page-title">Your operation, fine-tuned.</h1>
 <p>Compare every option. Keep the yield, taxes and hauling trade-offs in view.</p>
+{% if s.home_system %}<p>Home and drop-off: <strong>{{ s.home_system }}</strong>. Distances are measured from home. <a href="/pi/plan">Change Home in guided setup</a>.</p>{% endif %}
 {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </header>
 {% include "pi/_characters_panel.html" %}
@@ -43,7 +44,7 @@
     </div>
     <div class="ctl">
       <label>Max jumps from the drop-off <output id="o-max_jumps"></output></label>
-      <input type="range" id="max_jumps" min="0" max="8" step="1">
+      <input type="range" id="max_jumps" min="0" max="{{ 6 if s.home_system else 8 }}" step="1">
     </div>
     <div class="ctl">
       <label>Extractor cycle <output id="o-cycle_days"></output></label>
@@ -67,10 +68,10 @@
     </div>
     <h6 class="selling-label">Turning it into ISK</h6>
     <div class="ctl">
-      <label><input type="checkbox" id="auto_area"> Let AstraCore choose an area</label>
+      <label><input type="checkbox" id="auto_area" {% if s.home_system %}disabled{% endif %}> Let AstraCore choose an area</label>
       <p class="hint">Compare up to five nearby areas across your loaded space. Turn this off to use your selected constellations and drop-off.</p>
       <label>Drop-off (where you bring products)</label>
-      <select id="hub_system" class="no-margin">
+      <select id="hub_system" class="no-margin" {% if s.home_system %}disabled{% endif %}>
         <option value="">Auto: nearest courier pickup within 3 jumps of the best spot, otherwise the best PI system</option>
         {% for n in systems %}<option>{{ n }}</option>{% endfor %}
       </select>

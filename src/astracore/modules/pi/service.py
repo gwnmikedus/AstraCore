@@ -59,15 +59,19 @@ LAST_AREA_KEY = "pi_last_area_query:"
 
 def _area_owner(chars, s: Settings) -> str:
     return LAST_AREA_KEY + ",".join(str(c["character_id"]) for c in sorted(chars, key=lambda c: c["character_id"])) \
-        + "|" + (s.extra_area or "").strip().lower()
+        + "|" + (s.extra_area or "").strip().lower() \
+        + (f"|home:{s.home_system.strip().lower()}:{s.max_jumps}" if s.home_system else "")
 
 
 async def load_space(chars, s: Settings, force: bool = False, outage: Optional[esi_errors.Outage] = None):
     """The characters' area. When ESI isn't answering, the area they last resolved (noted in `outage`)."""
     try:
         async with ESIClient() as esi:
-            await refresh_affiliations(esi, chars)   # the area follows the alliance each character is in now
-            area = await space_mod.load(esi, chars, s.extra_area, force=force)
+            if s.home_system:
+                area = await space_mod.load_home(esi, s.home_system, s.max_jumps, force=force)
+            else:
+                await refresh_affiliations(esi, chars)   # the area follows the current alliances
+                area = await space_mod.load(esi, chars, s.extra_area, force=force)
             if outage is not None and esi.stale:
                 outage.note(esi_errors.ESIUnavailable("served expired public copies", "unreachable"))
     except Exception as e:  # noqa: BLE001 - falls back below, re-raised when there is nothing to show
@@ -119,7 +123,7 @@ def reconcile_space(profile_id: int, chars: List[dict], area: Optional[dict], s:
     since it was made, or none of its constellations is in the area any more. The new selection is
     `space_mod.default_selection` (also on `s`). Returns the one-line notice for Area and Plan (None: unchanged)."""
     now = _alliances(chars)
-    if not area or (area.get("sources") or {}).get("alliances") != now:
+    if s.home_system or not area or (area.get("sources") or {}).get("alliances") != now:
         return None   # no area, or one resolved for other alliances (ESI down: the last area shown)
     key = SPACE_ALLIANCES_KEY + str(profile_id)
     before = db.kv_get(key)
@@ -184,7 +188,7 @@ def home_space_warning(profile_id: int) -> List[str]:
         return []
     s = store.load_settings(profile_id)
     area = cached_space(chars, s)
-    systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area else
+    systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area or s.home_system else
                space_mod.selected_systems(area, s.selected_constellations)) if area else {}
     return plan_outside_area(plan["result"], area, systems)
 
@@ -330,7 +334,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
             saved = store.load_settings(profile_id)
             saved.selected_constellations = s.selected_constellations
             store.save_settings(profile_id, saved)
-    systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area else
+    systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area or s.home_system else
                space_mod.selected_systems(area, s.selected_constellations)) if area else {}
     books = await market_data(pi, outage)
     cal = calibrated_yield(chars, area) if s.auto_calibrate else None
@@ -542,7 +546,7 @@ def _area_context(ctx, candidate):
 async def comparison_context(profile_id, settings):
     """Optional sensitivity/goal comparisons stay inside the area the main plan chose."""
     ctx = await planning_context(profile_id, settings, persist_default=False)
-    if not settings.auto_area:
+    if settings.home_system or not settings.auto_area:
         return ctx
     result = await solve(profile_id, settings)
     choice = result.get("area_choice")
@@ -556,6 +560,14 @@ async def comparison_context(profile_id, settings):
 def run_plan(ctx, progress=None) -> dict:
     """Compare a bounded shortlist with real plans, or solve the pilot's manual area."""
     settings = ctx["solve_s"]
+    if (ctx.get("area") or {}).get("home_error"):
+        return {"error": ctx["area"]["home_error"], "error_steps": ["home", "area"]}
+    if settings.home_system:
+        result = _run_plan(ctx)
+        if "error" not in result:
+            result["home_anchor"] = {"system": settings.home_system, "max_jumps": settings.max_jumps,
+                                     "max_systems": settings.max_systems}
+        return result
     if not settings.auto_area or not ctx.get("systems"):
         return _run_plan(ctx)
     shortlist = areas.candidates(ctx["area"], settings, ctx["overrides"])
@@ -1030,6 +1042,8 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
         if result.get("tier_need"):
             result["tier_need"]["allowed"] = requested.max_tier
         changed_area = requested.max_systems != source.max_systems or requested.max_jumps != source.max_jumps
+        if result.get("home_anchor"):
+            result["home_anchor"].update(max_jumps=requested.max_jumps, max_systems=requested.max_systems)
         if changed_area:
             result["warnings"] = [w for w in result.get("warnings", [])
                                   if not isinstance(w, dict) or w.get("code") not in ("out_of_reach", "unused_slots")]

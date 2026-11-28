@@ -121,6 +121,7 @@ def test_nested_area_and_buying_fallbacks_preserve_the_requested_limits(setup_co
                {'id': 'wide', 'patch': {'max_systems': 0, 'max_jumps': 6}}]
     stamp = service.fallback_stamp(pid)
     raw = synthetic_plan(settings, __import__('test_planner').pi.__wrapped__(), 1)
+    raw['home_anchor'] = {'system': 'Fictional Home', 'max_jumps': 1, 'max_systems': 1}
     cards = []
     for option, income in zip(options, [100, 90]):
         ss = routes._whatif_settings(settings, option)
@@ -134,6 +135,8 @@ def test_nested_area_and_buying_fallbacks_preserve_the_requested_limits(setup_co
     assert wide.max_systems == 0 and wide.max_jumps == 6
     assert asyncio.run(service.solve(pid, wide))['totals']['isk_per_day'] == 100
     assert fixed['same_as'] == 'near'
+    assert asyncio.run(service.solve(pid, wide))['home_anchor'] == {
+        'system': 'Fictional Home', 'max_jumps': 6, 'max_systems': 0}
     options = [{'id': 'small', 'patch': {'buy_inputs': True, 'input_budget_isk': 1e9}},
                {'id': 'free', 'patch': {'buy_inputs': True, 'input_budget_isk': 0}}]
     cards = []

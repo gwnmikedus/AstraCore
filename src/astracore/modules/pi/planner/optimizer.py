@@ -95,6 +95,8 @@ def existing_product(pi: PIData, col: dict) -> Optional[int]:
 def resolve_hub(area: dict, s: Settings, systems: Dict[int, dict], overrides: dict) -> Optional[dict]:
     """The hub is where products are dropped off for selling. Auto mode prefers a courier
     courier/buyback location close to the selected space; otherwise the best PI spot."""
+    if s.home_system:
+        return area_mod.system_by_name(area, s.home_system)
     if s.hub_system:
         hub = area_mod.system_by_name(area, s.hub_system)
         if hub:

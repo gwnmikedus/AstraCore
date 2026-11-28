@@ -11,8 +11,9 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Dict, List, Optional
 
+from astracore import db
 from astracore.esi import public
-from astracore.esi.client import ESIClient
+from astracore.esi.client import ESIClient, ESIError
 from . import area as area_mod
 
 SPACE_KEY_PREFIX = "space:"
@@ -116,3 +117,46 @@ def added_constellations(area: dict, names: List[str]) -> List[int]:
     systems = {sid for match in area.get("matches", []) if match["input"].casefold() in wanted
                for sid in match["system_ids"]}
     return sorted({s["constellation_id"] for s in area["systems"].values() if s["system_id"] in systems})
+
+
+HOME_MAX_SYSTEMS = 1000
+HOME_MAX_JUMPS = 6
+
+
+async def load_home(esi: ESIClient, name: str, max_jumps: int, force: bool = False) -> dict:
+    """Load the gate neighbourhood of an explicit home, independent of alliance membership."""
+    empty = {"systems": {}, "matches": [], "found": []}
+    if not 0 <= max_jumps <= HOME_MAX_JUMPS:
+        return {**empty, "home_error": "Choose a travel range between 0 and 6 jumps from home."}
+    key = f"pi_home_area:{name.strip().casefold()}:{max_jumps}"
+    query = None if force else db.kv_get(key)
+    cached = area_mod.cached(query) if query else None
+    if cached is not None:
+        return cached
+    try:
+        resolved = await public.resolve_names(esi, [name.strip()])
+    except ESIError as error:
+        if error.status != 404:
+            raise
+        resolved = {}
+    home = next((row for row in resolved.get("systems", [])
+                 if row["name"].casefold() == name.strip().casefold()), None)
+    if home is None:
+        return {**empty, "home_error": "Home system not found. Enter a full EVE solar-system name."}
+    seen, frontier, rows = {home["id"]}, [home["id"]], []
+    for depth in range(max_jumps + 1):
+        systems = await public.many(public.system(esi, sid) for sid in frontier)
+        rows.extend(systems)
+        if depth == max_jumps:
+            break
+        gates = await public.many(public.stargate(esi, gid) for row in systems for gid in row.get("stargates", []))
+        frontier = sorted({gate["destination"]["system_id"] for gate in gates} - seen)
+        if len(seen) + len(frontier) > HOME_MAX_SYSTEMS:
+            return {**empty, "home_error": "Too many systems in this travel range. Choose fewer jumps from home."}
+        seen.update(frontier)
+        if not frontier:
+            break
+    query = ", ".join(sorted(row["name"] for row in rows))
+    area = await area_mod.resolve(esi, query, force=force)
+    db.kv_set(key, query)
+    return area

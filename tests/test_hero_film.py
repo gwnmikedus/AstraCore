@@ -71,7 +71,7 @@ def test_film_source_is_sixty_seconds_and_self_contained():
     assert not re.search(r"https?://", player)
 
 
-def test_film_counts_the_wizards_six_main_questions():
+def test_film_counts_the_wizards_main_questions():
     """The film's stepper and "Step N of M" copy follow the wizard's main questions (#244)."""
     guide = (ROOT / "src" / "astracore" / "static" / "js" / "guide.js").read_text()
     titles = re.findall(r"\{id: '(\w+)', title: '([^']+)'", guide)

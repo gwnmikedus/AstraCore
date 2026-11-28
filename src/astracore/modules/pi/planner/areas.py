@@ -21,6 +21,8 @@ def candidates(area, settings, overrides):
     pickups = set(carrier.courier_origins())
     ranked = []
     for sid, hub in systems.items():
+        if settings.home_system and hub["name"].casefold() != settings.home_system.strip().casefold():
+            continue
         distances = area_mod.jumps_from(area, sid)
         reachable = {key: row for key, row in systems.items()
                      if distances.get(key, 999) <= settings.max_jumps}

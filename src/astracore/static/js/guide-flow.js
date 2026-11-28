@@ -51,7 +51,15 @@
     return to > from ? 'forward' : to < from ? 'back' : '';
   }
 
-  const api = {continueReason, trackLockReason, planStage, progressScale, stepDirection, PLAN_STAGES};
+  function resumeStep(steps, settings) {
+    const answered = new Set(settings.answered || []);
+    const first = steps.findIndex(step => step.options && !['share', 'chain', 'batch'].includes(step.id) &&
+      (!answered.has(step.id) || (step.id === 'home' && !settings.home_system)));
+    if ((!settings.home_system || !answered.has('home')) && first >= 0) return first;
+    return Math.max(0, Math.min(+settings.guide_step || 0, steps.length - 1));
+  }
+
+  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

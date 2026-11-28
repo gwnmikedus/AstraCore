@@ -6,15 +6,18 @@
   {% with here='area' %}{% include "pi/_plan_subview.html" %}{% endwith %}
   <h1 class="page-title">Area</h1>
   <p>Where your characters do PI, and where you collect products and ship them from.</p>
+  {% if s.home_system %}<p class="muted">Loaded around your chosen home, within {{ s.max_jumps }} gate jumps.</p>{% else %}
   <p class="muted">Found from your characters:
     {% for a in sources.alliances %}<span class="pill">sov of <b>{{ a }}</b></span>{% endfor %}
     {% for c in sources.colony_constellations %}<span class="pill">your colonies in <b>{{ c }}</b></span>{% endfor %}
     {% for e in sources.extra %}<span class="pill">added: <b>{{ e }}</b></span>{% endfor %}
     {% if empty_area %}nothing yet: no colonies or sovereignty to start from.{% endif %}
   </p>
+{% endif %}
 {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </hgroup>
 
+{% if s.home_system %}<p class="flash">Home and drop-off: <strong>{{ s.home_system }}</strong> · within {{ s.max_jumps }} gate jumps. Change Home and Travel range in <a href="/pi/plan">guided setup</a>. The systems below are candidates; check access in EVE.</p>{% endif %}
 <form method="post" action="/pi/plan/area">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 {% if area and area.matches %}
@@ -36,7 +39,7 @@
     {% for con in r.constellations %}
     <label class="con">
       <div class="top">
-        <span class="title"><input type="checkbox" name="con" value="{{ con.id }}" {% if con.id in selected %}checked{% endif %}>{{ con.name }}</span>
+        <span class="title"><input type="checkbox" {% if s.home_system %}disabled{% endif %} name="con" value="{{ con.id }}" {% if con.id in selected %}checked{% endif %}>{{ con.name }}</span>
         <span class="muted">sec {{ con.sec_min }} to {{ con.sec_max }}</span>
       </div>
       <progress class="bar" max="100" value="{{ (100 * con.score / (maxscore or 1))|round|int }}" aria-label="Relative PI score for {{ con.name }}"></progress>
@@ -90,6 +93,7 @@
   {% endif %}
 </details>
 
+{% if not s.home_system %}
 {% if empty_area %}
 <section class="area-start" id="area-start">
   <h2>Where do you want to do PI?</h2>
@@ -106,10 +110,11 @@
 </details>
 {% endif %}
 
+{% endif %}
 <div class="sticky-bar">
   <div class="grid align-end">
     <label>Drop-off (where you collect products and ship them from)
-      <select name="hub_system">
+      <select name="hub_system" {% if s.home_system %}disabled{% endif %}>
         <option value="">Auto: nearest courier pickup within 3 jumps of the best spot, otherwise the best PI system</option>
         <optgroup label="In your selection">
         {% for name in sel_systems %}<option {% if s.hub_system == name %}selected{% endif %}>{{ name }}</option>{% endfor %}

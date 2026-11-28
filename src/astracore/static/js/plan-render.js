@@ -233,6 +233,10 @@ function planHTML(res, opts = {}) {
   </div>`;
   const tier = AC.tierHelp(res.tier_need);
   if (tier) h += `<p class="help-line">${AC.helpHTML({text: tier.text, label: tier.question, showLabel: true, more: GLOSSARY + '#higher-tiers'})}</p>`;
+  if (res.home_anchor) {
+    const home = res.home_anchor;
+    h = `<p class="home-anchor">Based around <strong>${esc(home.system)}</strong> · within ${num(home.max_jumps)} gate jumps of home · ${home.max_systems ? `up to ${num(home.max_systems)} systems` : 'any number of systems'}. Home stays your collection and shipping point.</p>` + h;
+  }
   const choice = res.area_choice;
   if (choice) h = `<p class="muted">Compared ${choice.compared} nearby area${choice.compared === 1 ? '' : 's'}; chose drop-off ${esc(choice.hub)} for ${isk(t.isk_per_day)} ISK/day and about ${num(choice.minutes_per_week / 60, 1)} h/week of upkeep. This is a shortlist comparison using estimates; confirm access and selling locations before building.</p>` + h;
   if (homeSaleUnverified(res)) h = `<div class="flash warn"><p>${HOME_SALE_CAVEAT}</p></div>` + h;

@@ -1,12 +1,10 @@
 {% extends "base.html" %}
-{% from "_artwork.html" import artwork %}
 {% block head %}<link rel="stylesheet" href="{{ asset('css/community.css') }}">{% endblock %}
 {% block content_class %}ac-stack ac-stack--major{% endblock %}
 {% block content %}
-<header class="ac-page-header context-header">
+<header class="ac-page-header">
 <div class="eyebrow">AstraCore / The people behind it</div>
 <h1 class="page-title">The people behind AstraCore.</h1>
-{{ artwork('community-rendezvous', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </header>
 {% include "_contributors.html" %}
 {% set shaped = community_credits() if community_credits is defined else [] %}

@@ -1,6 +1,5 @@
 {% extends "base.html" %}
 {% from '_doodles.html' import doodle %}
-{% from "_artwork.html" import artwork %}
 {% from "_freshness.html" import freshness_line with context %}
 {% from "pi/_plan_compare.html" import plan_compare_table %}
 {% from "pi/_next_up.html" import next_up_list %}
@@ -9,7 +8,6 @@
   <div><div class="eyebrow">PI / Operations deck</div><h1 class="page-title title-tight">Your planets, in motion.</h1>
     <p class="muted no-margin">From planet to liquid ISK.</p>
     {{ freshness_line(freshness, '/pi/operate', colony_note) }}</div>
-  {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </hgroup>
 
 {% if not active %}
@@ -86,7 +84,7 @@
     {% for ch in plan.characters if ch.route %}
       {% for w in waypoints if w.character_id == ch.character_id %}
       <button class="outline send-route" data-character="{{ w.character_id }}" data-systems='{{ ch.route.order|tojson }}'>
-        {{ icon('send') }} Send <span class="eve-name">{{ ch.name }}</span>'s pickup route to EVE</button>
+        {{ icon('send') }} <span>Send <span class="eve-name">{{ ch.name }}</span>’s pickup route to EVE</span></button>
       {% endfor %}
     {% endfor %}
   </div>
@@ -138,7 +136,7 @@
     <div class="card"><div class="v">{{ k.costs.supplies|isk }}</div><div class="l">optional factory starter stock</div></div>
   </div>
 
-  <div class="grid">
+  <div class="first-build-buy">
     <div>
       <b>1 · Buy on the market</b>
       {% if k.command_centers %}

@@ -4,6 +4,11 @@
   --band-gap: var(--space-12);
   --panel-gap: var(--space-6);
   --panel-padding: var(--space-6);
+  /* Page widths (#318). Reading: text you read top to bottom. Standard: reference pages with cards and tables.
+     Wide: tools and dashboards, the full page column. Every page is one of the three, centred in the column. */
+  --w-reading: 760px;
+  --w-standard: 1080px;
+  --w-wide: var(--container);
 }
 
 .ac-stack { display: grid; gap: var(--section-gap); min-width: 0; }
@@ -36,4 +41,33 @@
 
 @media (max-width: 760px) {
   :root { --panel-padding: var(--space-4); }
+}
+
+/* ------------------------------------------------------------------ page widths (#318) */
+:is(.page-glossary, .page-scopes, .page-privacy, .page-releases) #main-content { max-width: var(--w-reading); margin-inline: auto; }
+:is(.page-couriers, .page-logbook, .page-project, .page-credits, .page-feedback, .page-choose, .page-invite, .page-error)
+  #main-content { max-width: var(--w-standard); margin-inline: auto; }
+:is(.page-glossary, .page-scopes, .page-privacy, .page-releases) #main-content :is(.prose, .glossary) { max-width: none; }
+
+/* ------------------------------------------------------------------ compact tool-page titles (#318)
+   Tools open on the work: the eyebrow and title share one row, the line under it stays small, and the station art
+   is left to the public pages (home, about, community, credits, project). Keyed on the body class, so templates
+   keep one header markup. The wrapper div some headers use (Operate, Plan) is flattened with display: contents. */
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); justify-content: start; align-items: baseline; gap: var(--space-2) var(--space-4); min-height: 0;
+  padding: 0 0 var(--space-4); margin: 0 0 var(--space-6); background: none; border: 0; border-bottom: var(--stroke-hair) solid var(--line);
+  box-shadow: none; clip-path: none; }
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) > div:not([class]) { display: contents; }
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) > .context-art { display: none; }
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) :is(.eyebrow, h1) { margin: 0; }
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) h1 { font-size: var(--fs-4xl); line-height: 1.1; letter-spacing: 0; max-width: none; }
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) > :not(.eyebrow, h1, .context-art, div:not([class])),
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) > div:not([class]) > :not(.eyebrow, h1) { grid-column: 1 / -1; min-width: 0; margin: 0; }
+#main-content.ac-stack > :is(.context-header, .ac-page-header) { margin-bottom: 0; }   /* the stack's gap spaces it */
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) p { max-width: 76ch; }
+:is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) .next-bar { margin-top: var(--space-2); justify-content: flex-start; }
+@media (max-width: 760px) {
+  :is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) { padding-bottom: var(--space-3); margin-bottom: var(--space-4); }
+  :is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) h1 { font-size: var(--fs-3xl); }
+  :is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); }
 }

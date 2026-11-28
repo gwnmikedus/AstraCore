@@ -1,10 +1,12 @@
 {% extends "base.html" %}
 {% from "pi/_fields.html" import num %}
 {% block content %}
+<header class="ac-page-header">
 <div class="eyebrow">AstraCore / Station control</div>
 <h1 class="page-title">Admin</h1>
 <p class="muted">Mode <strong>{{ mode }}</strong> · {{ stats.profiles }} profiles · {{ stats.characters }} characters ·
   {{ stats.sessions }} signed-in browsers · solves running {{ stats.solving }}, waiting {{ stats.waiting }}</p>
+</header>
 
 <article>
   <header><strong>Who can log in</strong> {% if not gate %}<span class="muted">(the invite gate is off in local mode; this list applies in production)</span>{% endif %}</header>

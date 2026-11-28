@@ -272,7 +272,7 @@ p.muted, div.muted { margin-top: 0; }
 .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .empty { color: var(--ink-muted); font-size: var(--fs-md); margin: var(--space-2) 0; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.prose { max-width: 760px; }
+.prose { max-width: var(--w-reading); }
 .prose h2 { font-size: var(--fs-5xl); } .prose h3 { font-size: var(--fs-3xl); margin-top: var(--space-8); }
 .section { margin: var(--space-12) 0; }
 .section > h2 { font-size: var(--fs-3xl); line-height: 30px; }
@@ -423,9 +423,17 @@ button.copy, .copy { min-height: 24px; padding: 0 var(--space-2); font-size: var
 .charrow select { width: auto; margin: 0; }
 
 /* ------------------------------------------------------------------ profile */
-.accounts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: var(--space-4); align-items: start; }
+/* One account per row, its characters side by side (#318): a fixed auto-fit grid of accounts left most of a wide
+   screen empty, because the full-width Unassigned row kept every track alive. */
+.accounts { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .account { background: var(--hull); padding: var(--space-4); }
-.account.unassigned { grid-column: 1 / -1; }
+.account-characters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--space-4); padding-top: var(--space-2); }
+.account-characters .pchar { padding: var(--space-4); border: 1px solid var(--line); min-width: 0; }
+.account-characters > .empty { grid-column: 1 / -1; }
+.permission-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--space-2) var(--space-6);
+  margin: 0; padding: var(--space-3) var(--space-4); background: var(--hull); box-shadow: inset 0 0 0 var(--stroke-hair) var(--line); }
+.permission-guide dt { font-weight: 600; }
+.permission-guide dd { margin: 0; font-size: var(--fs-sm); line-height: 18px; color: var(--ink-muted); }
 .account .acc-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2);
                      padding-bottom: var(--space-2); border-bottom: var(--stroke-hair) solid var(--line); }
 .account .acc-head h4 { margin: 0; }
@@ -654,7 +662,8 @@ div.result.loading { opacity: .55; }
 .page-operate .reality { margin: var(--space-2) 0; font-size: var(--fs-md); }
 .page-operate .box > .grid { margin-bottom: 0; }
 .page-operate > main .grid > .box, .grid > .box { margin-bottom: 0; }
-.page-operate .first-build .grid { margin-bottom: var(--space-4); }
+/* The two shopping lists stack: side by side, the short command-center table left half a column empty (#318). */
+.page-operate .first-build-buy { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-6); margin-bottom: var(--space-4); }
 .page-operate .first-build .haul-notes { margin-bottom: var(--space-4); }
 .page-operate .first-build .haul-notes ul { margin: var(--space-2) 0 0; font-size: var(--fs-md); }
 .page-operate .build-char { margin-bottom: var(--space-3); }
@@ -1298,8 +1307,6 @@ html[data-theme-changing] body *::after { transition: none !important; }
 .creator-support-actions .text-action { min-height: 48px; font-size: var(--fs-md); }
 .creator-support .support-note { font-size: var(--fs-xs); line-height: 19px; margin: 20px 0 0; max-width: 52ch; }
 .page-credits .creator-panel { margin-top: 32px; }
-.unassigned-characters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap: 16px; padding-top: 8px; }
-.unassigned-characters .pchar { padding: 16px; border: 1px solid var(--line); min-width: 0; }
 .pchar .row button, .bundles .bundle a[role="button"], .bundles .bundle button { min-height: 36px; }
 @media (max-width: 900px) {
   .creator-panel { gap: 24px; padding: 28px; }
@@ -1320,7 +1327,7 @@ html[data-theme-changing] body *::after { transition: none !important; }
   .footer-heading { align-items: flex-start; flex-direction: column; gap: 12px; }
   .footer-credits span { display: block; margin-top: 4px; }
   .site-footer .links > a { min-height: 44px; }
-  .unassigned-characters .pchar { padding: 12px; }
+  .account-characters .pchar { padding: 12px; }
   .pchar .row button, .bundles .bundle a[role="button"], .bundles .bundle button { min-height: 44px; }
 }
 @media (max-width: 360px) {
@@ -1351,7 +1358,7 @@ html[data-theme-changing] body *::after { transition: none !important; }
 .contributor .external-indicator { margin: 0; }
 .support-link .external-indicator { width: 13px; height: 13px; }
 
-.project-intro { max-width: 780px; margin-bottom: 32px; }
+.project-intro { margin-bottom: 32px; }   /* spans the standard column, like the cards under it */
 .project-intro .eyebrow { color: var(--ink-muted); margin-bottom: 16px; }
 .project-intro > p { font-size: var(--fs-lg); line-height: 28px; color: var(--ink-muted); }
 .contribution-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin-bottom: 48px; }

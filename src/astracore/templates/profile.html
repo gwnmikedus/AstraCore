@@ -1,5 +1,4 @@
 {% extends "base.html" %}
-{% from "_artwork.html" import artwork %}
 {% block content_class %}ac-stack ac-stack--major{% endblock %}
 {% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token }}">{% endmacro %}
 
@@ -27,8 +26,7 @@
   <div class="bundles">
     {% for b in c.bundles if not b.required %}
     <div class="bundle">
-      <span class="grow"><strong>{{ b.bundle.title }}</strong><br>
-        <span class="muted">{{ b.bundle.why }}</span></span>
+      <span class="grow"><strong>{{ b.bundle.title }}</strong></span>
       {% if b.active %}
       <form method="post" action="/profile/characters/{{ c.character_id }}/bundles/{{ b.bundle.id }}/pause">{{ csrf() }}
         <button role="switch" aria-checked="true" aria-label="{{ b.bundle.title }} for {{ c.name }}" class="outline">On</button>
@@ -81,7 +79,6 @@
   <h1 class="page-title">Your profile</h1>
   <p>{{ chars|length }} character{{ 's' if chars|length != 1 }}. Log in with any of them to open this profile.
     <a href="/what-we-read">What we read from them</a>. Your main character supplies this profile’s name and portrait.</p>
-{{ artwork('header-command', '(max-width: 760px) 120px, 320px', 'context-art') }}
 <div class="next-bar ac-actions">
   <a role="button" href="/auth/login?intent=add">{{ icon('plus') }} Add a character</a>
   <form method="post" action="/profile/refresh" class="inline">{{ csrf() }}
@@ -102,6 +99,14 @@
 <section class="section ac-section" aria-labelledby="acc-h">
   <h3 id="acc-h">EVE accounts</h3>
   <p class="muted">EVE doesn't tell apps which characters share an account, so you group them here (up to {{ max_per_account }} per account).</p>
+  {# The optional permissions are the same for every character: explain them once, switch them per character (#318). #}
+  {% set ns = namespace(seen=[], optional=[]) %}
+  {% for c in chars %}{% for b in c.bundles if not b.required and b.bundle.id not in ns.seen %}{% set ns.seen = ns.seen + [b.bundle.id] %}{% set ns.optional = ns.optional + [b.bundle] %}{% endfor %}{% endfor %}
+  {% if ns.optional %}
+  <dl class="permission-guide" aria-label="Optional permissions, switched per character below">
+    {% for bundle in ns.optional %}<div><dt>{{ bundle.title }}</dt><dd>{{ bundle.why }}</dd></div>{% endfor %}
+  </dl>
+  {% endif %}
   <div class="accounts">
     {% for col in columns %}
     <div class="account">
@@ -115,12 +120,12 @@
             <button class="outline secondary">Delete account</button></form>
         </details>
       </div>
-      {% for c in col.chars %}{{ character(c) }}{% else %}<p class="empty">No characters yet. Move some here with their account selector.</p>{% endfor %}
+      <div class="account-characters">{% for c in col.chars %}{{ character(c) }}{% else %}<p class="empty">No characters yet. Move some here with their account selector.</p>{% endfor %}</div>
     </div>
     {% endfor %}
     <div class="account unassigned">
       <div class="acc-head"><h4>Unassigned</h4></div>
-      <div class="unassigned-characters">{% for c in unassigned %}{{ character(c) }}{% else %}<p class="empty">Every character is in an account.</p>{% endfor %}</div>
+      <div class="account-characters unassigned-characters">{% for c in unassigned %}{{ character(c) }}{% else %}<p class="empty">Every character is in an account.</p>{% endfor %}</div>
     </div>
   </div>
   <form method="post" action="/profile/accounts" class="grid account-form">{{ csrf() }}

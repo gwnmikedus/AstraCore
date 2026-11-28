@@ -47,7 +47,7 @@ FOUR = ["/pi/plan", "/pi/operate", "/profile", "/community"]
     ("/pi/plan/assumptions", "/pi/plan", "true"),
     ("/pi/operate", "/pi/operate", "page"),
     ("/profile", "/profile", "page"),
-    ("/about", "/community", "true"),
+    ("/about", None, None),
 ])
 def test_four_places_and_current_section(navigator, path, selected, current):
     """#315: the header and the narrow-screen menu show the same four places; Home is the wordmark."""
@@ -124,7 +124,7 @@ def test_area_and_settings_urls_redirect_into_plan(browser, old, new):
     assert r.status_code == 301 and r.headers["location"] == new
 
 
-@pytest.mark.parametrize("path", ["/about", "/project", "/credits", "/releases", "/roadmap", "/community/feedback",
+@pytest.mark.parametrize("path", ["/project", "/credits", "/releases", "/roadmap", "/community/feedback",
                                   "/community/about", "/feedback?kind=bug", "/privacy", "/what-we-read"])
 def test_information_pages_share_one_community_destination(navigator, path):
     response = navigator.get(path)
@@ -148,7 +148,7 @@ def test_community_has_three_tabs_with_their_own_urls(browser, path, tab):
 
 
 @pytest.mark.parametrize("path,selected,current", [
-    ("/", None, None), ("/about", "/about", "page"),
+    ("/", None, None), ("/about", None, None),
     ("/community", "/community", "true"), ("/roadmap", "/community", "true"),
     ("/project", "/community", "true"), ("/credits", "/community", "true"),
     ("/releases", "/community", "true"), ("/feedback?kind=bug", "/community", "true"),
@@ -158,7 +158,7 @@ def test_signed_out_shortcuts_have_one_current_destination(browser, path, select
     response = browser().get(path)
     assert response.status_code == 200
     links = _links(response.text, '<nav class="header-shortcuts"')
-    assert [link["attrs"]["href"] for link in links] == ["/about#pi-today", "/about", "/community"]
+    assert [link["attrs"]["href"] for link in links] == ["/community"]   # #329: the logo is Home
     active = [(link["attrs"]["href"], link["attrs"]["aria-current"]) for link in links
               if "aria-current" in link["attrs"]]
     assert active == ([(selected, current)] if selected else [])
@@ -212,3 +212,15 @@ def test_old_paths_redirect_permanently(browser):
                      ("/operate", "/pi/operate"), ("/characters", "/profile"), ("/export/plan.md", "/pi/export/plan.md")):
         r = c.get(old, follow_redirects=False)
         assert r.status_code == 301 and r.headers["location"] == new
+
+
+@pytest.mark.parametrize("path", ["/", "/about", "/roadmap", "/privacy"])
+def test_signed_out_menu_marks_one_place_at_most(browser, path):
+    """#329: the landing page under /about no longer counts as Community, and the menu has no in-page PI anchor."""
+    html = browser().get(path).text
+    menu = html.split('<div class="menu-panel" id="site-navigation">', 1)[1].split("</details>", 1)[0]
+    links = OutboundLinks.parse(menu)
+    assert "/about#preview" not in [link["attrs"]["href"] for link in links]
+    current = [link["attrs"]["href"] for link in links if "aria-current" in link["attrs"]]
+    assert len(current) <= 1
+    assert current == (["/"] if path in ("/", "/about") else ["/community"])   # /privacy sits under Community

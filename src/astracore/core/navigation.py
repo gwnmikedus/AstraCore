@@ -12,14 +12,14 @@ PRIMARY_NAV = [
 ]
 
 COMMUNITY_PATHS = (
-    "/about", "/project", "/credits", "/releases", "/roadmap", "/community",
+    "/project", "/credits", "/releases", "/roadmap", "/community",
     "/feedback", "/what-we-read", "/privacy",
 )
 
 
 def section_for(path: str) -> str:
     """Keep the parent destination selected on its supporting pages."""
-    if path in ("/", "/welcome"):
+    if path in ("/", "/about", "/welcome"):
         return "/"
     if path == "/profile" or path.startswith("/profile/") or path == "/pi/reset":
         return "/profile"

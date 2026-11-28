@@ -39,7 +39,7 @@
             {% else %}
             <section class="menu-group" aria-labelledby="menu-start-title">
               <h2 id="menu-start-title">Start here</h2>
-              <ul>{{ menu_link('Home', '/', 'house', 'All your alts. One operation.') }}{{ menu_link('Explore PI', '/about#preview', 'orbit', 'Find a routine that fits your playtime') }}{{ menu_link('Community', '/community', 'users', 'Roadmap, feedback and the people behind AstraCore', section=true) }}</ul>
+              <ul>{{ menu_link('Home', '/', 'house', 'All your alts. One operation.', section=true) }}{{ menu_link('Community', '/community', 'users', 'Roadmap, feedback and the people behind AstraCore', section=true) }}</ul>
             </section>
             {% endif %}
           </nav>
@@ -70,9 +70,8 @@
     {% if user %}
     {% for label, href, symbol, description in primary_nav %}<a href="{{ href }}"{{ current_link(href, section=true) }}>{{ label }}</a>{% endfor %}
     {% else %}
-    <a href="/about#pi-today">PI</a>
-    <a href="/about"{% if request.url.path == '/about' %} aria-current="page"{% endif %}>About</a>
-    <a href="/community"{{ current_link('/community', section=request.url.path != '/about') }}>Community</a>
+    {# Signed out the logo is Home; "/about" is the same landing page, so only Community needs a link (#329). #}
+    <a href="/community"{{ current_link('/community', section=true) }}>Community</a>
     {% endif %}
   </nav>
   <div class="header-controls">

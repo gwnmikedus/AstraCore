@@ -125,3 +125,17 @@ test('shared API keeps a stale 409 response readable for the save retry UI', asy
   assert.equal(response.stale, true);
   assert.equal(response.error, 'Recalculate');
 });
+
+test('empty final result offers recovery without Done, build instructions or an automatic save', async () => {
+  const {context, $, calls} = fixture();
+  context.AC.planWarningsHTML = () => '';
+  const work = context.showPlan();
+  assert.doesNotMatch($('q').innerHTML, />Done</);
+  calls[0].resolve({error: 'No colonies fit. Try a wider Area.', empty_plan: true, error_steps: [], colonies: []});
+  await work;
+  assert.match($('question-title').textContent, /No colonies fit/);
+  assert.match($('planres').innerHTML, /wider Area/);
+  assert.match($('q').innerHTML, /id="build-instructions" hidden/);
+  assert.equal(calls.length, 1);
+  assert.equal(context.PLANS.length, 0);
+});

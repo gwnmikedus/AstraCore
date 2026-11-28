@@ -77,7 +77,7 @@ def test_guided_setup_has_the_help_toggles_and_no_time_paragraph(browser, eve, m
     assert "/static/js/plan-render.js" in html and "/static/js/guide.js" in html
     guide = script("guide.js")
     assert "const HELP = PLAN_DATA.help_answers" in script("plan-render.js")
-    assert "AC.helpPartsFor(HELP.isk" in guide and "'Your time / week' + timeHelp.button" in guide
+    assert "AC.helpPartsFor(HELP.isk" in guide and "'Your time / week') + timeHelp.button" in guide
     assert "samePlanHTML(step, o, r, res)" in guide
     assert "TIME_NOTE" not in html + guide and "Time estimate: 1.5 min" not in html
 

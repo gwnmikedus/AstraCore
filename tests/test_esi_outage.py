@@ -381,10 +381,16 @@ def test_free_text_settings_have_server_side_limits():
     assert len(s.answered) == LIST_MAX
 
 
-def test_area_form_limits_free_text(browser, eve):
+def test_area_form_limits_free_text(browser, eve, monkeypatch):
+    async def unexpected_request(self, *args, **kwargs):
+        pytest.fail("The area form limit test must not request live ESI data")
+
+    monkeypatch.setattr(ESIClient, "_request", unexpected_request)
     c = browser()
     sso_login(c, eve, new_id(), "Long Area")
-    c.post("/pi/area", data={"csrf_token": csrf(c), "hub_system": "h" * 999, "con": "1"})
+    r = c.post("/pi/area", data={"csrf_token": csrf(c), "hub_system": "h" * 999, "con": "1"},
+               follow_redirects=False)
+    assert r.status_code == 303
     assert len(store.load_settings(me(c)).hub_system) == TEXT_LIMITS["hub_system"]
 
 

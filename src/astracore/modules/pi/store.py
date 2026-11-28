@@ -96,6 +96,14 @@ def set_planet_override(profile_id: int, planet_id: int, richness: Optional[floa
 RESULT_MAX_AGE = 3600
 
 
+EMPTY_PLAN_MESSAGE = ("No colonies fit your current choices. Try a wider Area, a different goal or a lower value "
+                      "for your time. You can also review Products and Buying, then build the plan again.")
+
+
+class EmptyPlan(ValueError):
+    """A zero-colony result is useful as a preview, but cannot become a saved plan."""
+
+
 class StaleResult(ValueError):
     """The displayed result can no longer be saved safely."""
 
@@ -129,6 +137,8 @@ def save_plan_result(profile_id: int, result_id: str, label: str, stamp: Callabl
                         (profile_id, result_id)).fetchone()
         if not row or row["created"] < time.time() - RESULT_MAX_AGE:
             raise StaleResult("This result has expired or been replaced. Recalculate your plan before saving.")
+        if not json.loads(row["result_json"]).get("colonies"):
+            raise EmptyPlan(EMPTY_PLAN_MESSAGE)
         if row["run_id"]:
             return get_plan_run(profile_id, row["run_id"])
         current_id = _check_result_inputs(c, profile_id, row, stamp)

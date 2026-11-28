@@ -201,3 +201,27 @@ def test_candidate_exports_have_the_same_stale_protections_as_saving(plan_client
     response = client.get(f"/pi/export/plan.csv?result={displayed['result_id']}")
     assert response.status_code == 409 and "Recalculate" in response.text
     assert len(calls) == count
+
+
+@pytest.mark.parametrize("active", [False, True])
+def test_empty_server_snapshot_cannot_be_saved_or_replace_active_plan(plan_client, active):
+    client, pid, _, result, _ = plan_client
+    original = store.save_plan_run(pid, "Productive", store.load_settings(pid), result, active=True)
+    empty = {**result, "colonies": [], "totals": {"colonies": 0, "isk_per_day": 0}}
+    from astracore.modules.pi import routes
+    handle = store.remember_plan_result(pid, store.load_settings(pid), empty, routes._result_stamp(pid))
+    response = save(client, handle, active=active)
+    assert response.status_code == 422 and response.json()["empty_plan"]
+    assert "area" in response.json()["error_steps"]
+    assert store.active_plan(pid)["id"] == original
+    assert len(store.list_plan_runs(pid)) == 1
+
+
+def test_empty_suggestion_has_recovery_without_a_saveable_handle(plan_client):
+    client, pid, _, result, _ = plan_client
+    result["colonies"] = []
+    result["totals"] = {"colonies": 0, "isk_per_day": 0}
+    response = suggest(client)
+    assert response["empty_plan"] and "result_id" not in response
+    assert "wider Area" in response["error"] and "lower value" in response["error"]
+    assert not store.list_plan_runs(pid)

@@ -71,6 +71,9 @@ def test_facts_for_a_multi_character_plan_across_systems(pi):
     assert facts["yield_measured"] is None                              # optimizer output alone has no yield source
     summary = service.whatif_summary(res, Settings())
     assert summary["facts"]["characters_used"] == facts["characters_used"]
+    assert summary["self_haul"] is False
+    res["self_haul"] = True
+    assert service.whatif_summary(res, Settings())["self_haul"] is True
 
 
 def test_courier_sell_orders_and_holds_raise_uncertainty():

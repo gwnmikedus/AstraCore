@@ -228,6 +228,8 @@ function planHTML(res, opts = {}) {
   </div>`;
   const tier = AC.tierHelp(res.tier_need);
   if (tier) h += `<p class="help-line">${AC.helpHTML({text: tier.text, label: tier.question, showLabel: true, more: GLOSSARY + '#higher-tiers'})}</p>`;
+  const choice = res.area_choice;
+  if (choice) h = `<p class="muted">Compared ${choice.compared} nearby area${choice.compared === 1 ? '' : 's'}; chose drop-off ${esc(choice.hub)} for ${isk(t.isk_per_day)} ISK/day and about ${num(choice.minutes_per_week / 60, 1)} h/week of upkeep. This is a shortlist comparison using estimates; confirm access and selling locations before building.</p>` + h;
   h = yieldHeadline(res) + h;
   h += AC.planWarningsHTML(res.warnings, opts);
   h += `<div class="toolbar">

@@ -221,6 +221,19 @@ def own_trip(jumps: Optional[int], m3: float, hour_isk: float) -> Optional[dict]
     return {"jumps": jumps, "minutes": round(minutes, 1), "isk": round(minutes / 60 * max(0.0, hour_isk))}
 
 
+def _whole_shares(total: int, weights: List[float]) -> List[int]:
+    """Allocate whole units or ISK without losing the rounding remainder."""
+    if not weights:
+        return []
+    weight_sum = sum(weights)
+    exact = [total * weight / weight_sum for weight in weights] if weight_sum else [total / len(weights)] * len(weights)
+    shares = [math.floor(value) for value in exact]
+    order = sorted(range(len(weights)), key=lambda i: exact[i] - shares[i], reverse=True)
+    for index in order[:total - sum(shares)]:
+        shares[index] += 1
+    return shares
+
+
 def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float],
               books: Dict[int, dict], local: bool, dropoff: str, area: Optional[dict],
               routes: Optional[List[dict]] = None, hour_isk: float = DEFAULT_HOUR_ISK,
@@ -256,6 +269,15 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
     st_choice, st_contracts = allocate(st_lines, hauls, base)
 
     def rows(lines, choice, contracts):
+        freight = {}
+        for market, contract in contracts.items():
+            items = [line for line in lines if line["key"] in contract["lines"]]
+            weights = [_variable(hauls[market], line["qty"] * line["vol"],
+                                 line["qty"] * line["offers"][market]["unit"]) for line in items]
+            if not sum(weights):
+                weights = [line["qty"] * line["offers"][market]["unit"] for line in items]
+            amounts = _whole_shares(round(contract["fee"]), weights)
+            freight.update({line["key"]: amount for line, amount in zip(items, amounts)})
         out = []
         for ln in lines:
             m = choice.get(ln["key"])
@@ -265,11 +287,7 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
             haul, haul_note = 0.0, None
             h = hauls.get(m) if m else None
             if h and h["status"] == "courier":
-                c = contracts[m]
-                # the contract's fee, shared by each line's part of the variable cost
-                weights = {x["key"]: _variable(h, x["qty"] * x["vol"], x["qty"] * x["offers"][m]["unit"])
-                           for x in lines if x["key"] in c["lines"]}
-                haul = c["fee"] * weights[ln["key"]] / (sum(weights.values()) or 1.0)
+                haul = freight[ln["key"]]
                 haul_note = "courier" + (", tariff assumed from the reverse route" if h["approx"] else "")
             elif h and h["status"] == "unpriced":
                 haul_note = ("Delivery not recorded; transport costs unknown."
@@ -325,13 +343,7 @@ def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], drop
                                src.get("isk_per_unit") is None for src in sources)):
             unresolved.append(item)
             continue
-        units = sum(src["units_per_day"] for src in sources)
-        exact = [math.ceil(total) * src["units_per_day"] / units for src in sources]
-        quantities = [math.floor(q) for q in exact]
-        remainder_order = sorted(range(len(sources)), key=lambda i: exact[i] - quantities[i], reverse=True)
-        remaining = math.ceil(total) - sum(quantities)
-        for index in remainder_order[:remaining]:
-            quantities[index] += 1
+        quantities = _whole_shares(math.ceil(total), [src["units_per_day"] for src in sources])
         for src, qty in zip(sources, quantities):
             if not qty:
                 continue

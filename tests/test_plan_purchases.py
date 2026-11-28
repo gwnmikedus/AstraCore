@@ -153,3 +153,18 @@ def test_real_shopping_exports_keep_split_source_quantities_and_unknown_componen
         assert 'combined' in rows[0]['hauling'] and 'Included in combined quote' in md
     else:
         assert len(rows) == 2 and rows[0]['where'] != rows[1]['where']
+
+
+@pytest.mark.parametrize('flat', [False, True])
+def test_current_courier_row_fees_reconcile_to_full_contract_including_flat_only_tariffs(pi, flat):
+    routes = [{**route, 'min_fee': 50000, 'per_m3': 0 if flat else 13,
+               'collateral_pct': 0 if flat else 0.3} for route in ROUTES]
+    quote = checklist.purchases(pi, {}, {'Biofuels': 10, 'Water': 11},
+                                 {2396: {'jita_sell': 10}, 3645: {'jita_sell': 13}}, False, '7G-QIG', AREA,
+                                 routes, settings={'use_self_haul': False, 'use_jita': True,
+                                                   'use_amarr': False, 'use_local': False})
+    freight = sum(contract['fee'] for contract in quote['contracts'])
+    assert freight == 50000 and sum(row['haul_isk'] for row in quote['stock']) == freight
+    assert sum(row['landed_isk'] for row in quote['stock']) == sum(row['isk'] for row in quote['stock']) + freight
+    if flat:
+        assert all(row['haul_isk'] > 0 for row in quote['stock'])

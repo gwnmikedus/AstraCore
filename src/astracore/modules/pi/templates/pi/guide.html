@@ -17,7 +17,7 @@
     <div class="eyebrow">PI / Mission planning</div>
     <h1>Build an operation that fits your life.</h1>
     <div class="ctx">{{ chars|length }} character{{ 's' if chars|length != 1 }}{% if eligible_characters < chars|length %} ({{ eligible_characters }} can plan){% endif %} · {{ slots }} colony slots · <a href="{{ area_url }}">{{ n_systems }} systems selected</a>
-      {% if dropoff %}· drop-off {{ dropoff }}{% endif %}
+      <span id="home-context">{% if s.home_system %}· home {{ s.home_system }}{% elif dropoff %}· drop-off {{ dropoff }}{% endif %}</span>
       · {% if calibrated %}<span class="ok">extractor yield measured (miners only)</span>{% else %}<span class="warn">extractor yield is an estimate (miners only; {{ head_yield|num }} P0/h per head)</span>{% endif %}
       {%- if help_answers %}{{ help_toggle('help-yield-head', help_answers.yield.text, help_answers.yield.label, glossary_url ~ '#' ~ help_answers.yield.more) }}{% endif %}</div>
     <a class="adv" href="{{ advanced_url }}">Advanced: all options on one screen →</a>

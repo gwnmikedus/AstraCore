@@ -10,7 +10,7 @@
   const neb = [[-0.9, -0.4, 900, '255,106,26', 0.10], [0.8, 0.5, 1100, '79,157,255', 0.08], [0.2, -0.9, 700, '255,138,71', 0.06], [-0.4, 0.9, 1000, '79,157,255', 0.05], [1.2, -0.6, 800, '255,106,26', 0.05]];
   const WARPS = [[3.5, 950], [11, 800], [14, 450], [31, 950], [47, 1000], [51, 850], [55, 650]];
   const Z = (T) => { let z = 70 * T; for (const [c, w] of WARPS) z += w * eio(seg(T, c - 0.55, c + 0.4)); return z; };
-  const STEPS = ['Goal', 'Logins', 'Area', 'Products', 'Buying', 'Selling', 'Your plan'];   // the wizard's six main questions
+  const STEPS = ['Goal', 'Logins', 'Home', 'Travel range', 'Products', 'Buying', 'Selling', 'Your plan'];   // the wizard's seven main questions
   const LAST = STEPS.length - 1;
   window.UI = {
     grain(st, t) { const f = Math.floor(t * 24); st.transform = 'translate(' + ((f * 37) % 60) + 'px,' + ((f * 53) % 60) + 'px)'; },
@@ -335,7 +335,7 @@ kit.scene('goal', {
       '<div class="layer goal-cam">' +
       '<div class="panel goal-panel" data-css="left:210px;top:160px;width:1500px;height:760px;padding:46px 60px;box-sizing:border-box">' +
       window.UI.stepper('goal') +
-      '<p class="mono hot" data-css="margin:46px 0 0;font-size:18px">Step 1 of 6</p>' +
+      '<p class="mono hot" data-css="margin:46px 0 0;font-size:18px">Step 1 of 7</p>' +
       '<h3 data-css="margin:12px 0 0;font-family:var(--display, var(--sans, system-ui, sans-serif));font-weight:600;font-size:72px">What do you want from PI?</h3>' +
       '<p data-css="margin:14px 0 0;font-size:26px;color:#a19d94">Choose the balance between income and upkeep. You can change this later.</p>' +
       '<div data-css="display:flex;gap:30px;margin-top:40px">' + cards + '</div></div></div>' +
@@ -382,10 +382,10 @@ kit.scene('goal', {
 {
 const { seg, eo, ei, eio, lerp, TextFx } = kit;
 const QS = [
-  ['Step 2 of 6', 'How often can you log in to restart extractors?', ['Every day', 'Every 2 days', 'Every 3 days', 'Once a week'], 2],
-  ['Step 3 of 6', 'How far are you willing to fly?', ['One system', 'A few nearby systems', 'Wherever pays most'], 1],
-  ['Step 4 of 6', 'How far should your planets process?', ['Only P1 (miners)', 'Up to P2', 'Up to P3', 'Up to P4'], 1],
-  ['Step 6 of 6', 'How do you want to turn products into ISK?', ['Sell at home only', 'Also courier to Jita / Amarr', 'Haul to Jita / Amarr myself'], 1],
+  ['Step 2 of 7', 'How often can you log in to restart extractors?', ['Every day', 'Every 2 days', 'Every 3 days', 'Once a week'], 2],
+  ['Step 3 of 7', 'Where are you based?', ['Choose your home system'], 0],
+  ['Step 4 of 7', 'How far from home will you travel?', ['Home system only', 'Within 3 jumps', 'Within 6 jumps'], 1],
+  ['Step 7 of 7', 'How do you want to turn products into ISK?', ['Home-market estimate', 'Courier to Jita / Amarr', 'Haul to Jita / Amarr myself'], 1],
 ];
 kit.scene('questions', {
   init(kit) {
@@ -398,7 +398,7 @@ kit.scene('questions', {
       '<div class="layer questions-cam" data-css="transform-origin:700px 420px">' +
       '<div class="panel questions-panel" data-css="left:210px;top:160px;width:1500px;height:760px;padding:46px 60px;box-sizing:border-box;transform-origin:50% 0">' +
       window.UI.stepper('questions') + blocks + '</div></div>' +
-      '<div class="words" data-css="left:0;right:0;top:760px;align-items:center;text-align:center"><h2 class="line questions-line" data-css="font-size:104px">Six questions. No spreadsheet.</h2></div>' +
+      '<div class="words" data-css="left:0;right:0;top:760px;align-items:center;text-align:center"><h2 class="line questions-line" data-css="font-size:104px">Seven questions. No spreadsheet.</h2></div>' +
       '<div class="vignette"></div><div class="grain questions-grain"></div></div>'));
     const q = (s) => kit.stage.querySelector(s);
     this.kit = kit;
@@ -428,9 +428,9 @@ kit.scene('questions', {
         o.style.transform = on ? 'scale(' + lerp(0.96, 1, eo(seg(t, a + 0.65, a + 0.85))) + ')' : 'none';
       });
     });
-    // Logins, Area, Products, then Selling: the stepper sweeps past Buying on the way, within the same beat
+    // Logins, Home, Travel range, then Selling: the stepper sweeps past Products and Buying on the way, within the same beat
     let k = 1;
-    for (let i = 1; i < 4; i++) k += (i === 3 ? 2 : 1) * eio(seg(t, i * W - 0.25, i * W + 0.05));
+    for (let i = 1; i < 4; i++) k += (i === 3 ? 3 : 1) * eio(seg(t, i * W - 0.25, i * W + 0.05));
     k += eio(seg(t, 4 * W - 0.25, 4 * W + 0.05));
     window.UI.setStep(this.kit, 'questions', k);
     const back = eio(seg(t, 4.75, 5.9));

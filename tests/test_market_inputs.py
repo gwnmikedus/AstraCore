@@ -166,23 +166,23 @@ def test_each_market_supplies_only_its_own_share():
 
 
 def test_settings_saved_before_the_buying_question_keep_their_wizard_position():
-    from astracore.modules.pi.settings import BUY_STEP
+    from astracore.modules.pi.settings import LEGACY_BUY_STEP
     old = Settings.from_json(json.dumps({'guide_step': 8, 'answered': ['goal', 'sell']}))
     assert old.guide_step == 9 and old.buy_inputs is True
-    early = Settings.from_json(json.dumps({'guide_step': BUY_STEP - 1}))
-    assert early.guide_step == BUY_STEP - 1
+    early = Settings.from_json(json.dumps({'guide_step': LEGACY_BUY_STEP - 1}))
+    assert early.guide_step == LEGACY_BUY_STEP - 1
     new = Settings.from_json(json.dumps({'guide_step': 8, 'buy_inputs': False}))
     assert new.guide_step == 8 and new.buy_inputs is False
 
 
 def test_the_buying_question_sits_where_the_settings_migration_expects_it():
     import re
-    from astracore.modules.pi.settings import BUY_STEP
+    from astracore.modules.pi.settings import LEGACY_BUY_STEP
     html = (Path(__file__).parents[1] / 'src/astracore/static/js/guide.js').read_text()
     steps = html[html.index('const STEPS = ['):html.index('const OPTIONAL_IDS')]
     ids = re.findall(r"^  \{id: '([a-z]+)'", steps, re.M)
-    assert ids.index('buy') == BUY_STEP
-    assert ids[BUY_STEP - 1] == 'tier' and ids[-1] == 'plan'
+    assert ids.index('buy') == LEGACY_BUY_STEP + 1
+    assert ids[LEGACY_BUY_STEP] == 'tier' and ids[-1] == 'plan'
 
 
 def test_buying_rounds_add_to_the_time_estimate():

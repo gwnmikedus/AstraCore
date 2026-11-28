@@ -55,7 +55,7 @@ LIVE_FIELDS = {"effort", "max_tier", "max_systems", "max_jumps", "cycle_days", "
                "cross_character", "cross_character_set", "hub_system", "product_blacklist", "use_buyback", "use_jita",
                "use_amarr", "use_local", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
                "buy_inputs", "input_budget_isk",
-               "answered", "selected_constellations", "extra_area", "auto_area"}
+               "answered", "selected_constellations", "extra_area", "auto_area", "home_system"}
 
 
 def render(request: Request, name: str, page: str, title: str, **ctx) -> HTMLResponse:
@@ -246,6 +246,10 @@ async def area_save(request: Request):
     pid = _pid(request)
     form = await request.form()
     s = store.load_settings(pid)
+    if s.home_system:
+        if form.get("refresh"):
+            await service.load_space(service.planning_characters(pid), s, force=True)
+        return redirect("/pi/plan", "Your home and travel range are set in guided setup.")
     chosen = [int(x) for x in form.getlist("con")]
     new_extra = form.get("extra_area", "").strip()[:TEXT_LIMITS["extra_area"]]
     extra_changed = new_extra != s.extra_area
@@ -280,6 +284,27 @@ async def area_save(request: Request):
     if form.get("select_added"):
         return redirect(AREA_URL, "Added space selected. Review it below, then Save and plan.")
     return redirect(form.get("next") or "/pi/plan")
+
+
+@router.get("/api/home")
+async def api_home(request: Request, name: str):
+    pid = _pid(request)
+    s = store.load_settings(pid)
+    s.home_system = name.strip()[:TEXT_LIMITS["home_system"]]
+    s.max_jumps = 0
+    if not s.home_system:
+        return JSONResponse({"error": "Enter your home system."}, status_code=400)
+    try:
+        area = await service.load_space(service.planning_characters(pid), s)
+    except Exception as error:  # noqa: BLE001 - preserve the answer and offer a retry during ESI outages
+        if not esi_errors.is_outage(error):
+            raise
+        return JSONResponse({"error": "Could not check your home system. " + esi_errors.explain(error)}, status_code=503)
+    if area.get("home_error"):
+        return JSONResponse({"error": area["home_error"]}, status_code=400)
+    home = optimizer.resolve_hub(area, s, {int(k): v for k, v in area["systems"].items()}, {})
+    return JSONResponse({"home_system": home["name"], "selected_constellations": [home["constellation_id"]],
+                         "selling_coverage": selling.coverage(home["name"], area)})
 
 
 @router.get("/api/area")
@@ -332,7 +357,7 @@ async def plan_page(request: Request):
                   {n for n in carrier.courier_origins() if ctx["area"] and space_mod_has(ctx["area"], n)})
     advanced = request.query_params.get("view") == "advanced"
     page = "planner.html" if advanced else "guide.html"
-    if not advanced:
+    if not advanced and not s.home_system:
         s.selected_constellations = store.load_settings(pid).selected_constellations
     eligible = [c for c in ctx["chars"] if setups.can_plan(c)]
     first_visit = not store.has_settings(pid) or not s.answered
@@ -475,6 +500,17 @@ async def api_save(request: Request):
     pid = _pid(request)
     body = await request.json()
     s = _apply(store.load_settings(pid), body)
+    if "home_system" in body and s.home_system:
+        s.home_system = s.home_system.strip()
+        check = copy.deepcopy(s)
+        check.max_jumps = 0
+        area = await service.load_space(service.planning_characters(pid), check)
+        if area.get("home_error"):
+            return JSONResponse({"error": area["home_error"]}, status_code=400)
+        s.home_system = next(iter(area["systems"].values()))["name"]
+    if s.home_system:
+        s.hub_system = s.home_system
+        s.auto_area = False
     store.save_settings(pid, s)
     return JSONResponse({"ok": True})
 

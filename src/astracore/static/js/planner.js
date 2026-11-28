@@ -49,7 +49,7 @@ function init() {
   }
   $('hub_system').value = S.hub_system || '';
   $('auto_area').checked = !!S.auto_area;
-  $('hub_system').disabled = !!S.auto_area;
+  $('hub_system').disabled = !!S.home_system || !!S.auto_area;
   setNever(S.product_blacklist || []);
   setTier(S.max_tier);
   showLabels();

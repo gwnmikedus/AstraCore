@@ -22,10 +22,11 @@ let EXPORT = PLAN_DATA.export, EXPORT_Q = '?current=1';
 // close enough to the best, where "close enough" comes from what an hour of your time is worth.
 let SELL_COVERAGE = PLAN_DATA.selling_coverage || {};
 const SELL = {
-  nohaul: {use_self_haul: false, use_buyback: true, use_local: true, use_jita: false, use_amarr: false, use_sell_orders: false},
-  courier: {use_self_haul: false, use_buyback: true, use_local: true, use_jita: true, use_amarr: true, use_sell_orders: false},
+  nohaul: {use_self_haul: false, use_buyback: false, use_local: true, use_jita: false, use_amarr: false, use_sell_orders: false},
+  buyback: {use_self_haul: false, use_buyback: true, use_local: false, use_jita: false, use_amarr: false, use_sell_orders: false},
+  courier: {use_self_haul: false, use_buyback: false, use_local: false, use_jita: true, use_amarr: true, use_sell_orders: false},
   self: {use_self_haul: true, use_buyback: false, use_local: false, use_jita: true, use_amarr: true, use_sell_orders: false},
-  orders: {use_self_haul: false, use_buyback: true, use_local: true, use_jita: true, use_amarr: true, use_sell_orders: true},
+  orders: {use_self_haul: false, use_buyback: false, use_local: false, use_jita: true, use_amarr: true, use_sell_orders: true},
 };
 // settings.auto_teamwork: for "Up to P3/P4" characters supply each other until the pilot chooses Teamwork.
 const autoTeamwork = st => !st.cross_character && !st.cross_character_set && +st.max_tier >= 3 && PLANNABLE > 1;
@@ -47,13 +48,15 @@ const STEPS = [
      {id: 7, icon: 'calendar-days', label: 'Once a week', patch: {cycle_days: 7}, blurb: 'One login a week, but much less output.'}],
    match: st => +st.cycle_days, logins: true,
    custom: st => ({id: +st.cycle_days, icon: 'map-pin', label: `Every ${st.cycle_days} days`, patch: {cycle_days: +st.cycle_days}, blurb: 'Your current setting.'})},
-  {id: 'area', title: 'Area', q: 'How far are you willing to fly?', isArea: true,
+  {id: 'home', title: 'Home', q: 'Where are you based?', options: [], match: st => st.home_system || null,
+   custom: st => ({label: st.home_system || 'Choose a home system'})},
+  {id: 'area', title: 'Travel range', q: 'How far from home will you travel for colonies?', isArea: true,
    intro: 'More systems mean more planets to choose from (better types, richer deposits), but every system is a stop on your pickup round.',
    options: [
-     {id: 'compact', icon: 'map-pin', label: 'One system', patch: {max_systems: 1, max_jumps: 1}, blurb: 'Everything in a single system near the drop-off.'},
-     {id: 'near', icon: 'route', label: 'A few nearby systems', patch: {max_systems: 3, max_jumps: 3}, blurb: 'Up to 3 systems, at most 3 jumps out.'},
-     {id: 'wide', icon: 'map', label: 'Wherever pays most', patch: {max_systems: 0, max_jumps: 6}, blurb: 'No system limit, up to 6 jumps.'}],
-   match: st => (+st.max_systems === 1 && +st.max_jumps === 1) ? 'compact' : (+st.max_systems === 3 && +st.max_jumps === 3) ? 'near'
+     {id: 'compact', icon: 'map-pin', label: 'One system', patch: {max_systems: 1, max_jumps: 0}, blurb: 'All colonies in your home system.'},
+     {id: 'near', icon: 'route', label: 'Within 3 jumps of home', patch: {max_systems: 3, max_jumps: 3}, blurb: 'Up to 3 systems, at most 3 jumps out.'},
+     {id: 'wide', icon: 'map', label: 'Within 6 jumps of home', patch: {max_systems: 0, max_jumps: 6}, blurb: 'No system limit, up to 6 jumps.'}],
+   match: st => (+st.max_systems === 1 && +st.max_jumps === 0) ? 'compact' : (+st.max_systems === 3 && +st.max_jumps === 3) ? 'near'
                : (+st.max_systems === 0 && +st.max_jumps === 6) ? 'wide' : 'custom',
    custom: st => ({id: 'custom', icon: 'map-pin', label: `${+st.max_systems ? `Up to ${+st.max_systems} system${+st.max_systems === 1 ? '' : 's'}` : 'Any number of systems'}, ≤ ${st.max_jumps} jumps`,
                    patch: {max_systems: +st.max_systems, max_jumps: +st.max_jumps}, blurb: 'Your current setting.'})},
@@ -93,9 +96,10 @@ const STEPS = [
    intro: '',
    options: [
      {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
-     {id: 'courier', icon: 'truck', label: 'Also courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
+     {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
+     {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
      {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your journey time, fuel and loss risk are not priced.'},
-     {id: 'orders', icon: 'trending-up', label: 'Also list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
+     {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
    match: st => Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null},
   {id: 'batch', title: 'Batches', q: 'How often do you want to sell a batch?', metric: 'sell',
    intro: 'Couriers charge a minimum fee per contract. Bigger, less frequent batches spread that fee; smaller ones turn into ISK sooner.',
@@ -112,18 +116,19 @@ const MAIN = STEPS.map((step, i) => OPTIONAL_IDS.has(step.id) ? -1 : i).filter(i
 const RESULT = STEPS.length - 1;
 const QUESTIONS = MAIN.length - 1;
 STEPS.find(s => s.id === 'share').intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
-const routineOnly = step => step.isGoal || (step.id === 'cycle' && !st.selected_constellations?.length);
-STEPS.find(s => s.id === 'sell').intro = 'Each product goes to whichever enabled option pays most after the courier’s fees and your taxes' +
+const routineOnly = step => step.isGoal || (step.id === 'cycle' && (!st.home_system || !st.selected_constellations?.length));
+STEPS.find(s => s.id === 'sell').intro = 'The plan uses only your chosen selling route, after transport fees and your taxes. Local prices remain conditional until you verify an actual buyer. Corp buyback uses the site’s configured terms; it does not discover private corp arrangements' +
   (SELLER.name ? ` (${esc(SELLER.name)} sells: ${AC.pct(SELLER.sales_tax_pct, 2)} sales tax, ${AC.pct(SELLER.broker_fee_pct, 2)} broker fee).` : '.');
 
 // ---- state ----------------------------------------------------------------------------------
 // `st` is what the cards are planned with. Only an answer the user picked (or saw pre-selected) is saved.
 const st = {...S};
-if (!(S.answered || []).includes('area') && !S.selected_constellations?.length) st.auto_area = true;
+if (st.home_system) { st.auto_area = false; st.hub_system = st.home_system; }
 if (Array.isArray(st.product_blacklist)) st.product_blacklist = st.product_blacklist.join(', ');
 const answered = new Set(S.answered || []);
 const saved = {...st};     // what the server has: an answer left without Continue falls back to this
-let cur = Math.max(0, Math.min(+S.guide_step || 0, STEPS.length - 1));
+let cur = FLOW.resumeStep(STEPS, S);
+if (!st.home_system) answered.delete('home');
 const picks = {};          // step id -> option id chosen on this visit
 const results = {};        // step id -> {option id: what-if result}, filled card by card
 const complete = {};       // step id -> every card of its comparison is in
@@ -138,7 +143,8 @@ let hourSaveRevision = 0;
 const STEP_CONTEXT = {
   goal: 'Choose the balance between income and upkeep. You can change this later.',
   cycle: 'Pick a restart schedule you can keep. The planner compares the income and effort.',
-  area: 'Keep colonies close, or travel further for more choices.',
+  home: 'Choose the system where you live, collect products and have corp support.',
+  area: 'Every distance is measured from your home. The planner keeps that home as your drop-off.',
   tier: 'More processing saves cargo space, but factories need supplies.',
   buy: 'Buying inputs lets a few factory planets make P3 or P4. It ties up ISK until you sell.',
   share: 'Decide how tightly to group your characters on useful planets.',
@@ -262,7 +268,7 @@ const iskText = d => d.isk ? `${d.isk > 0 ? '+' : '−'}${isk(Math.abs(d.isk))}/
 const sentence = d => iskText(d) + (d.parts.length ? ` for ${d.parts.join(', ')}` : '');
 
 // ---- question route -------------------------------------------------------------------------
-// Persist the original indices (including optional questions) so older saved positions still open.
+// Saved answers identify the questions; older setups confirm Home before resuming the route.
 const optionalConfirmed = () => [...OPTIONAL_IDS].every(id => answered.has(id));
 const firstMainQuestion = () => MAIN.find(i => STEPS[i].options && !answered.has(STEPS[i].id)) ?? RESULT;
 let optionalReturn = firstMainQuestion();
@@ -336,6 +342,7 @@ async function navigate(target) {
   if (saving || target === cur) return;
   if (OPTIONAL_IDS.has(STEPS[target].id) && !OPTIONAL_IDS.has(STEPS[cur].id)) optionalReturn = cur;
   const step = STEPS[cur];
+  if (step.id === 'home') { go(target); return; }
   if (!step.options) { go(target); return; }
   const pick = picks[step.id], o = answerOf(step, pick), res = results[step.id] || {};
   const valid = !!o && (step.isGoal || !!(res[pick] && !res[pick].error));
@@ -414,7 +421,7 @@ function setHint(text) {
 function needsOwnTrip() {
   return !st.auto_area && !!st.selected_constellations?.length && !SELL_COVERAGE.local && !SELL_COVERAGE.courier && !SELL_COVERAGE.trade_hub && !st.use_self_haul;
 }
-function compareBase() { return needsOwnTrip() ? {...st, ...SELL.self} : {...st}; }
+function compareBase() { return needsOwnTrip() && !answered.has('sell') ? {...st, ...SELL.self} : {...st}; }
 function ownTripNoteHTML(step) {
   if (!needsOwnTrip() || routineOnly(step)) return '';
   return step.id === 'sell'
@@ -427,8 +434,8 @@ function stepOptions(step) {
   let options = step.options.filter(o => !o.isCustom);
   if (step.id === 'sell') {
     step.allOptions ||= [...options];
-    options = step.allOptions.filter(o => st.auto_area || o.id === 'self' ||
-      (o.id === 'nohaul' ? SELL_COVERAGE.local : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
+    options = step.allOptions.filter(o => o.id === 'self' ||
+      (o.id === 'nohaul' ? SELL_COVERAGE.local : o.id === 'buyback' ? SELL_COVERAGE.buyback : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
     if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier)
       options = options.map(o => o.id === 'courier' ? {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'} : o);
   }
@@ -445,7 +452,7 @@ let prefetchTimer = null;
 function prefetchNext(step) {
   clearTimeout(prefetchTimer);
   const next = STEPS[nextIndex(STEPS.indexOf(step))];
-  if (!next || !next.options || !st.selected_constellations?.length) return;
+  if (!next || next.id === 'home' || !next.options || !st.home_system || !st.selected_constellations?.length) return;
   prefetchTimer = setTimeout(() => {
     if (STEPS[cur] !== step || saving) return;
     AC.post(API + '/whatif', {base: compareBase(), prefetch: true,
@@ -460,7 +467,67 @@ function queueText(q) {
   return `AstraCore is busy: ${q.ahead} pilot${q.ahead === 1 ? '' : 's'} ahead of you, about ${wait}. Answers appear as they are ready.`;
 }
 
+function showHome(step) {
+  $('q').dataset.step = 'home';
+  $('q').innerHTML = `<h2 id="question-title" tabindex="-1">Where are you based?</h2>
+    <p class="intro">Choose the system where you live, collect products and have corp support.</p>
+    <p>Your home anchors every travel comparison and stays your collection and shipping point. Alliance sovereignty does not choose a different base for you.</p>
+    <form id="home-form">
+      <label for="home-system">Home system</label>
+      <input id="home-system" name="home_system" value="${esc(st.home_system || '')}" maxlength="100" autocomplete="off" required placeholder="Full solar-system name">
+      <p class="muted">Use the full EVE system name. You will choose how far to travel from here next.</p>
+      <p id="home-error" class="bad" role="status"></p>
+      <div class="nav"><button type="button" class="outline" id="back">Back</button><button type="submit" id="home-next">Continue</button></div>
+    </form>`;
+  $('back').onclick = () => { if (!saving) go(backIndex()); };
+  $('home-form').onsubmit = async event => {
+    event.preventDefault();
+    if (saving) return;
+    const name = $('home-system').value.trim();
+    if (!name) { $('home-error').textContent = 'Enter your home system.'; return; }
+    saving = true;
+    $('home-next').disabled = true;
+    $('back').setAttribute('aria-disabled', 'true');
+    $('home-error').textContent = '';
+    saveStatus('Checking home…');
+    const visit = seq;
+    try {
+      const response = await fetch(API + '/home?' + new URLSearchParams({name}), {credentials: 'same-origin'});
+      const data = await response.json();
+      if (visit !== seq) return;
+      if (!response.ok || data.error) throw new Error(data.error || 'Could not check your home system. Try again.');
+      const changed = data.home_system !== saved.home_system;
+      const nextAnswered = new Set(answered);
+      nextAnswered.add('home');
+      if (changed) { nextAnswered.delete('area'); nextAnswered.delete('sell'); }
+      const patch = {home_system: data.home_system, hub_system: data.home_system, auto_area: false,
+        selected_constellations: data.selected_constellations, max_jumps: Math.min(6, +st.max_jumps),
+        answered: [...nextAnswered], guide_step: nextIndex()};
+      const result = await AC.post(API + '/save', patch);
+      if (result.error || !result.ok) throw new Error(result.error || 'Could not save your home. Try again.');
+      Object.assign(st, patch); Object.assign(saved, patch);
+      answered.clear(); nextAnswered.forEach(id => answered.add(id));
+      SELL_COVERAGE = data.selling_coverage;
+      if ($('home-context')) $('home-context').textContent = '· home ' + data.home_system;
+      Object.keys(results).forEach(id => delete results[id]);
+      Object.keys(complete).forEach(id => delete complete[id]);
+      Object.keys(picks).forEach(id => delete picks[id]);
+      saving = false;
+      saveStatus('Saved', {fade: true});
+      go(nextIndex());
+    } catch (error) {
+      if (visit !== seq) return;
+      saving = false;
+      $('home-next').disabled = false;
+      $('back').setAttribute('aria-disabled', 'false');
+      $('home-error').textContent = error.message || 'Could not check your home system. Try again.';
+      saveStatus('Home not saved');
+    }
+  };
+}
+
 function showQuestion(step) {
+  if (step.id === 'home') { showHome(step); return; }
   $('q').dataset.step = step.id;
   step.options = stepOptions(step);
   const m = step.match(st);
@@ -641,7 +708,7 @@ function choose(step, id) {
 function nextReason(step) {
   const pick = picks[step.id], r = pick != null ? (results[step.id] || {})[pick] : null;
   return FLOW.continueReason({saving, routine: routineOnly(step), isArea: !!step.isArea,
-    hasArea: !!st.selected_constellations?.length, comparing: !complete[step.id], pick: pick ?? null,
+    hasArea: !!st.home_system && !!st.selected_constellations?.length, comparing: !complete[step.id], pick: pick ?? null,
     pickReady: !!(r && !r.error), pickError: !!r?.error});
 }
 function setNext(reason) {
@@ -777,6 +844,7 @@ function advice(step, rec, pick) {
 
 // ---- Area step: constellations + drop-off (advanced) --------------------------------------------
 function areaAdvanced() {
+  if (st.home_system) return '<p id="area-summary" class="muted"></p>';
   return `<label class="check"><input type="checkbox" id="auto-area" ${st.auto_area ? 'checked' : ''}> Let AstraCore choose</label>
     <p class="muted">Compare up to five nearby areas in the space loaded below, using your answers and estimated upkeep. Check that you can use the space; sovereignty alone does not grant access.</p>
     <p id="area-summary" class="muted">Checking the area suggested by your colonies and alliance…</p>
@@ -789,6 +857,11 @@ function areaAdvanced() {
     <div id="area-body"><div class="skel"></div></div></details>`;
 }
 async function wireArea(step) {
+  if (st.home_system) {
+    $('area-summary').textContent = `Home and drop-off: ${st.home_system}. Compare colony locations within your chosen gate-jump range. Check access and POCO taxes in game; nearby space is not automatically usable.`;
+    load(step);
+    return;
+  }
   const det = $('area-adv');
   let areaSeq = 0;
   const loadArea = async (search = null, replaceSelection = false, preserveSelection = false) => {

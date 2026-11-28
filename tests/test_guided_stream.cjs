@@ -108,7 +108,7 @@ function wizard(events) {
   let release;
   const timers = [];
   const context = {
-    STEPS: steps, cur: 0, st: {cycle_days: 3, max_tier: 2, selected_constellations: [1]}, seq: 0, comparisonRequest: null, saving: false,
+    STEPS: steps, cur: 0, st: {home_system: 'Fictional Home', cycle_days: 3, max_tier: 2, selected_constellations: [1]}, seq: 0, comparisonRequest: null, saving: false,
     results: {}, complete: {}, picks: {}, SELL_COVERAGE: {}, API: '/pi/api', AbortController, JSON, Object,
     setTimeout: callback => timers.push(callback), clearTimeout: id => { if (id) timers[id - 1] = null; },
     $: () => ({innerHTML: '', textContent: '', set onclick(f) {}}),
@@ -223,13 +223,14 @@ test('the advanced view compares the three goals only once asked, then keeps the
   assert.equal(posts[1].body.base.effort, 100);
 });
 
-test('automatic area keeps every selling option available until each is planned', () => {
+test('selling only offers routes available from the anchored home', () => {
   const {context} = wizard([]);
-  context.st.auto_area = true;
+  context.st.auto_area = false;
+  context.answered = new Set(['sell']);
   const selling = {id: 'sell', match: () => null, options: ['nohaul', 'courier', 'self', 'orders'].map(id => ({id}))};
-  assert.deepEqual(Array.from(context.stepOptions(selling), option => option.id), ['nohaul', 'courier', 'self', 'orders']);
+  assert.deepEqual(Array.from(context.stepOptions(selling), option => option.id), ['self']);
   vm.runInContext(guide.slice(guide.indexOf('function needsOwnTrip()'), guide.indexOf('function ownTripNoteHTML')), context);
-  assert.equal(context.needsOwnTrip(), false);
+  assert.equal(context.needsOwnTrip(), true);
   assert.equal(context.compareBase().use_self_haul, undefined);
 });
 

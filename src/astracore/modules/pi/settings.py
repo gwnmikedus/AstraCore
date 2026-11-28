@@ -22,9 +22,9 @@ LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + ("poco_tax_pct", "taxes_from_skills", "
                                           "stack_yield_pct", "head_yield_per_hour", "auto_calibrate")
 # Server-side limits for free text a profile can store (issue #92): generous for real use, small enough
 # that a crafted request can't fill the database. Longer values are cut, extra list entries dropped.
-TEXT_LIMITS = {"extra_area": 500, "hub_system": 100}
+TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100}
 TEXT_MAX = 200          # any other text field
-BUY_STEP = 4            # the guided setup's "Buying" question (templates/pi/guide.html STEPS)
+LEGACY_BUY_STEP = 4     # Buying position before Home was added; only for pre-Buying saved setups
 LIST_MAX = 200          # entries in a list setting (constellations, excluded products, answered questions)
 LIST_ITEM_MAX = 100     # characters per text entry
 
@@ -34,6 +34,7 @@ class Settings:
     """Everything the planner can be tuned with. Persisted as JSON in the DB."""
 
     # --- Space (step 2) ----------------------------------------------------------
+    home_system: str = ""                       # explicit home; fixes the drop-off and travel origin
     auto_area: bool = False                     # compare nearby areas instead of manual constellations
     extra_area: str = ""                         # extra names (region/constellation/system)
     selected_constellations: List[int] = field(default_factory=list)
@@ -88,9 +89,9 @@ class Settings:
             for f in fields(cls):
                 if f.name in data:
                     setattr(s, f.name, data[f.name])
-            if "buy_inputs" not in data and int(s.guide_step or 0) >= BUY_STEP:
-                # Saved before the guided setup asked about buying inputs (#225): that question now sits at
-                # BUY_STEP, so a position at or after it moves one on.
+            if "buy_inputs" not in data and int(s.guide_step or 0) >= LEGACY_BUY_STEP:
+                # Saved before Buying was introduced (#225): retain its historical index migration.
+                # The guided UI resumes by answered question IDs when Home has not been confirmed.
                 s.guide_step = int(s.guide_step) + 1
         return s
 

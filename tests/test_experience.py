@@ -97,7 +97,7 @@ def test_outbound_links_have_one_indicator_and_accurate_new_tab_labels(browser):
         assert response.status_code == 200
         links = OutboundLinks.parse(response.text)
         external = [link for link in links if link['attrs']['href'].startswith('https://')]
-        assert external
+        assert external or path == '/'   # the short landing (#316) links only within AstraCore
         for link in external:
             assert link['indicators'] == 1, (path, link['attrs']['href'])
             assert 'external site' in link['text']

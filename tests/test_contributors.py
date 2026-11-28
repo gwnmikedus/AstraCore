@@ -120,14 +120,14 @@ def test_public_pages_show_contributors_before_origin_story_without_network_read
 
     monkeypatch.setattr(httpx.AsyncClient, "get", unexpected)
     client = browser()
-    for path in ("/", "/about", "/credits"):
+    for path in ("/", "/about"):   # the short landing (#316) links to the people instead of repeating them
+        html = client.get(path).text
+        assert 'id="contributors"' not in html and 'id="creator"' not in html
+        assert 'href="/credits#creator"' in html and 'href="/credits#contributors"' in html
+    for path in ("/credits",):
         response = client.get(path)
         assert response.status_code == 200
-        # The introduction keeps a short founder teaser; the full story lives on /credits and /community.
-        founder = 'id="founder"' if path in ("/", "/about") else 'id="creator"'
-        assert response.text.index('id="contributors"') < response.text.index(founder)
-        if path in ("/", "/about"):
-            assert 'id="creator"' not in response.text and 'href="/credits#creator"' in response.text
+        assert response.text.index('id="contributors"') < response.text.index('id="creator"')
         assert 'href="https://github.com/FellowPilot"' in response.text
         assert "Founding capsuleer" in response.text
         assert "CosmicCarrot" in response.text
@@ -135,9 +135,6 @@ def test_public_pages_show_contributors_before_origin_story_without_network_read
         assert "Built by CosmicCarrot" not in response.text
         assert 'href="/credits#contributors"' in response.text
         assert "https://avatars.githubusercontent.com" in response.headers["content-security-policy"]
-        if path in ("/", "/about"):
-            assert response.text.index("Contribute to AstraCore") < response.text.index('id="contributors"')
-            assert "Help shape AstraCore" in response.text
 
 
 def test_first_sync_failure_and_stale_cache_offer_working_github_fallback(browser):
@@ -207,7 +204,7 @@ def test_linked_contributor_renders_both_portraits_and_both_names(browser, monke
     ]})
     sync(lambda request: httpx.Response(200, json=[person("PublicGithub", 123)]))
     client = browser()
-    for path in ("/", "/about", "/credits"):
+    for path in ("/credits",):
         html = client.get(path).text
         section = html.split('<section class="contributors-section"')[1].split('</section>')[0]
         assert 'contributor-character' in section

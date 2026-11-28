@@ -55,6 +55,8 @@
   <span class="st">{{ icon('trending-up') }} Listed: <b>{{ pipe.listed_value|isk }}</b></span><span class="arrow" aria-hidden="true">→</span>
   <span class="st">{{ icon('coins') }} Earned {{ days }}d: <b>{{ earned.net|isk }}</b></span>
 </div>
+{# said once for the whole page instead of on every purchase, haul and restock note (#370) #}
+{% if active or stock or has_colonies %}<p class="muted own-trip-note">Figures on this page leave out trips you fly yourself. {{ own_trip_note }}</p>{% endif %}
 
 {% if active or plans or (checklist and checklist.todo) %}
 <section class="operate-section" id="build" aria-labelledby="build-title">
@@ -80,14 +82,22 @@
     <a href="/pi/export/templates.zip?plan={{ active.id }}">Download its templates</a>{% endif %}</p>
   {% endif %}
   {% if waypoints and plan %}
-  <div class="toolbar">
-    {% for ch in plan.characters if ch.route %}
-      {% for w in waypoints if w.character_id == ch.character_id %}
-      <button class="outline send-route" data-character="{{ w.character_id }}" data-systems='{{ ch.route.order|tojson }}'>
-        {{ icon('send') }} <span>Send <span class="eve-name">{{ ch.name }}</span>’s pickup route to EVE</span></button>
-      {% endfor %}
-    {% endfor %}
+  {# one route control: a character picker and one button, not a button per character (#370) #}
+  {% set route_chars = [] %}
+  {% for ch in plan.characters if ch.route %}{% for w in waypoints if w.character_id == ch.character_id %}{% set _ = route_chars.append(ch) %}{% endfor %}{% endfor %}
+  {% if route_chars %}
+  {% set first = route_chars[0] %}
+  <div class="toolbar route-send">
+    {% if route_chars|length > 1 %}
+    <label for="route-character" class="sr-only">Pickup route for</label>
+    <select id="route-character" class="route-character">
+      {% for ch in route_chars %}<option value="{{ ch.character_id }}" data-systems='{{ ch.route.order|tojson }}'>{{ ch.name }}</option>{% endfor %}
+    </select>
+    {% endif %}
+    <button class="outline send-route" data-character="{{ first.character_id }}" data-systems='{{ first.route.order|tojson }}'>
+      {{ icon('send') }} <span>{% if route_chars|length > 1 %}Send pickup route to EVE{% else %}Send <span class="eve-name">{{ first.name }}</span>’s pickup route to EVE{% endif %}</span></button>
   </div>
+  {% endif %}
   {% endif %}
   {% else %}
   <p class="empty">No active plan yet. <a href="/pi/plan">Make a plan</a> and Operate compares what you've built against it.</p>
@@ -185,10 +195,10 @@
         {%- if c.contracts > 1 %} over {{ c.contracts }} contracts (the courier’s size limit){% endif %}
         {%- if c.carry_jumps %}, then carry it {{ c.carry_jumps }} jump{{ 's' if c.carry_jumps != 1 }} to {{ hl.dropoff }} yourself{% endif %}.
         {% if c.self_haul_trips %}<br>The fee is more than these goods are worth: with a Deep Space Transport
-          ({{ c.self_haul_trips }} trip{{ 's' if c.self_haul_trips != 1 }} of ≈ 60,000 m³) flying it yourself may be cheaper; AstraCore doesn’t price that trip or its risk.{% endif %}
+          ({{ c.self_haul_trips }} trip{{ 's' if c.self_haul_trips != 1 }} of ≈ 60,000 m³) flying it yourself may be cheaper.{% endif %}
         {% if c.approx %}<span class="warn">Approximation:</span> the courier’s tariff lists {{ c.to }} → {{ c.from }} only; the same rate is assumed this way. {% if c.provider_site %}Check it on {{ external_link(c.provider_site, c.provider) }}{% else %}Check it with the courier{% endif %} before you contract.{% endif %}</li>
     {% endfor %}
-    {% if hl.self_haul %}<li>From {{ hl.self_haul|join(' and ') }}: own hauling; journey time, fuel and loss risk are not priced.</li>{% endif %}
+    {% if hl.self_haul %}<li>From {{ hl.self_haul|join(' and ') }}: own hauling.</li>{% endif %}
     </ul>
   </div>
   {% endif %}
@@ -196,6 +206,12 @@
   <b>2 · Upgrade and build, per character and planet</b>
   <p class="muted">Follow each character’s pickup route. Costs are EVE’s standard planetary prices
     {%- if k.prices_at %}; market prices from {{ k.prices_at|ago }}{% endif %}. Customs import tax isn’t included.</p>
+  {% if k.steps %}
+  <div class="build-steps-box">
+    <p class="compact-copy">On every planet:</p>
+    <ol class="build-steps">{% for s in k.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+  </div>
+  {% endif %}
   {% for ch in k.characters %}
   <details class="build-char" {{ 'open' if loop.first }}>
     <summary><b>{{ ch.name }}</b> <span class="muted">· {{ ch.planets|length }} planet{{ 's' if ch.planets|length != 1 }}
@@ -208,14 +224,18 @@
     {% endif %}
     <ol class="build-planets">
     {% for p in ch.planets %}
-      <li>
+      <li class="build-row">
         <p class="build-head">{{ planet_img(p.planet_type, 20) }}<b>{{ p.planet }}</b>
           <span class="muted">{{ p.system }} · {{ p.planet_type }}</span> <span class="act {{ p.action }}">{{ p.action }}</span>
           <span class="{{ p.compat.status }}">{{ p.compat.label }}</span></p>
-        <p class="muted">{{ external_link(p.template_url, p.template) if p.template_url else p.template }} ·
-          {{ external_link(p.template_url or template_repo, 'Template by DalShooth') }} · {{ p.compat.text }}
-          · ≈ {{ p.build_isk|isk }}{% if p.upgrade.isk %} (upgrade {{ p.upgrade.isk|isk }}){% endif %}</p>
-        <ol>{% for s in p.steps %}<li>{{ s }}</li>{% endfor %}</ol>
+        <p class="build-facts muted">
+          <span>{{ external_link(p.template_url, p.template) if p.template_url else p.template }}
+            · {{ external_link(p.template_url or template_repo, 'Template by DalShooth') }}</span>
+          <span>{% if p.kind == 'miner' %}Extract {{ p.p0|join(', ') if p.p0 else 'the resource' }} · {{ '%g'|format(p.program_days) }}-day program
+            {%- else %}Makes {{ p.product }}{% if p.supplies %} · starter stock {% for item, q in p.supplies|dictsort %}{{ q|num }} {{ item }}{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}{% endif %}</span>
+          <span>Command center level {% if p.upgrade.isk %}{{ p.upgrade['from'] }} → {% endif %}{{ p.upgrade.to }}</span>
+          <span>≈ {{ p.build_isk|isk }}{% if p.upgrade.isk %} (upgrade {{ p.upgrade.isk|isk }}){% endif %}</span></p>
+        {% if p.compat.status != 'ok' %}<p class="build-warn {{ p.compat.status }}">{{ icon('triangle-alert') }} {{ p.compat.text }}</p>{% endif %}
       </li>
     {% endfor %}
     </ol>
@@ -294,7 +314,7 @@
     {% if rb.legacy_fallback %}<span class="warn">Some older inputs have no recorded source: those rows use current cached quotes under the saved settings. Recalculate before relying on their effect on profit or working capital.</span>{% endif %}
     {% if rb.transport_unknown %}<span class="warn">This older plan does not record a delivery choice. Confirm transport; no mandatory courier is assumed.</span>{% endif %}
     Customs are separate from the purchase quotes{% if rb.customs_per_day %}: the plan already counts ≈ {{ rb.customs_per_day|isk }}/day for imports and exports{% endif %}.
-    Own-trip time, fuel and loss risk are not priced. Historical plan income and capital have not been recalculated here.</p>
+    Historical plan income and capital have not been recalculated here.</p>
   <div class="scroll"><table><caption>Inputs to buy per restock round</caption><thead><tr><th>Item</th><th>Qty</th><th>Where</th><th>Goods</th><th>Hauling</th><th>Landed</th></tr></thead><tbody>
   {% for s in rb.rows %}
   <tr><td>{{ eve_img(s.item, 16) }}{{ s.item }}</td><td>{{ s.qty|num }}</td>
@@ -493,6 +513,11 @@
 const openFolded = hash => { const t = hash && document.getElementById(hash.slice(1)); if (t && t.tagName === 'DETAILS') t.open = true; };
 document.addEventListener('click', e => { const a = e.target.closest && e.target.closest('a[href^="#"]'); if (a) openFolded(a.hash); });
 window.addEventListener('hashchange', () => openFolded(location.hash)); openFolded(location.hash);
+// the character picker points the one route button at that character's route
+document.querySelectorAll('.route-character').forEach(sel => sel.onchange = () => {
+  const b = sel.parentElement.querySelector('.send-route'), o = sel.selectedOptions[0];
+  if (b && o) { b.dataset.character = o.value; b.dataset.systems = o.dataset.systems; }
+});
 document.querySelectorAll('.send-route').forEach(b => b.onclick = async () => {
   const t = b.innerHTML; b.disabled = true;
   const r = await AC.post('/pi/api/waypoints', {character_id: +b.dataset.character, systems: JSON.parse(b.dataset.systems)});

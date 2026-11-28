@@ -34,5 +34,5 @@ def test_tool_pages_leave_the_station_art_to_public_pages():
 def test_route_button_keeps_the_possessive_on_the_name():
     operate = (ROOT / "modules/pi/templates/pi/operate.html").read_text()
     # A flex button puts its gap between every child; the whole label must be one child.
-    assert "<span>Send <span class=\"eve-name\">{{ ch.name }}</span>’s pickup route to EVE</span>" in operate
+    assert "Send <span class=\"eve-name\">{{ first.name }}</span>’s pickup route to EVE{% endif %}</span>" in operate
     assert "</span>'s" not in operate

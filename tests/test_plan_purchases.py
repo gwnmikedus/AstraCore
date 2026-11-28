@@ -37,7 +37,7 @@ def test_self_haul_preserves_recorded_price_market_and_capital_despite_changed_q
     quote = service.restock_purchases(_context(pi), active)
     assert quote['landed'] == 1000000 and quote['hauling'] == 0 and quote['contracts'] == []
     assert quote['rows'][0]['market'] == 'jita' and quote['rows'][0]['qty'] == 2000
-    assert 'journey time, fuel and loss risk' in quote['rows'][0]['haul_note']
+    assert quote['rows'][0]['haul_note'] == 'Own hauling (not priced).'      # the full note is said once per page (#370)
     assert quote['capital_isk'] == 987654 and quote['customs_per_day'] == 1234
     assert not quote['legacy_fallback'] and active == before
 

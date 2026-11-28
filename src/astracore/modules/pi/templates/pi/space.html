@@ -17,7 +17,17 @@
 
 <form method="post" action="/pi/plan/area">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-{% if area %}
+{% if area and area.matches %}
+<section aria-labelledby="area-matches">
+  <h2 id="area-matches">Places found</h2>
+  <ul>{% for match in area.matches %}
+    <li><b>{{ match.input }}</b>: {% if match.kind == 'missing' %}{% if match.incomplete %}could not check all alliance tickers; try again{% else %}not found{% endif %}{% else %}{{ match.kind.rstrip('s') }} {{ match.name }} — {{ match.system_ids|length }} systems{% endif %}</li>
+  {% endfor %}</ul>
+  <p class="muted">Use full alliance names or the tickers of alliances with sovereignty. Coalitions aren't in EVE's data; add their member alliances instead.</p>
+  {% if added_constellations %}<button name="select_added" value="1" class="outline">Select all added space ({{ added_constellations|length }} constellations)</button>{% endif %}
+</section>
+{% endif %}
+{% if groups %}
 {% set maxscore = groups|map(attribute='constellations')|map('map', attribute='score')|map('max')|max %}
 {% for r in groups %}
 <section class="region">
@@ -91,7 +101,7 @@
 </section>
 {% else %}
 <details>
-  <summary>Add another region, constellation or system</summary>
+  <summary>Add an alliance, region, constellation or system</summary>
   <input name="extra_area" value="{{ s.extra_area }}" placeholder="e.g. Esoteria, O4T-Z5, R-ARKN (comma separated)">
 </details>
 {% endif %}

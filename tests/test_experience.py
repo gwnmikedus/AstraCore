@@ -29,8 +29,11 @@ def test_public_navigation_is_available_on_every_information_page(browser):
         response = client.get(path)
         assert response.status_code == 200
         header = response.text.split('<header class="topbar site-header">')[1].split('</header>')[0]
-        for href in ("/", "/about#preview", "/what-we-read", "/privacy", "/credits", "/auth/login"):
+        for href in ("/", "/about#preview", "/community", "/auth/login"):
             assert f'href="{href}"' in header
+        footer = response.text.split('<footer class="site-footer">')[1]
+        for href in ("/what-we-read", "/privacy", "/credits", "/project", "/releases", "/couriers"):   # footer only (#315)
+            assert f'href="{href}"' in footer and f'href="{href}"' not in header
         assert 'aria-controls="site-navigation"' in header
         assert 'href="/profile"' not in header
         assert '/auth/logout' not in header

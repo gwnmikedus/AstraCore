@@ -1,6 +1,6 @@
 """Canonical destinations for the operation and its supporting pages.
 
-Module sub-navigation (PI: Plan · Area · Settings) comes from `Module.nav` in the module registry.
+Area and Assumptions are Plan sub-views (/pi/plan/area, /pi/plan/assumptions), reached from the Plan page (#312).
 """
 
 PRIMARY_NAV = [

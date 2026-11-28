@@ -34,7 +34,7 @@ def test_saving_expert_values_returns_to_the_open_panel(browser, eve):
     r = c.post("/pi/settings", data={"csrf_token": csrf(c), "__bool_fields__": ["taxes_from_skills", "auto_calibrate"],
                                      "auto_calibrate": "on", "sales_tax_pct": "3.6", "stack_yield_pct": "60",
                                      "buyback_pct": "1"}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/pi/settings?expert=1")
+    assert r.status_code == 303 and r.headers["location"].startswith("/pi/plan/assumptions?expert=1")
     assert r.headers["location"].endswith("#expert")
     s = store.load_settings(me(c))
     assert (s.taxes_from_skills, s.sales_tax_pct, s.stack_yield_pct, s.buyback_pct) == (False, 3.6, 60.0, 90.0)
@@ -102,11 +102,11 @@ def test_advanced_never_produce_is_a_checkbox_per_pi_product(browser, eve, monke
     assert all(p["name"] in boxes for p in routes._product_names(pi))
     assert not any(pi.tier(t) == 0 and pi.name(t) in boxes for t in pi.items)   # raw resources can't be produced
     assert "Home-market buy orders (Paragon Soul / Esoteria / Delve)" in html and "Delve buy orders" not in html
-    assert 'href="/pi/settings?expert=1#expert"' in html
+    assert 'href="/pi/plan/assumptions?expert=1#expert"' in html
     guided = c.get("/pi/plan").text
     data = plan_data(guided)
     assert "Sell at home only" in script("guide.js") and data["home_market"] == "Paragon Soul / Esoteria / Delve"
-    assert data["expert_url"] == "/pi/settings?expert=1#expert" and data["richness_labels"]
+    assert data["expert_url"] == "/pi/plan/assumptions?expert=1#expert" and data["richness_labels"]
 
 
 def test_area_lists_scans_and_measurements_alongside_the_grouped_scan_picker(browser, eve, monkeypatch):

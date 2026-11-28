@@ -43,6 +43,7 @@ from .intel import space as space_mod
 from .module import MODULE
 from .planner import compare, nextup, operate, optimizer, prices, selling, setups
 from .planner import skills as skills_mod
+from .planner.checklist import OWN_TRIP_NOTE
 from .settings import ADMIN_FIELDS, HOUR_DEFAULTS, TEXT_LIMITS, Settings, time_weights
 from .static_data import dalshooth, sde_loader, carrier
 
@@ -861,7 +862,7 @@ async def operate_page(request: Request):
                   checklist=service.first_build(ctx, active), restock_buy=service.restock_purchases(ctx, active),
                   plans=store.list_plan_runs(pid), max_plans=store.MAX_PLANS, freshness=freshness.state(pid),
                   colony_note=freshness.COLONY_NOTE, buyback_site=carrier.buyback_site(),
-                  waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx),
+                  waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx), own_trip_note=OWN_TRIP_NOTE,
                   outside_area=service.plan_outside_area(plan, ctx.get("area"), ctx.get("systems") or {}))
 
 
@@ -1020,7 +1021,7 @@ def _first_build_md(k: Optional[dict]) -> list:
             f"- Command center upgrades (wallet, in game): {fmt.isk(c['upgrades'])}",
             f"- Structures (wallet, in game): {fmt.isk(c['structures'])}",
             f"- Optional factory starter stock (quoted goods and delivery): {fmt.isk(c.get('supplies_landed', c['supplies']))}",
-            k.get("purchase_note", ""), ""]
+            " ".join(x for x in (k.get("purchase_note", ""), OWN_TRIP_NOTE) if x), ""]
     out += ["### 1 · Buy on the market", ""]
     if k["command_centers"]:
         out += ["| Item | Qty | Where | Each | Goods | Hauling | Landed |", "|---|---|---|---|---|---|---|"]

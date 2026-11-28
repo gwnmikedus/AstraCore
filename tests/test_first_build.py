@@ -150,6 +150,13 @@ def test_build_sequence_follows_route_and_never_claims_to_buy(pi):
     miner = one["planets"][1]["steps"]
     assert any("2-day program" in s for s in miner)
     assert two["removals"] == [{"planet": "Old Rock", "system": "FAR", "current": "Water"}]
+    shared = " ".join(k["steps"])                       # said once, above the per-planet rows (#370)
+    assert "New colony" in shared and "Rebuild" in shared and "Extractor colony" in shared and "Factory colony" in shared
+    assert "DalShooth template" in shared and "Planet 11" not in shared
+    assert one["planets"][1]["p0"] == ["Carbon Compounds"] and one["planets"][1]["program_days"] == 2
+    assert one["planets"][0]["program_days"] is None
+    miners_only = _build(pi, {**PLAN, "colonies": [_col(1, "Pilot One", 11, "Barren", "HUB", "miner")]})["steps"]
+    assert not any(s.startswith(("Rebuild", "Factory colony")) for s in miners_only)
     text = " ".join(s for ch in k["characters"] for p in ch["planets"] for s in p["steps"]).lower()
     assert "order" not in text and "automatic" not in text
 
@@ -197,8 +204,70 @@ def test_operate_shows_the_checklist_for_the_active_plan(browser, eve, pi, monke
     assert "Barren Command Center\t2" in html                       # copyable Multibuy list
     assert "Copy Multibuy list" in html and "can’t buy anything or place market orders" in html
     assert "Optional · Factory starter stock" in html and "Biofuels\t1920" in html
-    assert "Fly to HUB with a Barren Command Center" in html
     assert "Template by DalShooth" in html and 'href="https://example.invalid/t"' in html
+    # the shared steps once, then one compact row per planet with only what differs (#370)
+    assert html.count('class="build-steps"') == 1
+    assert html.count("Submit, then refresh AstraCore") == 1
+    assert html.count('class="build-row"') == 2
+    assert "Fly to HUB with a Barren Command Center" not in html                   # no per-planet step lists
+    assert "Extract Carbon Compounds · 2-day program" in html and "Makes Biocells" in html
+    assert "starter stock 1,920 Biofuels, 1,920 Precious Metals" in html
+    assert html.count("Template by DalShooth") == 2                                # credit stays on every row
+    # the unpriced own-trip note is said once for the whole page
+    assert html.count(checklist.OWN_TRIP_NOTE) == 1 and "price that trip" not in html
+
+
+def test_operate_build_rows_keep_planet_specific_warnings(browser, eve, pi, monkeypatch):
+    c = browser()
+    cid = new_id()
+    sso_login(c, eve, cid, "Warner")
+    pid = me(c)
+    plan = {**PLAN, "totals": {"isk_per_day": 1}, "removals": [],
+            "colonies": [_col(cid, "Warner", 12, "Gas", "HUB", "miner"), _col(cid, "Warner", 11, "Barren", "HUB", "miner")],
+            "characters": [{"character_id": cid, "name": "Warner", "route": {"order": ["HUB"]}}]}
+    store.save_plan_run(pid, "Warned", Settings(cycle_days=2), plan, active=True)
+
+    async def fake_ctx(profile_id, *a, **kw):
+        chars = [dict(ch, ccu_level=5, colonies=[]) for ch in service.planning_characters(profile_id)]
+        return {"chars": chars, "pi": pi, "s": Settings(), "books": CC_BOOKS, "area": None, "tpl": _templates()}
+    monkeypatch.setattr(service, "planning_context", fake_ctx)
+    html = c.get("/pi/operate").text
+    assert html.count('class="build-warn warn"') == 1                   # only the Gas planet needs checking
+    assert "Saved on a Barren planet: apply it here and check that every structure lands." in html
+    assert "Fits a Barren planet" not in html                           # a fitting row needs no sentence
+
+
+def test_operate_has_one_pickup_route_control(browser, eve, pi, monkeypatch):
+    from astracore.modules.pi import routes
+
+    c = browser()
+    cid = new_id()
+    sso_login(c, eve, cid, "Router")
+    pid = me(c)
+    other = cid + 1
+    plan = {**PLAN, "totals": {"isk_per_day": 1}, "removals": [],
+            "colonies": [_col(cid, "Router", 11, "Barren", "HUB", "miner")],
+            "characters": [{"character_id": cid, "name": "Router", "route": {"order": ["HUB", "NEXT"]}},
+                           {"character_id": other, "name": "Second", "route": {"order": ["FAR"]}}]}
+    store.save_plan_run(pid, "Routes", Settings(cycle_days=2), plan, active=True)
+
+    async def fake_ctx(profile_id, *a, **kw):
+        chars = [dict(ch, ccu_level=5, colonies=[]) for ch in service.planning_characters(profile_id)]
+        return {"chars": chars, "pi": pi, "s": Settings(), "books": CC_BOOKS, "area": None, "tpl": _templates()}
+    monkeypatch.setattr(service, "planning_context", fake_ctx)
+    monkeypatch.setattr(routes, "_waypoint_chars", lambda _pid: [{"character_id": cid, "name": "Router"},
+                                                                  {"character_id": other, "name": "Second"}])
+    html = c.get("/pi/operate").text
+    assert html.count('class="outline send-route"') == 1
+    assert 'id="route-character"' in html and "Send pickup route to EVE" in html
+    assert f'<option value="{cid}" data-systems=\'["HUB", "NEXT"]\'>Router</option>' in html
+    assert f'<option value="{other}" data-systems=\'["FAR"]\'>Second</option>' in html
+    assert f'data-character="{cid}"' in html                            # the button starts on the first character
+
+    monkeypatch.setattr(routes, "_waypoint_chars", lambda _pid: [{"character_id": cid, "name": "Router"}])
+    html = c.get("/pi/operate").text                                    # one character: no picker
+    assert html.count('class="outline send-route"') == 1 and 'id="route-character"' not in html
+    assert "’s pickup route to EVE" in html
 
 
 def test_local_market_is_only_credited_when_it_sells_the_command_centers(pi):

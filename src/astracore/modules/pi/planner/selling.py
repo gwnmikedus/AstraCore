@@ -297,11 +297,13 @@ def compare_table(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
 def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
               units_per_day: Dict[int, float], per_day: bool = True, local: bool = True,
               origin: Optional[str] = None, origin_jumps: int = 0, self_haul: bool = False,
-              history: Optional[History] = None) -> dict:
+              history: Optional[History] = None, trip_note: bool = True) -> dict:
     """Per shipment cycle (every `ship_every_days`): which products go where, with exact
     courier contract values. If a courier batch is too small to beat the minimum fee, those
     products fall back to their next-best channel. `history` as in channel_values: products whose
-    sell order would pay best but has no evidence it sells are listed in `sell_order_fallback`."""
+    sell order would pay best but has no evidence it sells are listed in `sell_order_fallback`.
+    `trip_note=False` leaves the unpriced own-trip sentence off haul-it-yourself batches, for a page
+    that says it once for everything (Operate, #370)."""
     routes = carrier.routes_cached()
     origin = origin or dropoff
     days = max(1.0, float(s.ship_every_days)) if per_day else 1.0
@@ -382,8 +384,9 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             via = (f" (or move it to the {carrier.pickup_name(origin)} pickup in {origin}, {origin_jumps} jumps, and courier it from there)"
                    if origin != dropoff and origin in carrier.courier_origins() else "")
             batch.update(note=f"Haul it to {'Jita' if c.startswith('jita') else 'Amarr'} "
-                              f"yourself{via}, then sell. Proceeds are before your own trip time, fuel and loss risk; "
-                              "those costs are not priced.")
+                              f"yourself{via}, then sell."
+                              + (" Proceeds are before your own trip time, fuel and loss risk; "
+                                 "those costs are not priced." if trip_note else ""))
         elif c.startswith(("jita", "amarr")) and origin not in HUB_SYSTEMS.values():
             dest = carrier.JITA if c.startswith("jita") else carrier.AMARR
             r = carrier.route(origin, dest, routes)

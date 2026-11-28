@@ -28,6 +28,8 @@ from ..static_data.sde_loader import PIData
 HUBS = (("jita", "Jita 4-4"), ("amarr", "Amarr VIII"))
 LOCAL_MARKET = "Home market"
 DEFAULT_SUPPLY_DAYS = 3.0
+# Said once per Operate page (and once in the plan export), not on every row that involves your own trip (#370).
+OWN_TRIP_NOTE = "Own-trip time, fuel and loss risk are not priced."
 
 
 def buy_source(book: Optional[dict], local: bool) -> Optional[Tuple[str, float]]:
@@ -360,7 +362,7 @@ def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], drop
             goods = None if goods_unit is None else round(goods_unit * qty)
             freight = None if freight_unit is None else total_isk - goods
             if own:
-                note = "Own hauling; journey time, fuel and loss risk are not priced."
+                note = "Own hauling (not priced)."
             elif market == "home":
                 note = "Home-market pickup; confirm seller location and access."
             elif free:
@@ -443,6 +445,28 @@ def _steps(col: dict, compat: dict, upgrade: dict, structures: List[dict], suppl
     return steps
 
 
+def generic_steps(new: bool, rebuild: bool, miners: bool, factories: bool) -> List[str]:
+    """The build steps every planet shares, said once above the per-planet rows (#370).
+    Each row then only gives what differs: template, fit, resource, program length, level and cost."""
+    steps = []
+    if new:
+        steps.append("New colony: fly to the planet's system with a Command Center of that planet's type in your "
+                     "cargo and place it.")
+    if rebuild:
+        steps.append("Rebuild: empty the launchpad and storage, then decommission the old structures "
+                     "(keep the command center).")
+    steps.append("Upgrade the command center to the level shown for the planet, in the planetary interface.")
+    steps.append("Apply the planet's DalShooth template and check that every structure lands before you submit.")
+    if miners:
+        steps.append("Extractor colony: put the extractor heads on the best hotspot for the resource shown and "
+                     "start a program of the length shown.")
+    if factories:
+        steps.append("Factory colony: check that every factory is set to the product shown and routed from the "
+                     "launchpad; import any starter stock through the customs office.")
+    steps.append("Submit, then refresh AstraCore so Operate can see the colony.")
+    return steps
+
+
 def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict], templates: List[dict],
           settings: Optional[dict] = None, local: bool = False,
           planet_names: Optional[Dict[int, dict]] = None, area: Optional[dict] = None,
@@ -500,7 +524,8 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
             "action": col["action"], "kind": col["kind"], "product": col["product"], "tier": col.get("tier"),
             "template": col["template"], "template_url": col.get("template_url"),
             "compat": compat, "upgrade": upgrade, "structures": structures, "supplies": supplies,
-            "build_isk": build_isk,
+            "build_isk": build_isk, "p0": list(col.get("p0") or []),
+            "program_days": cycle_days if col["kind"] == "miner" else None,
             "steps": _steps(col, compat, upgrade, structures, supplies, cycle_days)})
 
     if not todo:
@@ -573,8 +598,7 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
         "supplies_multibuy": carrier.paste_list(supply_totals),
         "unpriced": unpriced,
         "purchase_note": ("Recorded bought inputs use the saved plan’s source mix and unit quotes; optional quantities are scaled. "
-                          "Other startup items use current cached quotes. Customs are separate. "
-                          "Own-trip time, fuel and loss risk are not priced."
+                          "Other startup items use current cached quotes. Customs are separate."
                           + (" Delivery is not recorded for this older plan; confirm transport before buying."
                              if "use_self_haul" not in settings else "")),
         "costs": {"command_centers": round(cc_isk), "upgrades": upgrades_isk, "structures": structures_isk,
@@ -585,4 +609,6 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
         "hauling": {"contracts": buy["contracts"], "self_haul": self_haul, "dropoff": dropoff,
                     "approx": any(c["approx"] for c in buy["contracts"])},
         "characters": sorted(per_char.values(), key=lambda e: e["name"]),
+        "steps": generic_steps(any(c["action"] == "new" for c in todo), any(c["action"] == "rebuild" for c in todo),
+                               any(c["kind"] == "miner" for c in todo), any(c["kind"] != "miner" for c in todo)),
     }

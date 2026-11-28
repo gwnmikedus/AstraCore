@@ -48,6 +48,8 @@ function init() {
     $('hub_system').add(new Option(`${S.hub_system} (outside the selected area: Auto is used)`, S.hub_system));
   }
   $('hub_system').value = S.hub_system || '';
+  $('auto_area').checked = !!S.auto_area;
+  $('hub_system').disabled = !!S.auto_area;
   setNever(S.product_blacklist || []);
   setTier(S.max_tier);
   showLabels();
@@ -67,7 +69,7 @@ function showLabels() { for (const k in labels) { const o = $('o-' + k); if (o) 
 function state() {
   const ms = +$('max_systems').value;
   return {
-    effort: S.effort, hour_isk: +S.hour_isk, max_tier: S.max_tier, max_systems: ms >= 11 ? 0 : ms,
+    auto_area: $('auto_area').checked, effort: S.effort, hour_isk: +S.hour_isk, max_tier: S.max_tier, max_systems: ms >= 11 ? 0 : ms,
     max_jumps: +$('max_jumps').value, cycle_days: +$('cycle_days').value, per_planet: +$('per_planet').value,
     cross_character: $('cross_character').checked, cross_character_set: crossSet, hub_system: $('hub_system').value,
     buy_inputs: $('buy_inputs').checked, input_budget_isk: Math.max(0, +$('input_budget_b').value || 0) * 1e9,
@@ -220,6 +222,7 @@ $('apply-preview').onclick = () => { if (!applying) { clearTimeout(timer); updat
 init();
 for (const k of ['max_systems', 'max_jumps', 'cycle_days', 'per_planet', 'ship_every_days']) $(k).addEventListener('input', () => schedule());
 document.querySelectorAll('#goal button').forEach(b => b.onclick = () => { setGoal(b.dataset.v); schedule(0); });
+$('auto_area').addEventListener('change', () => { $('hub_system').disabled = $('auto_area').checked; schedule(0); });
 for (const k of ['cross_character', 'hub_system', ...CHANNELS]) $(k).addEventListener('change', () => schedule(0));
 $('cross_character').addEventListener('change', () => { crossSet = true; });
 $('buy_inputs').addEventListener('change', () => { $('input_budget_b').disabled = !$('buy_inputs').checked; schedule(0); });

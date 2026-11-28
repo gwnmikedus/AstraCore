@@ -39,6 +39,8 @@
 .page-guide details.who-fold > summary.h::-webkit-details-marker { display: none; }
 .page-guide details.who-fold:not([open]) > summary.h { margin-bottom: 0; }
 .page-guide details.who-fold > .who-route { flex-wrap: wrap; }
+.page-guide #planres .flash > span { min-width: 0; flex: 1 1 18rem; }
+.page-guide #planres .note-links { white-space: normal; }
 .page-guide .todo code { overflow-wrap: anywhere; }   /* the templates folder path never widens a phone screen */
 .rich-toggle { display: block; width: auto; min-height: 28px; margin: 4px 0 0; padding: 2px 8px; font: 400 var(--fs-xs)/18px var(--font-sans); text-transform: none; letter-spacing: 0; }
 

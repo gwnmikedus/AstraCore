@@ -79,13 +79,17 @@ def test_your_reports_show_stage_moved_notice_and_live_banner(browser, eve):
     pid = me(client)
     planned = publish(pid, 501, "status:planned")
     publish(pid, 502)
+    r = client.get("/community", follow_redirects=False)   # something moved: Community opens Your feedback (#314)
+    assert r.status_code == 303 and r.headers["location"] == "/community/feedback"
+    assert "1 new</span>" in client.get("/roadmap").text   # the tab says so from every tab
     page = client.get("/community").text
-    assert "1 of your reports moved" in page and "1 of your reports moved" in page.split("</header>", 1)[0]
+    assert "1 of your reports moved" in page
     assert '<span class="pill stage stage-planned">Planned</span>' in page
     assert '<span class="pill stage stage-review">Under review</span>' in page
     # Seen on this visit: the notice goes away until the next change.
-    page = client.get("/community").text
-    assert "of your reports moved" not in page
+    assert client.get("/community", follow_redirects=False).headers["location"] == "/roadmap"
+    page = client.get("/community/feedback").text
+    assert "of your reports moved" not in page and '<span class="pill stage stage-planned">Planned</span>' in page
     restage(501, "status:released", state="closed", state_reason="completed")
     page = client.get("/community").text
     assert "1 of your reports moved" in page
@@ -142,7 +146,7 @@ def test_credit_shows_on_credits_and_releases_only_when_opted_in_and_accepted(br
     restage(601, "status:in-progress")
     assert community.credited_pilots() == ["Shaping Pilot"]
     assert "Shaping Pilot" in browser().get("/credits").text
-    assert "Shaping Pilot" in browser().get("/community").text
+    assert "Shaping Pilot" in browser().get("/community/about").text
     release = {"references": [{"label": "Copy", "url": "https://github.com/gwnmikedus/AstraCore/issues/601"},
                               {"label": "Other", "url": "https://github.com/gwnmikedus/AstraCore/issues/602"},
                               {"label": "PRs", "url": "https://github.com/gwnmikedus/AstraCore/pulls"}]}
@@ -163,17 +167,17 @@ def test_this_would_help_me_is_one_toggled_mark_per_pilot(browser, eve):
     first, second, anonymous = browser(), browser(), browser()
     sso_login(first, eve, new_id(), "First")
     sso_login(second, eve, new_id(), "Second")
-    page = anonymous.get("/community").text
+    page = anonymous.get("/roadmap").text
     assert 'action="/community/votes"' not in page
     assert anonymous.post("/community/votes", data={"target": "direction:fittings"}).status_code in (401, 403)
     for client in (first, second):
         response = client.post("/community/votes", data={"csrf_token": csrf(client), "target": "direction:fittings"},
                                follow_redirects=False)
         assert response.headers["location"].endswith("#direction-fittings")
-    page = first.get("/community").text
+    page = first.get("/roadmap").text
     assert "2 pilots would use this" in page and 'aria-pressed="true"' in page
     first.post("/community/votes", data={"csrf_token": csrf(first), "target": "direction:fittings"})
-    assert "1 pilot would use this" in first.get("/community").text
+    assert "1 pilot would use this" in first.get("/roadmap").text
     assert community.vote_counts() == {"direction:fittings": 1}
     bad = first.post("/community/votes", data={"csrf_token": csrf(first), "target": "direction:not-a-direction"},
                      follow_redirects=False)
@@ -194,7 +198,7 @@ def test_marks_on_open_ideas_not_bugs_closed_or_hidden(browser, eve):
     assert community.vote_anchor("issue:704") is None
     assert community.vote_anchor("issue:999") is None and community.vote_anchor("drop table") is None
     client.post("/community/votes", data={"csrf_token": csrf(client), "target": "issue:701"})
-    page = client.get("/community").text
+    page = client.get("/roadmap").text
     assert 'id="issue-701"' in page and "1 pilot would use this" in page
     assert "Same problem? Give it a thumbs-up or a comment on GitHub; it helps us prioritise." in page
 
@@ -214,24 +218,25 @@ def test_marks_follow_a_profile_merge_and_go_with_profile_deletion():
 
 
 def test_shape_this_direction_prefills_the_idea_form(browser, eve):
-    hub = browser().get("/community").text
+    hub = browser().get("/roadmap").text
     assert 'href="/feedback?direction=fittings"' in hub and 'id="direction-fittings"' in hub
     client = browser()
     sso_login(client, eve, new_id(), "Shaper")
     page = client.get("/feedback?direction=fittings").text
     assert 'value="Fittings across your alts: "' in page
-    assert "/community#direction-fittings" in page and "You're shaping" in page
+    assert "/roadmap#direction-fittings" in page and "You're shaping" in page
     plain = client.get("/feedback?direction=nope").text
     assert "You're shaping" not in plain and 'value=""' in plain
 
 
 def test_hub_sections_thanks_and_copy(browser):
-    page = browser().get("/community").text
-    for anchor in ('id="roadmap-title"', 'id="reports-title"', 'id="whats-new-title"', 'id="thanks"',
-                   'id="build"', 'id="creator"'):
-        assert anchor in page
-    assert page.index('id="roadmap-title"') < page.index('id="reports-title"') < page.index('id="whats-new-title"') \
-        < page.index('id="thanks"') < page.index('id="build"') < page.index('id="creator"')
+    """Three tabs with their own URLs (#314): each section lives on exactly one of them, in the old order."""
+    roadmap, mine, page = (browser().get(p).text for p in ("/roadmap", "/community/feedback", "/community/about"))
+    assert roadmap.index('id="roadmap-title"') < roadmap.index('id="reports-title"') < roadmap.index('id="released-title"')
+    assert 'id="my-reports-title"' in mine and "Log in to follow the reports" in mine
+    assert page.index('id="whats-new-title"') < page.index('id="thanks"') < page.index('id="build"') < page.index('id="creator"')
+    for tab, others in ((roadmap, ('id="thanks"', 'id="my-reports-title"')), (page, ('id="roadmap-title"', 'id="my-reports-title"'))):
+        assert not any(anchor in tab for anchor in others)
     for text in ("DalShooth/EVE_PI_Templates", "VOC Hauling", "Fuzzwork", "Fenris Creations", "Dutch Legions",
                  "https://janice.e-351.com", "https://everef.net", "https://zkillboard.com",
                  "https://github.com/pyfa-org/Pyfa", "Support never changes access or features",
@@ -243,7 +248,7 @@ def test_hub_sections_thanks_and_copy(browser):
     assert 'href="/credits#creator"' in footer and "revolut.me" not in footer
     project = browser().get("/project").text
     assert project.index("<h2>Report a bug</h2>") < project.index("Found a stowaway?")
-    assert "Shape this direction" in page
+    assert "Shape this direction" in roadmap
     for path in ("/roadmap", "/project", "/credits", "/releases"):
         assert browser().get(path).status_code == 200
 
@@ -273,11 +278,11 @@ def test_a_marked_idea_going_live_is_told_once(browser, eve):
     assert community.marks_live(me(client)) == []
     issue(801, "type:idea", "status:released", **RELEASED)
     assert "1 item you marked is live" in client.get("/about").text
-    head = client.get("/community").text.split('aria-label="On this page"', 1)[0]
+    head = client.get("/community").text   # lands on Your feedback (#314)
     assert "You said this would help you, and it's live" in head and "Idea 801" in head
     assert "/issues/801" in head and 'href="/releases"' in head
     # Told once: the banner and the menu line go away after this visit.
-    assert "it's live" not in client.get("/community").text
+    assert "it's live" not in client.get("/community/feedback").text
     assert "you marked" not in client.get("/about").text
     assert "you marked" not in other.get("/about").text and "it's live" not in other.get("/community").text
 
@@ -297,7 +302,7 @@ def test_a_marked_direction_follows_its_roadmap_issue(browser, eve):
     live = community.marks_live(pid)
     assert [(x["target"], x["title"], x["number"]) for x in live] == [("direction:fittings", "Fittings across your alts", 811)]
     assert "2 items you marked" not in client.get("/about").text and "1 item you marked is live" in client.get("/about").text
-    assert "Fittings across your alts" in client.get("/community").text.split('aria-label="On this page"', 1)[0]
+    assert "it's live: " in (live_page := client.get("/community").text) and "Fittings across your alts" in live_page
     assert community.marks_live(pid) == []
     with db.session() as c:   # cheap on every page: both lookups use an index
         plan = " ".join(r[-1] for r in c.execute("EXPLAIN QUERY PLAN " + community._MARKS_LIVE_SQL, (pid, pid)))
@@ -325,3 +330,16 @@ def test_seen_marks_follow_unmark_merge_export_and_deletion():
     db.delete_profile(dst)
     with db.session() as c:
         assert c.execute("SELECT COUNT(*) FROM community_vote_seen").fetchone()[0] == 0
+
+
+def test_your_feedback_tab_tells_what_happened_to_quick_notes():
+    """#314: the pilot sees how many of their private notes were read or promoted, never the notes of others."""
+    pid, other = db.create_profile("Note Pilot"), db.create_profile("Other Pilot")
+    ids = [community.save_note(pid, "idea", f"Idea number {i}", {}) for i in range(3)]
+    community.save_note(other, "bug", "Someone else's note", {})
+    community.save_note(pid, "clear", "", {"surface": "operate"})          # a rating without words isn't a note
+    assert community.my_notes(pid) == {"sent": 3, "read": 0, "promoted": 0}
+    with db.session() as c:
+        c.execute("UPDATE community_notes SET state='archived' WHERE id=?", (ids[0],))
+        c.execute("UPDATE community_notes SET state='promoted' WHERE id=?", (ids[1],))
+    assert community.my_notes(pid) == {"sent": 3, "read": 2, "promoted": 1}

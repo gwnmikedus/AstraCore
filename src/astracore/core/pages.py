@@ -77,15 +77,15 @@ async def home(request: Request, code: str = "", state: str = ""):
         tiles.append({"module": m, **tile})
     from astracore.esi import errors as esi_errors
     synced = [ch.get("synced_at") for ch in db.list_characters(user["id"])]
-    fresh = freshness.state(user["id"])
-    return render(request, "dashboard.html", page="dashboard", page_title="Dashboard", tiles=tiles,
-                  alerts=_alerts(user["id"], refreshing=fresh["auto"]), freshness=fresh,
-                  colony_note=freshness.COLONY_NOTE, esi_outage=esi_errors.recent_banner(synced))
+    # Home summarises and hands off (#313): Operate shows how fresh the data is and refreshes it on visit.
+    return render(request, "dashboard.html", page="dashboard", page_title="Home", tiles=tiles,
+                  alerts=_alerts(user["id"]), esi_outage=esi_errors.recent_banner(synced))
 
 
-def _alerts(profile_id: int, refreshing: bool = False) -> list:
+def _alerts(profile_id: int) -> list:
     out = [{"kind": n.get("kind", "warn"), "text": n["text"]} for n in db.pop_notices(profile_id)]
     now = time.time()
+    stale = []
     for ch in db.list_characters(profile_id):
         if ch["status"] == "needs_login" or not ch["has_token"]:
             out.append({"kind": "warn", "text": f"{ch['name']} needs a new EVE login.",
@@ -95,10 +95,13 @@ def _alerts(profile_id: int, refreshing: bool = False) -> list:
             if m.id in (ch.get("enabled_modules") or ["pi"]) and missing_required(ch, m.id):
                 out.append({"kind": "warn", "text": f"{ch['name']} needs one more EVE login for {m.name}.",
                             "href": f"/auth/upgrade/{ch['character_id']}", "action": "Log in again"})
-        if ch.get("synced_at") and now - ch["synced_at"] > STALE_AFTER and not refreshing:
-            days = int((now - ch["synced_at"]) // 86400)
-            out.append({"kind": "info", "text": f"{ch['name']}: last ESI refresh {days} days ago.",
-                        "form": "/profile/refresh", "action": "Refresh now"})
+        if ch.get("synced_at") and now - ch["synced_at"] > STALE_AFTER:
+            stale.append(ch)
+    if stale:   # one line for all of them: Home no longer refreshes on visit (#313), Operate does
+        days = int((now - min(ch["synced_at"] for ch in stale)) // 86400)
+        who = stale[0]["name"] if len(stale) == 1 else f"{len(stale)} characters"
+        out.append({"kind": "info", "text": f"{who}: last ESI refresh {days} days ago.",
+                    "form": "/profile/refresh", "action": "Refresh now"})
     return out
 
 
@@ -196,7 +199,7 @@ async def profile_refresh(request: Request):
 
 @router.post("/refresh/auto")
 async def refresh_auto(request: Request):
-    """Home and Operate call this after rendering when their data is stale (#75): it reads the stale
+    """Operate calls this after rendering when its data is stale (#75): it reads the stale
     characters from ESI (or waits for the refresh already running) and the page reloads when it's done."""
     user = _user(request)
     if not user:

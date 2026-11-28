@@ -1,0 +1,6 @@
+{# Area and Assumptions are parts of Plan, not destinations of their own (#312): one way back, one sideways link. #}
+<nav class="eyebrow plan-subview" aria-label="Plan">
+  <a href="/pi/plan">{{ icon('arrow-left') }} Plan</a> /
+  {% if here == 'area' %}<span aria-current="page">Area</span> · <a href="/pi/plan/assumptions">Assumptions</a>
+  {% else %}<a href="/pi/plan/area">Area</a> · <span aria-current="page">Assumptions</span>{% endif %}
+</nav>

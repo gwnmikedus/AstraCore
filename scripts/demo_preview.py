@@ -115,7 +115,7 @@ def create_demo():
 
     @app.get("/demo/{scene}")
     async def scene(request: Request, scene: str):
-        destinations = {"characters": "/profile", "area": "/pi/area", "question": "/pi/plan",
+        destinations = {"characters": "/profile", "area": "/pi/plan/area", "question": "/pi/plan",
                         "result": "/pi/plan?view=advanced", "operate": "/pi/operate"}
         if scene not in destinations:
             return PlainTextResponse("Choose characters, area, question, result or operate.", status_code=404)

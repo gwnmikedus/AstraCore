@@ -1,4 +1,4 @@
-// Refresh on visit (#75): Home and Operate render at once from stored data; when it's stale the
+// Refresh on visit (#75): Operate renders at once from stored data; when it's stale the
 // freshness line carries data-auto-refresh, and this asks the server to read the stale characters
 // from ESI, then reloads the page to show the new data. Needs astracore.js (AC.post).
 (function () {

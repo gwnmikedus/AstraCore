@@ -1,7 +1,5 @@
 {% extends "base.html" %}
 {% from "_artwork.html" import artwork %}
-{% from "_freshness.html" import freshness_line with context %}
-{% from "pi/_next_up.html" import next_up_list %}
 {% block content_class %}ac-stack{% endblock %}
 {% block content %}
 <header class="ac-page-header command-header">
@@ -36,11 +34,12 @@
     </div>
     {% if t.module.id == 'pi' and t.outside_area %}<div class="flash warn space-moved" role="status">{{ icon('triangle-alert') }}<span>Your space changed: this plan's systems are outside your area.</span> <a href="/pi/plan">Replan {{ icon('arrow-right') }}</a></div>{% endif %}
     {% if t.module.id == 'pi' and t.state == 'operate' %}
-    {# Home is a launcher (#109): Operate's top Next up items (the same list) and one plan line #}
-    <div class="command-next command-next-up">
-      <div><div class="eyebrow">Next up</div>
-      {% if t.next_up %}
-        {{ next_up_list(t.next_up, base='/pi/operate', more=t.next_up_more, more_href='/pi/operate#next-up') }}
+    {# Home is a summary per module that hands off to Operate (#313): no Next up list or freshness line of its own. #}
+    {% set waiting = (t.next_up|default([])|length) + t.next_up_more|default(0) %}
+    <div class="command-next command-summary">
+      <div><div class="eyebrow">Your operation</div>
+      {% if waiting %}
+        <h3>{{ waiting }} {{ 'thing needs' if waiting == 1 else 'things need' }} you.</h3><p>{% if t.synced_at %}As of {{ t.synced_at|ago }}. {% endif %}Operate reads your characters again and lists them in order.</p>
       {% elif t.static_missing %}
         <h3>Check your planetary operation.</h3><p>Game data is still loading. Open Operate to see restarts, restocks and pickups.</p>
       {% elif not t.has_colonies %}
@@ -71,10 +70,8 @@
     </div>
     {% endif %}
     {% endif %}
-    {% if t.module.id == 'pi' and t.state in ('plan', 'operate') and freshness %}{{ freshness_line(freshness, '/', colony_note) }}{% endif %}
   </section>
   {% endfor %}
 </div>
 <div class="community-invitation"><div><div class="eyebrow">Built by capsuleers. Shaped together.</div><p>PI is available today. Help choose what comes next for the rest of your operation.</p></div><a class="text-action" href="/roadmap">Explore community directions {{ icon('arrow-right') }}</a></div>
 {% endblock %}
-{% block scripts %}<script src="{{ asset('js/freshness.js') }}"></script>{% endblock %}

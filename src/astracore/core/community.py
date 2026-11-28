@@ -31,7 +31,7 @@ from typing import Optional
 import httpx
 import jwt
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from astracore import config, db
 from . import sessions
@@ -1007,27 +1007,68 @@ templates.env.globals.update(note_kinds=NOTE_KINDS, community_moved=moved_count,
                              release_credits=release_credits)
 
 
-@router.get("/roadmap")
-@router.get("/community")
-async def roadmap_page(request: Request):
-    from . import contributors
-    from .releases import history
+def my_notes(profile_id: int) -> dict:
+    """What happened to the pilot's own written quick notes (ratings without words aren't listed)."""
+    with db.session() as c:
+        rows = dict(c.execute("SELECT state, COUNT(*) FROM community_notes WHERE profile_id=? AND body != '' "
+                              "GROUP BY state", (profile_id,)).fetchall())
+    sent = sum(rows.values())
+    return {"sent": sent, "read": sent - rows.get("new", 0), "promoted": rows.get("promoted", 0)}
 
+
+def _tab(request: Request, tab: str, mine: Optional[list] = None, marked_live: Optional[list] = None, **ctx):
+    """One Community tab (#314): Roadmap, Your feedback or About & credits, under one header."""
+    user = request.state.user
+    mine = (my_reports(user["id"]) if user else []) if mine is None else mine
+    marked_live = (marks_live(user["id"]) if user else []) if marked_live is None else marked_live
+    news = sum(1 for r in mine if r["moved"]) + len(marked_live)
+    titles = {"roadmap": "Roadmap", "feedback": "Your feedback", "about": "About & credits"}
+    return render(request, {"roadmap": "community.html", "feedback": "community_feedback.html",
+                            "about": "community_about.html"}[tab],
+                  page="community", page_title=f"{titles[tab]} · Community", tab=tab, news=news,
+                  mine=mine, marked_live=marked_live, **ctx)
+
+
+@router.get("/community")
+async def community_page(request: Request):
+    """The Community destination: Your feedback when something of yours moved, otherwise the Roadmap."""
+    user = request.state.user
+    if user and (any(r["moved"] for r in my_reports(user["id"])) or marks_live(user["id"])):
+        return RedirectResponse("/community/feedback", status_code=303)
+    return RedirectResponse("/roadmap", status_code=303)
+
+
+@router.get("/roadmap")
+async def roadmap_page(request: Request):
+    user = request.state.user
+    return _tab(request, "roadmap", board=roadmap_board(public_issues()),
+                votes=vote_counts(), voted=my_votes(user["id"]) if user else set(),
+                sync=sync_state(), github_url=repository_url(), research_url=RESEARCH_URL)
+
+
+@router.get("/community/feedback")
+async def my_feedback_page(request: Request):
     user = request.state.user
     mine = my_reports(user["id"]) if user else []
     marked_live = marks_live(user["id"]) if user else []
-    latest = history()[0]
-    response = render(request, "community.html", page="community", page_title="Community",
-                      board=roadmap_board(public_issues()), mine=mine, moved=sum(r["moved"] for r in mine),
-                      live_now=[r for r in mine if r["moved"] and r["stage"] == "live"], marked_live=marked_live,
-                      votes=vote_counts(), voted=my_votes(user["id"]) if user else set(),
-                      latest_release=latest, latest_credits=release_credits(latest), shaped=credited_pilots(),
-                      contributor_credits=contributors.snapshot(), tools=COMMUNITY_TOOLS,
-                      sync=sync_state(), github_url=repository_url(), research_url=RESEARCH_URL)
+    response = _tab(request, "feedback", mine=mine, marked_live=marked_live, moved=sum(r["moved"] for r in mine),
+                    live_now=[r for r in mine if r["moved"] and r["stage"] == "live"],
+                    notes=my_notes(user["id"]) if user else {})
     mark_seen(mine)   # after rendering: this visit shows what moved, the next one starts fresh
     if marked_live:
         mark_marks_seen(user["id"], marked_live)
     return response
+
+
+@router.get("/community/about")
+async def community_about_page(request: Request):
+    from . import contributors
+    from .releases import history
+
+    latest = history()[0]
+    return _tab(request, "about", latest_release=latest, latest_credits=release_credits(latest),
+                shaped=credited_pilots(), contributor_credits=contributors.snapshot(), tools=COMMUNITY_TOOLS,
+                github_url=repository_url())
 
 
 @router.post("/community/votes")
@@ -1037,9 +1078,9 @@ async def community_vote(request: Request):
     target = str(form.get("target") or "")
     anchor = vote_anchor(target)
     if not anchor:
-        return redirect("/community#roadmap-title", "This item can't take a mark right now. It may have closed.", "warn")
+        return redirect("/roadmap#roadmap-title", "This item can't take a mark right now. It may have closed.", "warn")
     added = toggle_vote(user["id"], target)
-    return redirect(f"/community#{anchor}", "Thanks. You're counted as a pilot who would use this." if added
+    return redirect(f"/roadmap#{anchor}", "Thanks. You're counted as a pilot who would use this." if added
                     else "Your mark is removed. Add it again any time.", "ok")
 
 
@@ -1057,7 +1098,7 @@ def direction_prefill(slug: str) -> Optional[dict]:
         return None
     return {"kind": "idea", "title": f"{item['title']}: ",
             "description": f"About the roadmap direction “{item['title']}” "
-                           f"({SITE_URL}/community#direction-{item['slug']}).\n\n"}
+                           f"({SITE_URL}/roadmap#direction-{item['slug']}).\n\n"}
 
 
 @router.get("/feedback")

@@ -4,8 +4,10 @@
 <div class="onb">
   <div class="onboarding-header context-header">
     <div><div class="eyebrow">PI / Prepare your operation</div>
-    <h1>Welcome aboard,<br>{{ user.display_name }}.</h1>
-    <p>Your first character is connected. Add your alts now, or go straight to planning. You can come back any time.</p>
+    {# A returning or multi-character pilot isn't on their first character any more (#316). #}
+    {% set returning = user.onboarded or chars|length > 1 %}
+    <h1>{{ 'Welcome back' if returning else 'Welcome aboard' }},<br>{{ user.display_name }}.</h1>
+    <p>{% if chars|length > 1 %}Your {{ chars|length }} characters are connected. Add more alts, or go straight to planning.{% elif returning %}Your character is connected. Add your alts, or go straight to planning.{% else %}Your first character is connected. Add your alts now, or go straight to planning.{% endif %} You can come back any time.</p>
     <div class="onboarding-readout">{{ icon('circle-check', 'ok') }} <span><b>{{ chars|length }}</b> character{{ 's' if chars|length != 1 }} connected</span><span>{{ icon('shield-check') }} Read-only by default</span></div></div>
     {{ artwork('header-command', '(max-width: 760px) 120px, 320px', 'context-art') }}
   </div>

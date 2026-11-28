@@ -3,6 +3,7 @@ import asyncio
 import copy
 import json
 
+import astracore.app  # noqa: F401 - initialize module locks before asyncio.run on Python 3.9
 from astracore.modules.pi import service
 from astracore.modules.pi.planner import areas
 from astracore.modules.pi.settings import Settings

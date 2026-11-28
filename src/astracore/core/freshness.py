@@ -1,4 +1,4 @@
-"""Refresh on visit (#75): Home and Operate read characters again when their data is getting old.
+"""Refresh on visit (#75): Operate reads characters again when their data is getting old.
 
 The page renders at once from what is stored and says how old it is; when it's older than
 `REFRESH_AFTER`, a small script asks `/refresh/auto` to read the stale characters from ESI and
@@ -17,7 +17,7 @@ from typing import Dict, List, Optional
 from astracore import db
 
 log = logging.getLogger("astracore")
-REFRESH_AFTER = 15 * 60      # data older than this is read again when the pilot opens Home or Operate
+REFRESH_AFTER = 15 * 60      # data older than this is read again when the pilot opens Operate
 FRESH_FOR = 60 * 60          # "Updated 40 min ago" is still green; older is amber
 COLONY_NOTE = ("ESI only updates a colony after you open it in game, so stock and storage are projected "
                "from the last time you looked at it there.")

@@ -117,3 +117,29 @@ def test_auto_area_is_an_explicit_saved_answer_and_manual_form_turns_it_off(brow
                                             'csrf_token': csrf(c)}, follow_redirects=False)
     assert response.status_code == 303
     assert not store.load_settings(pid).auto_area
+
+
+def test_real_comparison_api_retains_selling_recovery_steps(browser, eve, monkeypatch):
+    import json
+    from astracore.core.solvegate import SolveGate
+    from astracore.modules.pi import routes
+
+    c = browser()
+    setup(c, eve)
+    monkeypatch.setattr(routes, 'GATE', SolveGate())
+    monkeypatch.setattr(service, 'data_stamp', lambda pid: (pid, 'fictional recovery data'))
+
+    async def context(pid, settings, **kwargs):
+        return {'solve_s': settings}
+
+    monkeypatch.setattr(service, 'planning_context', context)
+    monkeypatch.setattr(service, 'run_plan', lambda ctx, **kwargs: {
+        'error': 'No productive PI plan fits', 'error_steps': ['area', 'sell', 'goal']})
+    response = c.post('/pi/api/whatif', json={'base': {'auto_area': True}, 'stream': True,
+                     'options': [{'id': 'near', 'patch': {'max_systems': 3, 'max_jumps': 3}}]},
+                      headers={'X-CSRF-Token': csrf(c)})
+    assert response.status_code == 200
+    events = [json.loads(line) for line in response.text.splitlines() if line]
+    card = next(event['card'] for event in events if 'card' in event)
+    assert card['error_steps'] == ['area', 'sell', 'goal']
+    assert events[-1] == {'done': True}

@@ -36,28 +36,45 @@ def _links(html, marker, end="</nav>"):
     return OutboundLinks.parse(html.split(marker, 1)[1].split(end, 1)[0])
 
 
+FOUR = ["/pi/plan", "/pi/operate", "/profile", "/community"]
+
+
 @pytest.mark.parametrize("path,selected,current", [
-    ("/", "/", "page"),
+    ("/", None, None),
     ("/pi/plan", "/pi/plan", "page"),
     ("/pi/plan?view=advanced", "/pi/plan", "page"),
     ("/pi/plan/area", "/pi/plan", "true"),
     ("/pi/plan/assumptions", "/pi/plan", "true"),
     ("/pi/operate", "/pi/operate", "page"),
     ("/profile", "/profile", "page"),
+    ("/about", "/community", "true"),
 ])
-def test_operation_destinations_and_current_section(navigator, path, selected, current):
+def test_four_places_and_current_section(navigator, path, selected, current):
+    """#315: the header and the narrow-screen menu show the same four places; Home is the wordmark."""
     response = navigator.get(path)
     assert response.status_code == 200, response.text
     shortcuts = _links(response.text, '<nav class="header-shortcuts"')
     assert [(link["text"].strip(), link["attrs"]["href"]) for link in shortcuts] == [
-        ("Home", "/"), ("Plan", "/pi/plan"), ("Operate", "/pi/operate"), ("Characters", "/profile")]
+        ("Plan", "/pi/plan"), ("Operate", "/pi/operate"), ("Characters", "/profile"), ("Community", "/community")]
+    expected = [(selected, current)] if selected else []
     assert [(link["attrs"]["href"], link["attrs"]["aria-current"]) for link in shortcuts
-            if "aria-current" in link["attrs"]] == [(selected, current)]
+            if "aria-current" in link["attrs"]] == expected
+    assert '<section class="menu-group menu-primary" aria-labelledby="menu-operation-title">' in response.text
     operation = _links(response.text, '<h2 id="menu-operation-title">', "</section>")
-    assert [link["attrs"]["href"] for link in operation] == ["/", "/pi/plan", "/pi/operate", "/profile"]
+    assert [link["attrs"]["href"] for link in operation] == FOUR
     assert [(link["attrs"]["href"], link["attrs"]["aria-current"]) for link in operation
-            if "aria-current" in link["attrs"]] == [(selected, current)]
+            if "aria-current" in link["attrs"]] == expected
     assert 'class="brand" href="/" aria-label="AstraCore home"' in response.text
+
+
+def test_signed_in_menu_adds_only_what_the_header_lacks(navigator):
+    """Besides the four places (hidden above 860px by nav-menu.css) the menu holds help links and sign out;
+    information pages live in the footer."""
+    html = navigator.get("/pi/operate").text
+    menu = html.split('<div class="menu-panel" id="site-navigation">', 1)[1].split("</details>", 1)[0]
+    hrefs = [link["attrs"]["href"] for link in OutboundLinks.parse(menu)]
+    assert hrefs == FOUR + ["/feedback?kind=bug", "/feedback?kind=idea"]
+    assert 'action="/auth/logout"' in menu and "css/nav-menu.css" in html
 
 
 @pytest.mark.parametrize("path,here", [("/pi/plan/area", "Area"), ("/pi/plan/assumptions", "Assumptions")])
@@ -90,15 +107,32 @@ def test_area_and_settings_urls_redirect_into_plan(browser, old, new):
     assert r.status_code == 301 and r.headers["location"] == new
 
 
+def test_plan_page_reaches_area_and_assumptions(navigator):
+    html = navigator.get("/pi/plan").text
+    for href in ('href="/pi/plan?view=advanced"', 'href="/pi/plan/area"', 'href="/pi/plan/assumptions"'):
+        assert href in html
+    assert 'href="/pi/plan/area"' in navigator.get("/pi/plan?view=advanced").text
+
+
+@pytest.mark.parametrize("old,new", [
+    ("/pi/area", "/pi/plan/area"), ("/pi/settings", "/pi/plan/assumptions"),
+    ("/pi/settings?expert=1", "/pi/plan/assumptions?expert=1"),
+    ("/space", "/pi/plan/area"), ("/settings", "/pi/plan/assumptions"),
+])
+def test_area_and_settings_urls_redirect_into_plan(browser, old, new):
+    r = browser().get(old, follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == new
+
+
 @pytest.mark.parametrize("path", ["/about", "/project", "/credits", "/releases", "/roadmap", "/community/feedback",
                                   "/community/about", "/feedback?kind=bug", "/privacy", "/what-we-read"])
 def test_information_pages_share_one_community_destination(navigator, path):
     response = navigator.get(path)
     assert response.status_code == 200
-    community = _links(response.text, '<h2 id="menu-community-title">', "</section>")
+    header = _links(response.text, '<nav class="header-shortcuts"')
+    community = [link for link in header if link["attrs"]["href"] == "/community"]
     assert len(community) == 1
-    assert community[0]["attrs"]["href"] == "/community"
-    assert community[0]["attrs"]["aria-current"] == "true"   # /community itself redirects to a tab (#314)
+    assert community[0]["attrs"]["aria-current"] == ("page" if path == "/community" else "true")
 
 
 @pytest.mark.parametrize("path,tab", [("/roadmap", "/roadmap"), ("/community/feedback", "/community/feedback"),

@@ -698,6 +698,10 @@ def fallback_stamp(profile_id: int) -> str:
     return _stamp_for_data(data_stamp(profile_id))
 
 
+class PlanningDataChanged(Exception):
+    """The current comparison lost its data snapshot; it needs a visible retry, not silent supersession."""
+
+
 def cached_plan(gate, key):
     result = gate.get_cached(key)
     if result is not None and (result.get("comparison_fallback") or {}).get("expires", math.inf) <= time.time():
@@ -710,6 +714,7 @@ async def solve(profile_id: int, s: Optional[Settings] = None, *, progress=None,
     """Full plan, including a qualified fallback for these exact requested settings and data."""
     gate = gate or GATE
     s = s or store.load_settings(profile_id)
+    generation = store.plan_generation(profile_id)
     key = plan_key(profile_id, s)
     result = cached_plan(gate, key)
     if result is not None:
@@ -721,6 +726,8 @@ async def solve(profile_id: int, s: Optional[Settings] = None, *, progress=None,
         gate.remember(key, result)
         return result
     ctx = await planning_context(profile_id, copy.deepcopy(s), persist_default=False)
+    if store.plan_generation(profile_id) != generation:
+        raise Superseded()
     # A refresh may have changed the data stamp while building the context.
     key = plan_key(profile_id, s)
     result = store.plan_fallback(profile_id, s, fallback_stamp(profile_id))
@@ -731,7 +738,9 @@ async def solve(profile_id: int, s: Optional[Settings] = None, *, progress=None,
     result = await gate.cached(key, run_plan, ctx, **({"progress": progress} if progress else {}))
     if fallback_stamp(profile_id) != stamp:
         gate.discard(key)
-        raise Superseded()
+        if store.plan_generation(profile_id) != generation:
+            raise Superseded()
+        raise PlanningDataChanged()
     result["comparison_stamp"] = stamp
     return result
 

@@ -301,3 +301,23 @@ def test_reset_while_prefetch_runs_cannot_restore_its_old_cache_entry(setup_comp
         await task
     asyncio.run(run())
     assert not gate._cache
+
+
+def test_data_refresh_without_a_new_request_returns_visible_retry_instead_of_silent_supersession(setup_comparison, monkeypatch):
+    client, _, settings, _, _, version = setup_comparison
+    original = service.run_plan
+
+    def changing_data(context, **kwargs):
+        result = original(context, **kwargs)
+        version['value'] += 1
+        return result
+
+    monkeypatch.setattr(service, 'run_plan', changing_data)
+    body = {'base': json.loads(settings.to_json()), 'options': TIERS, 'stream': True}
+    response = client.post('/pi/api/whatif', json=body, headers={'X-CSRF-Token': csrf(client)})
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert events[-1]['retryable'] and 'Retry with the latest data' in events[-1]['error']
+    assert not any(event.get('superseded') for event in events)
+    body['stream'] = False
+    response = client.post('/pi/api/whatif', json=body, headers={'X-CSRF-Token': csrf(client)})
+    assert response.status_code == 409 and response.json()['retryable']

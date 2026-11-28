@@ -72,6 +72,11 @@ def busy_response() -> JSONResponse:
                          "error": "AstraCore is busy, your plan is queued."}, status_code=503)
 
 
+def data_changed_response() -> JSONResponse:
+    return JSONResponse({"error": "Planning data changed while comparing. Retry with the latest data.",
+                         "retryable": True}, status_code=409)
+
+
 def superseded_response() -> JSONResponse:
     return JSONResponse({"superseded": True}, status_code=409)
 
@@ -397,6 +402,8 @@ async def api_suggest(request: Request):
                     or store.plan_settings(s) != store.plan_settings(store.load_settings(pid))):
                 return JSONResponse({"error": "Your planning data or answers changed. Recalculate your plan.",
                                      "stale": True}, status_code=409)
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -454,6 +461,8 @@ async def _advanced_result(request: Request, apply: bool):
             res["preview"] = not apply
             res["baseline"] = store.plan_settings(s) if apply and "error" not in res else baseline
             return JSONResponse(res)
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -527,6 +536,8 @@ async def api_whatif(request: Request):
         async with GATE.request(pid, "whatif"):
             rows = list(await asyncio.gather(*[_whatif_card(pid, base, o) for o in options]))
             fixed = {c["id"]: c for c in service.reconcile_plan_cards(pid, base, options, rows, gate=GATE)}
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -560,6 +571,8 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
                 for row in service.reconcile_plan_cards(pid, base, options, list(rows), gate=GATE):
                     await events.put({"card": row})      # corrections once every card is in
             final = {"done": True}
+        except service.PlanningDataChanged:
+            final = {"error": "Planning data changed while comparing. Retry with the latest data.", "retryable": True}
         except Busy:
             final = {"busy": True, "retry_after": 3}
         except Superseded:
@@ -643,6 +656,8 @@ async def api_alternatives(request: Request):
             alts = await GATE.cached(key, optimizer.alternatives, ctx["pi"], ctx["solve_s"], ctx["area"],
                                      ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
                                      ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"))
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -663,6 +678,8 @@ async def api_sensitivity(request: Request):
             rows = await GATE.cached(key, optimizer.yield_sensitivity, ctx["pi"], ctx["solve_s"], ctx["area"],
                                      ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
                                      ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"))
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -1039,7 +1056,7 @@ def _first_build_md(k: Optional[dict]) -> list:
 async def export_templates(request: Request):
     try:
         res = await _export_plan(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     return Response(dalshooth.zip_pack(res.get("templates_needed", [])), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="astracore-pi-templates.zip"'})
@@ -1049,7 +1066,7 @@ async def export_templates(request: Request):
 async def export_md(request: Request):
     try:
         run = await _export_run(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     res = run["result"]
     if "error" in res:
@@ -1104,7 +1121,7 @@ async def export_md(request: Request):
 async def export_csv(request: Request):
     try:
         res = await _export_plan(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -1125,7 +1142,7 @@ async def export_shopping(request: Request):
     checklist buys them, then the in-game costs (paid from the wallet, not on the market) as cost rows."""
     try:
         run = await _export_run(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     res = run["result"]
     if "error" in res:

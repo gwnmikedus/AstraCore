@@ -27,7 +27,7 @@ def test_home_hero_plays_the_film_once_over_the_header_without_a_video():
     assert re.search(r'<div class="hero-film" data-hero-film aria-hidden="true"', hero)   # decorative: the copy carries it
     assert re.search(r'data-hero-film-replay hidden>', hero) and "Play the film" in hero
     assert re.search(r'data-hero-film-bar hidden>', hero)                                 # no JS: the plain header
-    assert "Fictional example pilots and figures" in hero
+    assert "Fictional example pilots and figures" in hero and hero.count(">Illustrative<") == 1
     assert "<video" not in home and "trailer-dialog" not in home and "astracore-trailer.mp4" not in home
     for path in ("js/hero-film.js", "css/hero-film.css"):
         assert assets.asset(path) in home, path

@@ -20,8 +20,9 @@
   })();
 </script>{% endblock %}
 {% block content %}
-{# Short on purpose (#316): hero (film) → how it works → one preview → FAQ → launch. The tour, Operate feature,
-   directions, contributors and founder teaser live on Community and Credits. #}
+{# Short on purpose (#316): hero (film) → how it works (one walkthrough, #371) → rhythm preview → FAQ → launch.
+   Each visual carries exactly one Illustrative badge and no extra captions. Directions, contributors and the
+   founder teaser live on Community and Credits. #}
 <section class="platform-hero" aria-labelledby="hero-title">
   <picture class="platform-scene" data-parallax="hero">
     <source media="(max-width: 760px)" srcset="{{ asset('img/brand/orbital-command/hero-platform-mobile-480.webp') }} 480w, {{ asset('img/brand/orbital-command/hero-platform-mobile-768.webp') }} 768w, {{ asset('img/brand/orbital-command/hero-platform-mobile-1024.webp') }} 1024w" sizes="(max-width: 390px) 600px, (max-width: 600px) 580px, 100vw" width="1024" height="1536">
@@ -44,7 +45,7 @@
   <button type="button" class="hero-replay" data-hero-film-replay hidden>{{ icon('play') }}<span class="hero-replay-text"><span class="hero-replay-label">Play the film</span><span>PI setup, without the spreadsheet</span></span></button>
   <div class="hero-film" data-hero-film aria-hidden="true" data-audio="{{ asset('js/hero-film-audio.js') }}" data-score="{{ asset('js/hero-film-score.js') }}" data-scenes="{{ asset('js/hero-film-scenes.js') }}"><div class="hero-film-stage"></div></div>
   <div class="hero-film-bar" data-hero-film-bar hidden>
-    <p class="hero-film-note">Fictional example pilots and figures. Real plans use your characters, prices and taxes.</p>
+    <p class="hero-film-note"><span class="pill">Illustrative</span> Fictional example pilots and figures.</p>
     <div class="hero-film-controls">
       <button type="button" class="hero-film-button" data-hero-film-sound aria-pressed="false"><span data-hero-film-icon>{{ icon('volume-x') }}</span><span data-hero-film-label>Sound on</span></button>
       <button type="button" class="hero-film-button" data-hero-film-toggle aria-pressed="false"><span data-hero-film-icon>{{ icon('pause') }}</span><span data-hero-film-label>Pause film</span></button>
@@ -52,28 +53,18 @@
     </div>
   </div>
 </section>
-<section class="landing-section workflow-band" id="pi-today" aria-labelledby="workflow-title">
-{{ gutter_art('poco', 'right') }}
-  <div class="section-heading"><div><div class="eyebrow">How it works / Plan → Build → Operate</div><h2 id="workflow-title">The hard part gets a flight plan.</h2></div><p>No blank spreadsheet.<br>No guessing what comes next.</p></div>
-  <div class="workflow-grid">
-    <div class="workflow-step"><span class="workflow-number">01</span>{{ icon('users', 'xl') }}<h3>Plan your operation.</h3><p>Connect your characters through EVE. Choose your area, schedule and balance of income against effort. Starting fresh works too.</p><span class="workflow-caption">Your schedule sets the constraints</span></div>
-    <div class="workflow-step"><span class="workflow-number">02</span>{{ icon('route', 'xl') }}<h3>Build with a clear list.</h3><p>Follow a character-by-character build list. Download the DalShooth colony templates and place them in EVE.</p><span class="workflow-caption">Ready-to-place colony templates</span></div>
-    <div class="workflow-step"><span class="workflow-number">03</span>{{ icon('factory', 'xl') }}<h3>Operate. Then go fly.</h3><p>Keep an eye on extractors, factory inputs and products waiting to collect. Compare selling channels after fees and taxes.</p><span class="workflow-caption">A plan you can actually fly</span></div>
-  </div>
-</section>
-<section class="landing-section product-proof" aria-labelledby="proof-title">{{ gutter_art('station', 'left') }}<div class="section-heading"><div><div class="eyebrow">A closer look</div><h2 id="proof-title">From every alt to one operation.</h2></div><p>A walkthrough using official EVE assets.<br>Illustrative actions, never live character data.</p></div><section class="landing-hero hero-tour product-tour" data-hero-tour aria-label="Illustrative PI walkthrough">
+<section class="landing-section product-proof" id="pi-today" aria-labelledby="workflow-title">{{ gutter_art('station', 'left') }}<div class="section-heading"><div><div class="eyebrow">How it works / Plan → Build → Operate → Sell</div><h2 id="workflow-title">The hard part gets a flight plan.</h2></div><p>No blank spreadsheet.<br>No guessing what comes next.</p></div><section class="landing-hero hero-tour product-tour" data-hero-tour aria-label="PI walkthrough">
   <div class="hero-copy">
-    <div class="eyebrow">PI / Illustrated walkthrough</div>
     <div class="hero-copy-slides">
       <div data-hero-copy="0">
         <h2>Every character.<br><span>One plan.</span></h2>
         <p class="lead">Your empire is bigger than one character.</p>
-        <p class="hero-description">Bring every alt, every colony, and every system into one plan. AstraCore connects the work so you can see what the whole operation needs.</p>
+        <p class="hero-description">Connect your characters through EVE and bring every alt, colony and system into one plan. Choose your area, schedule and balance of ISK against effort. Starting fresh works too.</p>
       </div>
       <div data-hero-copy="1" hidden>
-        <h2>Pick a pace.<br><span>Then build.</span></h2>
-        <p class="lead">The complicated part gets a flight plan.</p>
-        <p class="hero-description">Choose the balance of ISK and effort that fits your playtime. Compare production chains across your characters, then build with DalShooth colony templates, ready to place.</p>
+        <h2>A clear list.<br><span>Then build.</span></h2>
+        <p class="lead">Production chains across your characters, worked out.</p>
+        <p class="hero-description">Follow a character-by-character build list. Download the DalShooth colony templates and place them in EVE.</p>
       </div>
       <div data-hero-copy="2" hidden>
         <h2>Know what’s next.<br><span>Then go fly.</span></h2>
@@ -91,8 +82,8 @@
   {% include "_hero_tour.html" %}
   <div class="hero-tour-controls" data-hero-controls hidden>
     <div class="hero-tour-tabs" role="tablist" aria-label="AstraCore features">
-      <button id="hero-tab-0" type="button" role="tab" aria-controls="hero-scene-0" aria-selected="true" data-hero-tab="0"><span>01</span> Every character</button>
-      <button id="hero-tab-1" type="button" role="tab" aria-controls="hero-scene-1" aria-selected="false" tabindex="-1" data-hero-tab="1"><span>02</span> Plan &amp; build</button>
+      <button id="hero-tab-0" type="button" role="tab" aria-controls="hero-scene-0" aria-selected="true" data-hero-tab="0"><span>01</span> Plan</button>
+      <button id="hero-tab-1" type="button" role="tab" aria-controls="hero-scene-1" aria-selected="false" tabindex="-1" data-hero-tab="1"><span>02</span> Build</button>
       <button id="hero-tab-2" type="button" role="tab" aria-controls="hero-scene-2" aria-selected="false" tabindex="-1" data-hero-tab="2"><span>03</span> Operate</button>
       <button id="hero-tab-3" type="button" role="tab" aria-controls="hero-scene-3" aria-selected="false" tabindex="-1" data-hero-tab="3"><span>04</span> Sell</button>
     </div>
@@ -110,7 +101,7 @@
         <button type="button" data-approach="balanced" data-product="{{ asset('img/eve/pi/p2-refined/3689-mechanical-parts.png') }}" aria-pressed="false">{{ icon('scale', 'lg') }}<span><strong>Balanced</strong><small>Extra work where it pays</small></span>{{ icon('chevron-right') }}</button>
         <button type="button" data-approach="max" data-product="{{ asset('img/eve/pi/p3-specialized/9848-robotics.png') }}" aria-pressed="false">{{ icon('coins', 'lg') }}<span><strong>Maximum ISK</strong><small>Make every colony count</small></span>{{ icon('chevron-right') }}</button>
       </div>
-      <p class="preview-note">A walkthrough, not an income forecast. Your real plan uses your skills, available planets, prices, and taxes.</p>
+      <p class="preview-note">Not an income forecast: your real plan uses your skills, available planets, prices and taxes.</p>
     </div>
     <div class="preview-output">
       <div class="console-label">Operational preview <span class="pill">Illustrative</span></div>

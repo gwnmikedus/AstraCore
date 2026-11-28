@@ -2,8 +2,8 @@
 {% macro colony(id, planet, product, tier) %}
 <div class="tour-colony" data-node="{{ id }}">{{ port('in', 'top') }}{{ planet_img(planet, 44) }}<div><span class="console-label">{{ tier }}</span><strong>{{ product }}</strong><small>{{ planet }} planet</small></div>{{ port('out', 'bottom') }}</div>
 {% endmacro %}
-<div class="hero-visual" aria-label="Illustrative AstraCore operation">
-  <div class="hero-visual-topline"><span>{{ icon('orbit') }} Operation preview</span><span>Illustrative</span></div>
+<div class="hero-visual" aria-label="Example AstraCore operation">
+  <span class="pill hero-visual-badge">Illustrative</span>
   <div class="hero-visual-scenes">
     <section id="hero-scene-0" class="hero-visual-scene" data-hero-scene="0" role="tabpanel" aria-labelledby="hero-tab-0">
       <div class="tour-scene-heading"><span class="console-label">Across every character</span><h3>3 characters. 3 colony systems. 9 colonies.</h3></div>
@@ -43,12 +43,11 @@
       <div class="tour-map tour-selling-map" data-tour-map="selling">
         <svg class="tour-routes" fill="none" aria-hidden="true"></svg>
         <div class="tour-sell-origin" data-node="origin">{{ icon('boxes', 'xl') }}<strong>RF-K9W</strong><small>Your combined stock</small>{{ port('out', 'right') }}</div>
-        <div class="tour-freighter" data-node="freighter">{{ port('in', 'left') }}<img src="{{ asset('img/eve/renders/28844-rhea-192.webp') }}" srcset="{{ asset('img/eve/renders/28844-rhea-192.webp') }} 192w, {{ asset('img/eve/renders/28844-rhea-384.webp') }} 384w" sizes="192px" width="192" height="192" alt="Rhea jump freighter, illustrative Humpback transport" loading="lazy"><strong>Humpback courier</strong><small>Courier contract · jump-freighter delivery</small>{{ port('out', 'right') }}</div>
+        <div class="tour-freighter" data-node="freighter">{{ port('in', 'left') }}<img src="{{ asset('img/eve/renders/28844-rhea-192.webp') }}" srcset="{{ asset('img/eve/renders/28844-rhea-192.webp') }} 192w, {{ asset('img/eve/renders/28844-rhea-384.webp') }} 384w" sizes="192px" width="192" height="192" alt="Rhea jump freighter for a Humpback courier contract" loading="lazy"><strong>Humpback courier</strong><small>Courier contract · jump-freighter delivery</small>{{ port('out', 'right') }}</div>
         <div class="tour-sell-destination" data-node="market">{{ port('in', 'left') }}{{ icon('wallet', 'xl') }}<strong data-network-destination>Jita 4-4</strong><small data-network-market-method>Buy orders or sell orders</small></div>
       </div>
-      <div class="tour-destinations" role="group" aria-label="Illustrative selling route"><button type="button" data-network-channel="jita" aria-pressed="true">Jita</button><button type="button" data-network-channel="amarr" aria-pressed="false">Amarr</button><button type="button" data-network-channel="local" aria-pressed="false">RF-K9W / Local</button></div>
+      <div class="tour-destinations" role="group" aria-label="Selling route"><button type="button" data-network-channel="jita" aria-pressed="true">Jita</button><button type="button" data-network-channel="amarr" aria-pressed="false">Amarr</button><button type="button" data-network-channel="local" aria-pressed="false">RF-K9W / Local</button></div>
       <p class="tour-sale-description" data-network-sale-description aria-live="polite">Consolidate in O4T-Z5, use Humpback delivery to Jita 4-4, then sell. Your plan compares the return after courier fees and selling taxes.</p>
     </section>
   </div>
-  <div class="hero-visual-bottomline"><span>Connected from extraction to selling</span><span>Example operation · time compressed</span></div>
 </div>

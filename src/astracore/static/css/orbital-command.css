@@ -104,12 +104,6 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
 .art-viewport > img { position: absolute; top: -32px; left: 0; display: block; width: 100%; height: calc(100% + 64px); object-fit: cover; transform: translate3d(0, var(--art-offset, 0px), 0); }
 .pi-story-art .art-viewport { clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 24px 100%, 0 calc(100% - 24px)); }
 .pi-story-art .art-caption { padding: 16px 0; color: var(--ink-muted); font-size: var(--fs-4xs); letter-spacing: .04em; }
-.workflow-band { background: var(--hull); color: var(--ink); padding: 56px 40px; box-shadow: inset 0 0 0 1px var(--line); }
-.workflow-band .workflow-grid { gap: 32px; }
-.workflow-band .workflow-step { background: transparent; border: 0; border-top: 1px solid var(--line-strong); padding: 24px 0 0; }
-.workflow-band .workflow-number { top: 28px; right: 0; }
-.workflow-band .workflow-caption { border-top: 0; padding-top: 0; }
-.workflow-band .workflow-step > .ic { color: var(--signal); margin-bottom: 24px; }
 .product-proof .product-tour { padding: 0; margin: 0; grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr); gap: 24px 40px; }
 .product-tour .hero-copy-slides { min-height: 300px; }
 .product-tour .hero-copy-slides h2 { font-size: clamp(36px, 3.7vw, 52px); line-height: 1.02; }
@@ -226,8 +220,6 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
   .pi-story-copy h2 { font-size: var(--fs-8xl); }
   .pi-story-copy .lead { font-size: var(--fs-xl); line-height: 28px; }
   .pi-story-art { margin-bottom: 0; }
-  .workflow-band { padding: 32px 24px; }
-  .workflow-band .workflow-grid { gap: 24px; }
   .product-proof .product-tour { grid-template-columns: minmax(0, 1fr); gap: 24px; }
   .product-tour .hero-copy-slides { min-height: 330px; }
   .product-tour .hero-copy-slides h2 { font-size: var(--fs-5xl); }
@@ -269,7 +261,6 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
   .platform-copy .primary-link { width: 100%; }
   .platform-copy .assurance-row { margin-top: 16px; }
   .platform-hero { min-height: 830px; }
-  .workflow-band { padding-inline: 16px; }
   .product-tour .hero-copy-slides { min-height: 370px; }
 }
 
@@ -290,7 +281,7 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
 /* Quiet grounds: panels get a short top sheen (no extra lines); the key panel keeps one warm corner. */
 :is(article, .box, .tile, .who, .account, .creator-panel, .onb .step, .card, .page-guide .todo, .page-planner .alt,
     .page-planner .controls, .page-area .con, .advice, .ac-panel,
-    .context-header, .command-header, .operation-start, .preview-console, .workflow-step, .operations-art) {
+    .context-header, .command-header, .operation-start, .preview-console, .operations-art) {
   background-image: linear-gradient(to bottom, var(--sheen), transparent 160px); }
 .command-tile, .launch-panel {
   background-image: radial-gradient(120% 90% at 0 0, var(--core-glow), transparent 60%), linear-gradient(to bottom, var(--sheen), transparent 160px); }

@@ -1,0 +1,26 @@
+{% extends "_community_layout.html" %}
+{% block tab %}
+{% from "_community_macros.html" import help_mark, stage_pill with context %}
+{% for report in live_now %}<p class="flash ok community-live" role="status">{{ icon('circle-check') }}<span>Your {{ 'bug fix' if report.kind == 'bug' else 'idea' }} is live: <a href="/community/reports/{{ report.id }}">{{ report.title }}</a>. Thank you.</span></p>{% endfor %}
+{% for item in marked_live %}<p class="flash ok community-live" role="status">{{ icon('circle-check') }}<span>You said this would help you, and it's live: {% call external_link(item.url, new_tab=false) %}{{ item.title }}{% endcall %}. <a href="/releases">See what's new</a>. Thanks for telling us.</span></p>{% endfor %}
+{% if moved %}<p class="community-moved" role="status">{{ icon('sparkles') }} {{ moved }} of your reports moved since your last visit.</p>{% endif %}
+{% if user %}
+<section class="ac-section" aria-labelledby="my-reports-title" id="your-reports"><h2 id="my-reports-title">Your bug reports &amp; ideas</h2>
+<p class="muted">Track feedback you submitted through AstraCore.</p>
+{% if mine %}<p class="muted">Only you and the maintainer see who sent these. The status follows the public discussion on GitHub.</p>
+<ul class="community-report-list">{% for report in mine %}<li{% if report.moved %} class="report-moved"{% endif %}><a href="/community/reports/{{ report.id }}">{{ report.title }}</a><span class="report-state">{% if report.moved %}<span class="report-moved-label">Moved</span>{% endif %}{{ stage_pill(report) }}{% if report.stage == 'declined' %} {% call external_link(report.issue.url, new_tab=false) %}Read the reply{% endcall %}{% endif %}{% if report.credit %}<span class="muted">Reported by {{ report.credit.name }}</span>{% endif %}</span></li>{% endfor %}</ul>
+{% else %}<p class="muted">You haven't submitted a bug report or idea yet. When you do, you'll see here where it stands: Under review · Planned · Being built · Going live soon · Live.</p>{% endif %}
+</section>
+<section class="ac-section" aria-labelledby="my-notes-title" id="your-notes"><h2 id="my-notes-title">Your quick notes</h2>
+{% if notes.sent %}<p>You sent {{ notes.sent }} private {{ 'note' if notes.sent == 1 else 'notes' }} with the Feedback button.
+  {% if notes.read %}The maintainer has read {{ notes.read }}{% if notes.promoted %}, and {{ notes.promoted }} became {{ 'a public report' if notes.promoted == 1 else 'public reports' }}{% endif %}.{% else %}{{ 'It is' if notes.sent == 1 else 'They are' }} waiting to be read.{% endif %}</p>
+<p class="muted">Quick notes stay private: only the maintainer reads them, and they never reach GitHub on their own.</p>
+{% else %}<p class="muted">Spotted something while flying? The Feedback button on every page sends a private note in a few words. Only the maintainer reads it.</p>{% endif %}
+</section>
+{% else %}
+<section class="ac-section" aria-labelledby="my-reports-title" id="your-reports"><h2 id="my-reports-title">Your bug reports &amp; ideas</h2>
+<p class="muted">Log in to follow the reports and ideas you sent: Under review · Planned · Being built · Going live soon · Live.</p>
+<p><a class="text-action" href="/auth/login">{{ icon('key-round') }} Log in with EVE</a></p>
+</section>
+{% endif %}
+{% endblock %}

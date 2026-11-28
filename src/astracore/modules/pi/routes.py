@@ -3,8 +3,8 @@
 /pi            -> lands on the right page (connect characters / Plan / Operate)
 /pi/operate    -> the daily screen
 /pi/plan       -> the guided wizard (?view=advanced: every option on one screen)
-/pi/area       -> constellations and drop-off
-/pi/settings   -> economics and yield
+/pi/plan/area  -> constellations and drop-off, every system listed (a Plan sub-view; the wizard asks the same in step 3)
+/pi/plan/assumptions -> taxes and the Expert panel (yield, shared deposits); /pi/area and /pi/settings 301 here (#312)
 /pi/glossary   -> plain-English PI terms, linked from the "?" answers
 /pi/api/...    -> JSON for the wizard and the advanced view (CSRF header required)
 /pi/export/... -> templates zip, plan .md / .csv, first-build shopping .csv
@@ -136,7 +136,11 @@ def _space_flash(request: Request, pid: int) -> dict:
     return {"flash": note, "flash_kind": "info"} if note and not request.query_params.get("msg") else {}
 
 
-@router.get("/area", response_class=HTMLResponse)
+AREA_URL = "/pi/plan/area"
+ASSUMPTIONS_URL = "/pi/plan/assumptions"
+
+
+@router.get("/plan/area", response_class=HTMLResponse)
 async def area_page(request: Request):
     pid = _pid(request)
     chars = service.planning_characters(pid)
@@ -203,16 +207,17 @@ def _richness_value(planet, raw):
     return int(planet), value, None
 
 
-@router.post("/area/richness")
+@router.post("/plan/area/richness")
+@router.post("/area/richness")   # forms rendered before #312
 async def area_richness(request: Request):
     """Remove (or set) one planet's scanned richness from the Area page's list. Empty value = remove."""
     pid = _pid(request)
     form = await request.form()
     planet, value, err = _richness_value(form.get("planet_id", ""), form.get("richness", ""))
     if err:
-        return redirect("/pi/area#richness", err, "warn")
+        return redirect(AREA_URL + "#richness", err, "warn")
     store.set_planet_override(pid, planet, value)
-    return redirect("/pi/area#richness", "Planet richness saved." if value is not None else "Override removed.")
+    return redirect(AREA_URL + "#richness", "Planet richness saved." if value is not None else "Override removed.")
 
 
 @router.post("/api/richness")
@@ -229,7 +234,8 @@ async def api_richness(request: Request):
     return JSONResponse({"ok": True, "planet_id": planet, "richness": value})
 
 
-@router.post("/area")
+@router.post("/plan/area")
+@router.post("/area")   # forms rendered before #312
 async def area_save(request: Request):
     pid = _pid(request)
     form = await request.form()
@@ -240,7 +246,7 @@ async def area_save(request: Request):
     refresh = bool(form.get("refresh"))
     if not chosen and not (extra_changed or refresh):
         # never save an empty selection: it would quietly turn back into the default on the next visit
-        return redirect("/pi/area", "Select at least one constellation. Nothing was changed.", "warn")
+        return redirect(AREA_URL, "Select at least one constellation. Nothing was changed.", "warn")
     if chosen:
         s.selected_constellations = chosen
     s.hub_system = form.get("hub_system", "")[:100]
@@ -254,11 +260,11 @@ async def area_save(request: Request):
             if not esi_errors.is_outage(e):
                 raise
             log.warning("area refresh failed: %r", e)
-            return redirect("/pi/area", "Your choices are saved, but the area couldn't be read from EVE. "
+            return redirect(AREA_URL, "Your choices are saved, but the area couldn't be read from EVE. "
                             + esi_errors.explain(e), "warn")
         msg = ("Reloaded from ESI and saved your selection." if refresh else
                "Added places are listed below: tick the constellations you want, then Save and plan.")
-        return redirect("/pi/area", msg)
+        return redirect(AREA_URL, msg)
     return redirect(form.get("next") or "/pi/plan")
 
 
@@ -320,7 +326,7 @@ async def plan_page(request: Request):
                   blocked_characters=len(ctx["chars"]) - len(eligible),
                   n_systems=len(ctx["systems"]) if advanced or s.selected_constellations else 0,
                   dropoff=ctx["dropoff"] if advanced or s.selected_constellations else None, selling_coverage=selling.coverage(ctx["dropoff"], ctx["area"]), seller=ctx["seller"], api="/pi/api", export="/pi/export",
-                  settings_url="/pi/settings", operate_url="/pi/operate", advanced_url="/pi/plan?view=advanced",
+                  settings_url=ASSUMPTIONS_URL, area_url=AREA_URL, operate_url="/pi/operate", advanced_url="/pi/plan?view=advanced",
                   guided_url="/pi/plan", first_visit=first_visit, panel=character_panel(pid),
                   plans=store.list_plan_runs(pid), waypoints=_waypoint_chars(pid), hour_defaults=HOUR_DEFAULTS,
                   esi_outage=service.outage_banner(ctx), products=_product_names(ctx.get("pi")),
@@ -329,7 +335,7 @@ async def plan_page(request: Request):
                   **_space_flash(request, pid))
 
 
-EXPERT_URL = "/pi/settings?expert=1#expert"
+EXPERT_URL = ASSUMPTIONS_URL + "?expert=1#expert"
 
 
 def _product_names(pi) -> list:
@@ -1103,7 +1109,7 @@ async def export_shopping(request: Request):
 
 
 # ----------------------------------------------------------------------------- settings
-@router.get("/settings", response_class=HTMLResponse)
+@router.get("/plan/assumptions", response_class=HTMLResponse)
 async def settings_page(request: Request):
     pid = _pid(request)
     s = store.load_settings(pid)
@@ -1114,7 +1120,7 @@ async def settings_page(request: Request):
     from .intel import richness as rich
     measured = rich.measured_richness({c["character_id"]: c["colonies"] for c in chars}, cal) if cal else {}
     customs_on = [c["name"] for c in service.characters(pid) if bundle_active(c, "pi.optional.customs")]
-    return render(request, "settings.html", "settings", "Settings", s=s, calibrated=cal, measured=measured,
+    return render(request, "settings.html", "settings", "Plan assumptions", s=s, calibrated=cal, measured=measured,
                   expert_open=request.query_params.get("expert") == "1",
                   rates=[skills_mod.character_rates(c) for c in chars if c.get("skills")],
                   seller=skills_mod.best_seller(chars), poco=skills_mod.customs_rates(chars),
@@ -1122,7 +1128,8 @@ async def settings_page(request: Request):
                   esi_outage=outage.banner(c.get("synced_at") for c in chars))
 
 
-@router.post("/settings")
+@router.post("/plan/assumptions")
+@router.post("/settings")   # forms rendered before #312
 async def settings_save(request: Request):
     pid = _pid(request)
     form = await request.form()
@@ -1152,7 +1159,8 @@ async def reset_pi(request: Request):
 
 
 # ----------------------------------------------------------------------------- old MVP paths (301: bookmarks keep working)
-_OLD = {"/space": "/pi/area", "/planner": "/pi/plan", "/operate": "/pi/operate", "/settings": "/pi/settings",
+_OLD = {"/space": AREA_URL, "/planner": "/pi/plan", "/operate": "/pi/operate", "/settings": ASSUMPTIONS_URL,
+        "/pi/area": AREA_URL, "/pi/settings": ASSUMPTIONS_URL,   # Area and Settings became Plan sub-views (#312)
         "/characters": "/profile", "/export/templates.zip": "/pi/export/templates.zip",
         "/export/plan.md": "/pi/export/plan.md", "/export/plan.csv": "/pi/export/plan.csv"}
 

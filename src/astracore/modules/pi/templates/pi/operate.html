@@ -363,7 +363,7 @@
   <div class="cards">
     <div class="card"><div class="v">{{ c.total_m3|m3 }}</div><div class="l">PI products in {{ c.locations }} hangar{{ 's' if c.locations != 1 }}</div></div>
     <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value</div></div>
-    <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">net after fees and taxes{% if c.self_haul %}, before your own hauling{% endif %}</div></div>
+    <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}, before your own hauling{% endif %}</div></div>
   </div>
   {% if c.seller %}
   <p>{{ icon('lightbulb') }} <strong>Sell with {{ c.seller.name }}</strong> ({{ c.seller.sales_tax_pct|pct(2) }} sales tax).
@@ -416,6 +416,7 @@
         {% else %}
           <div class="muted itemlist">{% for k, v in b['items'].items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</div>
         {% endif %}
+        {% if b.note and not b.hold %}<div class="muted warn">{{ b.note }}</div>{% endif %}
       </div>
       {% endfor %}
     </div>

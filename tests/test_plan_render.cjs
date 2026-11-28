@@ -184,3 +184,29 @@ test('richness on the result is one short button until opened, labelled like the
   assert.equal(richnessLabel({richness: 0.9, richness_source: 'extractors'}, LABELS), 'Your extractors: 0.9×');
   assert.equal(richnessToggleHTML({planet: 'old plan without ids', richness: 1}, LABELS), '');
 });
+
+test('legacy regional demand never presents its depth as verified buyers at the drop-off', () => {
+  const html = demandRow({channel: 'local_buy', market: 'home', side: 'buy', status: 'ok',
+    immediate: {filled: 70, short: 0, avg_net: 100, quoted_net: 100, levels: 1}});
+  assert.match(html, /Buyer location unverified/);
+  assert.match(html, /Conditional regional-book estimate/);
+  assert.doesNotMatch(html, /Enough buyers/);
+});
+
+test('legacy local batches replace stored instant claims without changing historical values', () => {
+  const context = {AC: {helpFor: () => ''}, HELP: {}, GLOSSARY: '', SETTINGS_URL: '',
+    esc: String, isk: String, num: String, m3: String, incomeCheckHTML: () => '',
+    sellOrdersHTML: () => '', renderDemand: () => ''};
+  vm.createContext(context);
+  vm.runInContext(render.slice(render.indexOf('const HOME_SALE_CAVEAT'), render.indexOf('// opts.steps')), context);
+  vm.runInContext(render.slice(render.indexOf('function renderSelling('), render.indexOf('// Can the output')), context);
+  const batch = {channel: 'local_buy', label: 'Sell to home-market buy orders', speed: 'instant', items: {}, net: 123, m3: 10};
+  const html = context.renderSelling({selling: {dropoff: 'Example', every_days: 7, net_per_cycle: 123, batches: [batch]},
+    taxes: {}, channels: []});
+  assert.match(html, /Home-market estimate \(buyer unverified\)/);
+  assert.match(html, /verify buyer first/);
+  assert.match(html, /station or structure access/);
+  assert.doesNotMatch(html, /instant/);
+  assert.equal(batch.net, 123);
+  assert.equal(batch.speed, 'instant');
+});

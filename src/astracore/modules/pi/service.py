@@ -380,6 +380,7 @@ def _sell_side(ctx, res: dict) -> None:
     available = {k for row in res["channels"] for k in row["channels"]}
     res["channel_labels"] = {k: selling.LABELS[k] for k in selling.PLANNER_CHANNELS if k in available}
     res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"])
+    res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
     res["demand"] = demand.assess(ctx["pi"], ctx["s"], ctx["books"], history or {},
                                   res["selling"], res["channels"], units,
@@ -548,6 +549,9 @@ def run_plan(ctx, s=None) -> dict:
                        "chain rarely fits one character's slots, so we turned this on for your product tier. You move "
                        "the goods with 0 ISK contracts between your own characters. Change Teamwork to turn it off.",
                 steps=("chain", "tier"), level="info"))
+    if res.get("home_sale_unverified"):
+        res["warnings"].append(notices.note("home_sale_unverified", selling.HOME_SALE_NOTE,
+                                             steps=("sell",), level="warn"))
     if res.get("self_haul"):
         res["warnings"].append(notices.note(
             "self_haul", "You haul to the trade hub yourself. Income includes sales tax, but excludes the "
@@ -622,6 +626,7 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
         return {"error": res["error"], "selling_coverage": res.get("selling_coverage")}
     sp = res.get("selling") or {}
     return {"self_haul": bool(res.get("self_haul")),
+            "home_sale_unverified": selling.home_sale_unverified(res),
             "totals": res["totals"], "selling_coverage": res.get("selling_coverage"), "mix": optimizer._mix(res["colonies"]), "hub": res["hub"],
             "sell_net_per_day": sp.get("net_per_day"), "sell_net_per_cycle": sp.get("net_per_cycle"),
             "holds": sum(1 for b in sp.get("batches", []) if b.get("hold")),

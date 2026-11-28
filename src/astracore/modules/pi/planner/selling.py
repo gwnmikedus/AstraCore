@@ -1,13 +1,13 @@
 """Turning PI products into liquid ISK: compare every channel per product.
 
-Channels (value per unit, at your drop-off station, after all costs):
+Channels (net value per unit; regional home-market values exclude unverified delivery):
   buyback     a buyback: % of Jita buy, sold where you are (no hauling). Only when the courier has one.
   jita_buy    courier to Jita, sell into buy orders (instant).
   jita_sell   courier to Jita, list sell orders (more ISK, slower, needs relisting). Only valued
               when there is evidence it sells: the hub's sell book loaded and recent trades in its region
               (see `sell_order_gap`); otherwise the product keeps its instant-sale value.
   amarr_buy / amarr_sell   same via Amarr.
-  local_buy   sell into home-market buy orders (the home regions, static_data/markets.py).
+  local_buy   conditional regional buy-order estimate; buyer location, range and access are unverified.
 
 Courier costs use the courier's rule: max(min fee, m3 x rate + collateral x col%). The minimum
 fee is handled per shipment in `sell_plan`; per-unit values use the variable part.
@@ -27,14 +27,24 @@ LABELS = {
     "jita_sell": "Courier → Jita, list sell orders",
     "amarr_buy": "Courier → Amarr, sell to buy orders",
     "amarr_sell": "Courier → Amarr, list sell orders",
-    "local_buy": "Sell to home-market buy orders",
+    "local_buy": "Home-market estimate (buyer unverified)",
     "jita_self": "Haul it to Jita yourself, sell to buy orders",
     "amarr_self": "Haul it to Amarr yourself, sell to buy orders",
 }
 PLANNER_CHANNELS = list(LABELS)
-SPEED = {"buyback": "instant", "jita_buy": "~3 days", "amarr_buy": "~3 days", "local_buy": "instant",
+SPEED = {"buyback": "instant", "jita_buy": "~3 days", "amarr_buy": "~3 days", "local_buy": "verify buyer first",
          "jita_sell": "3 days + listing", "amarr_sell": "3 days + listing",
          "jita_self": "your own trip", "amarr_self": "your own trip"}
+
+
+HOME_SALE_NOTE = ("Unverified regional estimate: confirm an actual buyer's location, buy-order range and "
+                  "station or structure access in EVE before relying on this value. Being in the same region "
+                  "does not establish a sale at your drop-off. Delivery time, fuel and loss risk are not priced.")
+
+
+def home_sale_unverified(result: dict) -> bool:
+    """Regional depth has no retained buyer location/range, including in older saved plans."""
+    return any(b.get("channel") == "local_buy" for b in (result.get("selling") or {}).get("batches", []))
 
 
 def buyback_fraction(s: Settings, tier: int) -> float:
@@ -101,7 +111,7 @@ def _one_hub(choice: Dict[int, str], per_item: Dict[int, dict], trip_isk: float)
 
 
 def in_home(system: str, area: Optional[dict]) -> bool:
-    """Whether `system` is in one of the home regions, so the home market is reachable without a courier."""
+    """Whether `system` is in a home region; this does not establish buyer range, access or delivery."""
     if area:
         for s in area["systems"].values():
             if s["name"] == system:
@@ -130,7 +140,7 @@ def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], i
 
 
 def coverage(dropoff: str, area: Optional[dict]) -> dict:
-    """Channels reachable from the resolved drop-off, without enabling any preferences."""
+    """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access."""
     origin, _ = courier_origin(dropoff, area)
     local = in_home(dropoff, area)
     return {"local": local, "buyback": local and carrier.has_buyback(),
@@ -142,8 +152,8 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
                    routes: Optional[List[dict]] = None, local: bool = True,
                    origin: Optional[str] = None, self_haul: bool = False,
                    history: Optional[History] = None) -> Dict[str, float]:
-    """Net ISK per unit at the drop-off for every enabled channel.
-    `local` = the drop-off is in a home region (buyback and home market are reachable).
+    """Net ISK per unit for every enabled channel; local_buy is a conditional regional estimate.
+    `local` = the drop-off is in a home region; home-market buyer access remains unverified.
     `origin` = courier pickup the courier starts from (defaults to the drop-off).
     `self_haul` = when no courier takes it from here, value it as hauled to Jita/Amarr yourself.
     `history` = recent trades per market: sell orders are only valued where they show it sells
@@ -365,6 +375,8 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             # `days` (how long the listed orders take to sell) comes from the demand check
             batch["sell_orders"] = {"market": HUB_MARKETS[hub], "sales_tax_pct": s.sales_tax_pct,
                                     "broker_fee_pct": s.broker_fee_pct, "items": rows, "days": None}
+        if c == "local_buy":
+            batch.update(location_unverified=True, note=HOME_SALE_NOTE)
         if c.endswith("_self"):
             # Only point at a courier pickup that courier_origin actually found within reach of this hangar.
             via = (f" (or move it to the {carrier.pickup_name(origin)} pickup in {origin}, {origin_jumps} jumps, and courier it from there)"

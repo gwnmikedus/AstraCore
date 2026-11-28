@@ -13,6 +13,8 @@
       t.colonies != null ? `${t.colonies} colon${t.colonies === 1 ? 'y' : 'ies'}` : '',
       res.hub ? `drop-off ${esc(res.hub)}` : '', date.toISOString().slice(0, 10)].filter(Boolean);
     let h = `<h1>Build checklist</h1><p class="checklist-facts">${facts.join(' · ')}</p>`;
+    if ((res.selling?.batches || []).some(batch => batch.channel === 'local_buy'))
+      h += '<p>Home-market income is an unverified regional estimate. Confirm the buyer’s location, buy-order range and access in EVE; delivery time, fuel and loss risk are not priced.</p>';
     for (const ch of res.characters) {
       const mine = colonies.filter(c => c.character_id === ch.character_id);
       if (!mine.length) continue;

@@ -191,7 +191,7 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
             a["hold"] = a["hold"] or bool(b.get("hold"))
             if where not in a["where"]:
                 a["where"].append(where)
-            if key.endswith("_self") and b.get("note") and b["note"] not in (a["note"] or ""):
+            if (key.endswith("_self") or key == "local_buy") and b.get("note") and b["note"] not in (a["note"] or ""):
                 a["note"] = f"{a['note']} {b['note']}" if a["note"] else b["note"]
     unsellable = sorted({x for g in stock for x in g["plan"].get("unsellable", [])})
     reality = []
@@ -202,6 +202,7 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
     self_haul = any(b["channel"].endswith("_self") and not b.get("hold") for g in stock for b in g["plan"]["batches"])
     return {"total_m3": round(total_m3, 1), "total_value": round(total_value), "net": round(net),
             "seller": seller, "seller_gain": round(gain), "handover": handover, "self_haul": self_haul,
+            "home_sale_unverified": any(a["channel"] == "local_buy" for a in advice.values()),
             "advice": sorted(advice.values(), key=lambda a: -a["net"]), "unsellable": unsellable,
             "reality": reality, "locations": len(stock)}
 

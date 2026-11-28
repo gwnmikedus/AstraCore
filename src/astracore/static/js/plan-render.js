@@ -196,6 +196,11 @@ function incomeCheckHTML(res) {
   const same = !parts.length && small(c.paid - c.plan);
   return `<p class="muted text-small income-check">Paid out ≈ ${day(c.paid)} from the batches below, ${same ? 'about the same as' : 'against'} the ${day(c.plan)} above${parts.length ? ': ' + parts.join('; ') : ''}.</p>`;
 }
+const HOME_SALE_CAVEAT = 'Unverified regional estimate: confirm an actual buyer’s location, buy-order range and station or structure access in EVE. Being in the same region does not establish a sale at your drop-off. Delivery time, fuel and loss risk are not priced.';
+function homeSaleUnverified(res) {
+  return (res.selling?.batches || []).some(batch => batch.channel === 'local_buy');
+}
+
 // opts.steps (guided setup): step id -> answer name, for "Change <answer>" links on warnings.
 // opts.collapseCharacters (guided setup): each character's card is a disclosure, the first one open.
 function planHTML(res, opts = {}) {
@@ -204,7 +209,7 @@ function planHTML(res, opts = {}) {
   NEVER = [...(res.never_produce || [])];
   const t = res.totals;
   let h = `<div class="cards">
-    <div class="card"><div class="v">${isk(t.isk_per_day)}</div><div class="l">${res.self_haul ? "ISK / day, after taxes &amp; fees, before your own trip" : "ISK / day, after taxes, hauling &amp; fees"}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
+    <div class="card"><div class="v">${isk(t.isk_per_day)}</div><div class="l">${homeSaleUnverified(res) ? "ISK / day, regional estimate; buyer and delivery unverified" : res.self_haul ? "ISK / day, after taxes &amp; fees, before your own trip" : "ISK / day, after taxes, hauling &amp; fees"}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
     <div class="card"><div class="v">${isk(t.isk_per_week)}</div><div class="l">ISK / week</div></div>
     <div class="card"><div class="v">${m3(t.m3_per_week)}</div><div class="l">to haul / week</div></div>
     <div class="card"><div class="v">${t.systems}</div><div class="l">systems · drop-off ${esc(res.hub)}</div></div>
@@ -216,6 +221,7 @@ function planHTML(res, opts = {}) {
   </div>`;
   const tier = AC.tierHelp(res.tier_need);
   if (tier) h += `<p class="help-line">${AC.helpHTML({text: tier.text, label: tier.question, showLabel: true, more: GLOSSARY + '#higher-tiers'})}</p>`;
+  if (homeSaleUnverified(res)) h = `<div class="flash warn"><p>${HOME_SALE_CAVEAT}</p></div>` + h;
   h = yieldHeadline(res) + h;
   h += AC.planWarningsHTML(res.warnings, opts);
   h += `<div class="toolbar">
@@ -279,6 +285,7 @@ function renderSelling(res) {
   const sp = res.selling; if (!sp) return '';
   const L = res.channel_labels || {};
   let h = `<h5 class="selling-heading">How you get paid <span class="muted">· every ${sp.every_days} days from ${esc(sp.dropoff)} · ≈ ${isk(sp.net_per_cycle)} per batch</span>${AC.helpFor(HELP.courier, {glossary: GLOSSARY})}</h5>`;
+  if (homeSaleUnverified(res)) h += `<p class="warn">${HOME_SALE_CAVEAT}</p>`;
   h += incomeCheckHTML(res);
   const tx = res.taxes || {};
   h += `<p class="muted text-small">` + (res.seller
@@ -287,10 +294,13 @@ function renderSelling(res) {
     : `Sales tax ${tx.sales_tax_pct}%, broker fee ${tx.broker_fee_pct}% (set in <a href="${SETTINGS_URL}">Settings</a>).`) + `</p>`;
   for (const b of sp.batches) {
     const items = Object.entries(b.items).map(([k, v]) => `<span>${AC.eveImg(k, 16)}${num(v)} ${esc(k)}</span>`).join(' ');
-    h += `<div class="who ${b.hold ? 'held-batch' : ''}"><div class="h"><strong>${esc(b.label)}</strong>
-      <span class="muted">${b.speed} · ${m3(b.m3)} · ${b.hold ? 'hold' : '≈ ' + isk(b.net) + ' net'}${!b.hold && b.quoted_net !== undefined ? ` (${isk(b.quoted_net)} at quoted prices)` : ''}</span></div>
+    const regional = b.channel === 'local_buy';
+    const label = regional ? 'Home-market estimate (buyer unverified)' : b.label;
+    const speed = regional ? 'verify buyer first' : b.speed;
+    h += `<div class="who ${b.hold ? 'held-batch' : ''}"><div class="h"><strong>${esc(label)}</strong>
+      <span class="muted">${esc(speed)} · ${m3(b.m3)} · ${b.hold ? 'hold' : '≈ ' + isk(b.net) + ' net'}${!b.hold && b.quoted_net !== undefined ? ` (${isk(b.quoted_net)} at quoted prices)` : ''}</span></div>
       <div class="muted itemlist">${items}</div>`;
-    if (b.note) h += `<div class="warnbox">${esc(b.note)}</div>`;
+    if (regional || b.note) h += `<div class="warnbox">${esc(regional ? HOME_SALE_CAVEAT : b.note)}</div>`;
     h += sellOrdersHTML(b);
     if (b.contract && b.contract.type === 'Courier')
       h += `<div class="muted contract-note">Contract: Courier · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
@@ -320,7 +330,7 @@ function renderDemand(d) {
   let h = `<h5 class="demand-heading">Market demand <span class="muted">· can each batch actually be sold there?</span></h5>
     <p class="muted text-small">Order books refreshed ${esc(AC.ago(d.books_at))} ·
     trade history ${d.history_at ? esc(AC.ago(d.history_at)) + (d.history_window ? ` (last ${d.history_window} days)` : '') : 'not loaded yet: it refreshes in the background, check back shortly'}.
-    Immediate sales walk the visible buy orders after sales tax and the same hauling cost as above.
+    Buy-order estimates walk the visible buy orders after sales tax and the same hauling cost as above.
     Sell-order times are <b>estimates</b>, assuming you capture ${lo}–${hi}% of the units the region trades per day.</p>`;
   const adjusted = d.replanned || [], dropped = d.dropped || [];
   if (adjusted.length || dropped.length) {
@@ -333,7 +343,8 @@ function renderDemand(d) {
   h += `<div class="scroll"><table class="demand"><thead><tr><th>Product</th><th>Sold via</th><th>Output / day</th><th>Per batch</th>
     <th>Visible buyers</th><th>Traded / day</th><th>Selling the batch</th><th>Assessment</th></tr></thead><tbody>`;
   for (const r of d.rows) {
-    const [cls, label] = r.book_missing ? ['muted', 'Not checked'] : DEMAND_STATUS[r.status] || DEMAND_STATUS.unknown;
+    const regional = r.location_unverified || r.channel === 'local_buy' || r.market === 'home';
+    const [cls, label] = regional ? ['warn', 'Buyer location unverified'] : r.book_missing ? ['muted', 'Not checked'] : DEMAND_STATUS[r.status] || DEMAND_STATUS.unknown;
     const hs = r.history;
     const traded = hs && hs.days
       ? `${num(hs.avg_volume)}<br><span class="muted">${hs.days}/${hs.window} days with trades${Number.isFinite(r.volume_share) ? ` · plan = ${AC.pct(r.volume_share * 100, 0)}` : ''}</span>`
@@ -350,6 +361,7 @@ function renderDemand(d) {
       sale = r.horizon_days ? `est. ${num(r.horizon_days[0], 1)}–${num(r.horizon_days[1], 1)} days` : '<span class="muted">no estimate</span>';
       if (Number.isFinite(r.price_uncertainty_pct)) sale += `<br><span class="muted">price moved ±${AC.pct(r.price_uncertainty_pct)}</span>`;
     }
+    if (regional) sale = `<span class="warn">Conditional regional-book estimate</span><br>${sale}`;
     h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td>
       <td>${esc(r.market_label)}${r.hold ? '<br><span class="muted">held for a later batch</span>' : ''}</td>
       <td>${num(r.per_day)}</td><td>${num(r.qty)}</td>

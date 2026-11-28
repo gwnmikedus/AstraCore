@@ -92,7 +92,7 @@ const STEPS = [
   {id: 'sell', title: 'Selling', q: 'How do you want to turn products into ISK?',
    intro: '',
    options: [
-     {id: 'nohaul', icon: 'house', label: 'Sell at home only', patch: SELL.nohaul, blurb: 'Buy orders in ' + HOME_MARKET + '. Nothing leaves null, but P1 is worth little here.'},
+     {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
      {id: 'courier', icon: 'truck', label: 'Also courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
      {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your journey time, fuel and loss risk are not priced.'},
      {id: 'orders', icon: 'trending-up', label: 'Also list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
@@ -221,7 +221,8 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 // Buying: ISK tied up isn't a daily cost, so the suggestion is the smallest stake that earns at least
 // BUY_ENOUGH of the best answer, not simply the biggest budget.
 const BUY_ENOUGH = 0.9;
-const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul);
+const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !res[o.id].home_sale_unverified);
+const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
 const SELF_HAUL_NOTE = 'Self-haul estimates exclude your journey time, fuel and loss risk. The weekly figure covers colony upkeep only; compare the extra trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
@@ -603,7 +604,7 @@ function compareHTML(step, rec, pick) {
     note: [o.id === pick ? (o.id === rec ? 'Your pick · suggested' : 'Your pick') : (o.id === rec ? 'Suggested' : ''),
            res[o.id].same_as != null && optOf(step, res[o.id].same_as) ? `same plan as ${optOf(step, res[o.id].same_as).label}` : '']
       .filter(Boolean).join(' · '),
-    income: value(step, res[o.id]), incomeUnit: sell ? 'ISK/day paid out' : 'ISK/day',
+    income: value(step, res[o.id]), incomeUnit: res[o.id].home_sale_unverified ? 'ISK/day · regional estimate' : sell ? 'ISK/day paid out' : 'ISK/day',
   }));
   if (rows.length < 2) return '';
   return `<details class="compare-box" id="compare-details" ${compareOpen ? 'open' : ''}>
@@ -683,7 +684,7 @@ function paint(step) {
     const focusedSummary = el.querySelector('.answer-details > summary');
     const restoreDetailsFocus = focusedSummary && focusedSummary === document.activeElement;
     el.querySelector('.res').innerHTML = `
-      <div class="isk">${isk(v)} <small>ISK/day${step.metric === 'sell' ? ' paid out' : ''}</small>${iskHelp.button}</div>
+      <div class="isk">${isk(v)} <small>ISK/day${r.home_sale_unverified ? ' · regional estimate' : step.metric === 'sell' ? ' paid out' : ''}</small>${iskHelp.button}</div>
       <div class="bar"><i></i></div>
       <div class="metrics">${primary.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
       <details class="answer-details" ${answerDetailsOpen.has(detailsKey) ? 'open' : ''}>
@@ -691,7 +692,7 @@ function paint(step) {
         <div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>
       </details>
-      ${iskHelp.answer}${timeHelp.answer}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
+      ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified ? `<p class="help-line">${HOME_SALE_NOTE}</p>` : ''}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
       ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`;
     const barWidth = Math.max(3, v / top * 100);
     el.querySelector('.bar i').style.width = `${Number.isFinite(barWidth) ? barWidth : 3}%`;
@@ -731,6 +732,9 @@ function samePlanHTML(step, o, r, res) {
 
 function advice(step, rec, pick) {
   const res = results[step.id]; if (!res) return '';
+  if ((pick != null && res[pick]?.home_sale_unverified) ||
+      (rec == null && byEffort(step, res).some(o => res[o.id].home_sale_unverified)))
+    return `<div class="advice"><p>${HOME_SALE_NOTE}</p></div>`;
   if ((pick != null && res[pick]?.self_haul) || (rec == null && byEffort(step, res).some(o => res[o.id].self_haul)))
     return `<div class="advice"><p>${SELF_HAUL_NOTE}</p></div>`;
   if (rec == null) return '';

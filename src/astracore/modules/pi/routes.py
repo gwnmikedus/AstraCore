@@ -166,6 +166,7 @@ async def area_page(request: Request):
     measured = _measured_richness(chars, area, s)
     return render(request, "space.html", "area", "Area", area=area, groups=groups, s=s,
                   sources=area.get("sources", {}), selected=s.selected_constellations,
+                  added_constellations=space_mod.added_constellations(area, s.extra_area.split(",")),
                   sel_systems=sorted(v["name"] for v in sel_systems.values()),
                   courier_hubs=carrier.courier_origins(),
                   scan_systems=[v for v in scan_systems if v["planets"]], richness_labels=RICHNESS_LABELS,
@@ -244,9 +245,13 @@ async def area_save(request: Request):
     new_extra = form.get("extra_area", "").strip()[:TEXT_LIMITS["extra_area"]]
     extra_changed = new_extra != s.extra_area
     refresh = bool(form.get("refresh"))
-    if not chosen and not (extra_changed or refresh):
+    if not chosen and not (extra_changed or refresh or form.get("select_added")):
         # never save an empty selection: it would quietly turn back into the default on the next visit
         return redirect(AREA_URL, "Select at least one constellation. Nothing was changed.", "warn")
+    if form.get("select_added"):
+        area = await service.load_space(service.planning_characters(pid), s)
+        if area:
+            chosen = sorted(set(chosen) | set(space_mod.added_constellations(area, new_extra.split(","))))
     if chosen:
         s.selected_constellations = chosen
     s.hub_system = form.get("hub_system", "")[:100]
@@ -265,6 +270,8 @@ async def area_save(request: Request):
         msg = ("Reloaded from ESI and saved your selection." if refresh else
                "Added places are listed below: tick the constellations you want, then Save and plan.")
         return redirect(AREA_URL, msg)
+    if form.get("select_added"):
+        return redirect(AREA_URL, "Added space selected. Review it below, then Save and plan.")
     return redirect(form.get("next") or "/pi/plan")
 
 
@@ -283,6 +290,7 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
     area = await service.load_space(chars, s) if chars else None
     if not area:
         return JSONResponse({"constellations": [], "selected": [], "systems": [],
+                             "matches": [], "added_constellations": [],
                              "selling_coverage": selling.coverage("", None)})
     groups = space_mod.grouped(area, chars, store.planet_overrides(pid))
     selected = (s.selected_constellations if selected_constellations is not None
@@ -296,6 +304,8 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
     hub = optimizer.resolve_hub(area, s, systems, store.planet_overrides(pid)) if systems else None
     return JSONResponse({"constellations": cons, "selected": selected, "systems": names,
                          "hub_system": s.hub_system, "courier_hubs": carrier.courier_origins(),
+                         "matches": area.get("matches", []),
+                         "added_constellations": space_mod.added_constellations(area, s.extra_area.split(",")),
                          "selling_coverage": selling.coverage(hub["name"] if hub else "", area)})
 
 

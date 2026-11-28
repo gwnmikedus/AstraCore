@@ -116,3 +116,27 @@ def test_ticker_index_is_reused_and_partial_outage_keeps_valid_matches(monkeypat
     ids, _, matches = _run(area._system_ids_for(esi, "Test-A, tst, Unknown", True))
     assert ids == [101, 201]
     assert matches[-1]["incomplete"] is True
+
+
+def test_select_added_resolves_edited_names_before_selecting_constellations(browser, eve, monkeypatch):
+    c = browser()
+    _, pid = _pilot(c, eve, "Edited Area Tester")
+    settings = store.load_settings(pid)
+    settings.extra_area = "Test-A"
+    settings.selected_constellations = [1]
+    store.save_settings(pid, settings)
+    queries = []
+
+    async def load(chars, settings, **kwargs):
+        queries.append(settings.extra_area)
+        if settings.extra_area == "TST":
+            return _matched_area()
+        return {**_matched_area(), "matches": [], "systems": {"101": _system(101, "Test-A", 1)}}
+
+    monkeypatch.setattr(service, "load_space", load)
+    response = c.post("/pi/plan/area", data={"csrf_token": csrf(c), "extra_area": "TST",
+                                           "con": "1", "select_added": "1"})
+    assert response.status_code == 200
+    assert queries and all(query == "TST" for query in queries)
+    saved = store.load_settings(pid)
+    assert saved.extra_area == "TST" and saved.selected_constellations == [1, 2, 3]

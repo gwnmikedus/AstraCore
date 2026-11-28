@@ -249,6 +249,7 @@ async def area_save(request: Request):
         # never save an empty selection: it would quietly turn back into the default on the next visit
         return redirect(AREA_URL, "Select at least one constellation. Nothing was changed.", "warn")
     if form.get("select_added"):
+        s.extra_area = new_extra
         area = await service.load_space(service.planning_characters(pid), s)
         if area:
             chosen = sorted(set(chosen) | set(space_mod.added_constellations(area, new_extra.split(","))))

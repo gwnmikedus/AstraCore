@@ -101,7 +101,7 @@
       </details>
     </div>
     <div class="hint">
-      {% if calibrated %}<span class="ok">Yield calibrated from your extractors: {{ head_yield|num }} P0/h per head</span>{% else %}Yield estimate: {{ head_yield|num }} P0/h per head{% endif %}
+      {% if calibrated %}<span class="ok">Extractor yield (miners only), calibrated: {{ head_yield|num }} P0/h per head</span>{% else %}Extractor yield estimate (miners only): {{ head_yield|num }} P0/h per head{% endif %}
       (<a href="{{ expert_url }}">Expert</a>)
       · <a href="{{ area_url }}">change area</a> · Operate tracks your saved active plan: <a href="{{ operate_url }}">Operate {{ icon('arrow-right') }}</a>
     </div>

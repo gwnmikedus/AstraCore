@@ -273,3 +273,28 @@ def test_saved_plan_table_mutes_reasons_every_plan_shares():
     assert "score 100 of 100" in html and "score 40 of 100" in html
     assert "Higher" in html and "Medium" in html
     assert "uncert-shared" not in alone and "Yield is an estimate" in alone     # one plan: nothing to contrast
+
+
+def test_factory_only_plan_omits_extractor_uncertainty_but_mixed_plan_keeps_it():
+    factory = _fake_plan()
+    factory['totals'].update(miners=0, factories=6)
+    for colony in factory['colonies']:
+        colony['kind'] = 'factory'
+    facts = compare.plan_facts(factory)
+    assert facts['uses_extraction'] is False
+    assert facts['uncertainty']['score'] == 0
+    assert not any(f['key'].startswith('yield_') for f in facts['uncertainty']['factors'])
+    assert 'Measured yield' not in '; '.join(facts['uncertainty']['reasons'])
+    # Older saved factory plans without a miner count still carry their explicit colony kinds.
+    factory['totals'].pop('miners')
+    factory.pop('yield')
+    assert compare.plan_facts(factory)['uncertainty']['score'] == 0
+    factory['colonies'][0]['kind'] = 'miner'
+    mixed = compare.plan_facts(factory)
+    assert mixed['uses_extraction'] is True
+    assert any(f['key'] == 'yield_unknown' for f in mixed['uncertainty']['factors'])
+
+
+def test_unknown_miner_count_keeps_extraction_assumptions_for_legacy_plans():
+    assert compare.uses_extraction({"totals": {"miners": None}, "colonies": [{"kind": "miner"}]})
+    assert compare.uses_extraction({"totals": {}})

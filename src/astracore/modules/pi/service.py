@@ -20,7 +20,7 @@ from .intel import area as area_mod
 from .intel import richness as rich
 from .intel import space as space_mod
 from .module import PI_REQUIRED
-from .planner import checklist, compare, demand, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
+from .planner import areas, checklist, compare, demand, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
 from .static_data import dalshooth, sde_loader, carrier
@@ -182,8 +182,9 @@ def home_space_warning(profile_id: int) -> List[str]:
         return []
     s = store.load_settings(profile_id)
     area = cached_space(chars, s)
-    return plan_outside_area(plan["result"], area, space_mod.selected_systems(area, s.selected_constellations)
-                             if area else {})
+    systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area else
+               space_mod.selected_systems(area, s.selected_constellations)) if area else {}
+    return plan_outside_area(plan["result"], area, systems)
 
 
 def cached_space(chars, s: Settings) -> Optional[dict]:
@@ -327,7 +328,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
             saved = store.load_settings(profile_id)
             saved.selected_constellations = s.selected_constellations
             store.save_settings(profile_id, saved)
-    systems = space_mod.selected_systems(area, s.selected_constellations) if area else {}
+    systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area else
+               space_mod.selected_systems(area, s.selected_constellations)) if area else {}
     books = await market_data(pi, outage)
     cal = calibrated_yield(chars, area) if s.auto_calibrate else None
     head_yield = cal or s.head_yield_per_hour
@@ -505,11 +507,87 @@ def income_check(res: dict) -> Optional[dict]:
     return out
 
 
-def run_plan(ctx, s=None) -> dict:
+def _area_context(ctx, candidate):
+    """Reuse loaded data, pricing the inputs and outputs at this candidate's own drop-off."""
+    out = dict(ctx)
+    s = copy.deepcopy(ctx["s"])
+    s.auto_area = False
+    s.hub_system = candidate["hub"]["name"]
+    s.selected_constellations = sorted({row["constellation_id"] for row in candidate["systems"].values()})
+    out.update(s=s, systems=candidate["systems"], dropoff=s.hub_system)
+    out["solve_s"] = copy.deepcopy(ctx["solve_s"])
+    out["solve_s"].auto_area = False
+    out["solve_s"].hub_system = s.hub_system
+    out["solve_s"].solver_time_limit = min(optimizer.SOLVER_SAFETY_SECONDS, s.solver_time_limit)
+    out["local"] = selling.in_home(s.hub_system, ctx["area"])
+    out["origin"], out["origin_jumps"] = selling.courier_origin(s.hub_system, ctx["area"])
+    out["values"] = selling.best_values(ctx["pi"], s, ctx["books"], s.hub_system, out["local"],
+                                       out["origin"], ctx["history"])
+    out["buy"] = selling.buy_costs(ctx["pi"], s, ctx["books"], s.hub_system, out["local"], out["origin"])
+    out["buy_cap"] = demand.buy_limits(ctx["pi"], s, ctx["books"], ctx["history"], out["local"],
+                                       optimizer.capital_days(s)) if out["buy"] else {}
+    return out
+
+
+async def comparison_context(profile_id, settings):
+    """Optional sensitivity/goal comparisons stay inside the area the main plan chose."""
+    ctx = await planning_context(profile_id, settings, persist_default=False)
+    if not settings.auto_area:
+        return ctx
+    result = await GATE.cached(plan_key(profile_id, settings), run_plan, ctx)
+    choice = result.get("area_choice")
+    if not choice:
+        return ctx
+    systems = {int(k): v for k, v in ctx["area"]["systems"].items() if int(k) in choice["system_ids"]}
+    hub = area_mod.system_by_name(ctx["area"], choice["hub"])
+    return _area_context(ctx, {"hub": hub, "systems": systems})
+
+
+def run_plan(ctx, progress=None) -> dict:
+    """Compare a bounded shortlist with real plans, or solve the pilot's manual area."""
+    settings = ctx["solve_s"]
+    if not settings.auto_area or not ctx.get("systems"):
+        return _run_plan(ctx)
+    shortlist = areas.candidates(ctx["area"], settings, ctx["overrides"])
+    started = time.monotonic()
+    best, best_value, tried = None, -math.inf, 0
+    error = {"error": "No usable area found. Add a region or choose an area manually.", "error_steps": ["area"]}
+    for candidate in shortlist:
+        if tried and time.monotonic() - started >= areas.COMPARE_SECONDS:
+            break
+        candidate_ctx = _area_context(ctx, candidate)
+        result = _run_plan(candidate_ctx)
+        tried += 1
+        if progress:
+            progress({"completed": tried, "total": len(shortlist)})
+        if "error" in result:
+            error = result
+            continue
+        if not result["totals"].get("colonies"):
+            error = {"error": "No productive PI plan fits the areas compared with these answers. Try a wider "
+                              "travel range, another selling option or a lower value for your time.",
+                     "error_steps": ["area", "sell", "goal"]}
+            continue
+        score = areas.utility(result, settings)
+        if score > best_value:
+            best, best_value = result, score
+            best["area_choice"] = {
+                "hub": candidate["hub"]["name"],
+                "constellations": candidate_ctx["s"].selected_constellations,
+                "system_ids": sorted(candidate["systems"]),
+            }
+    if best is None:
+        return error
+    best["area_choice"].update(compared=tried, shortlisted=len(shortlist),
+                               minutes_per_week=compare.plan_facts(best, settings)["minutes_per_week"])
+    return best
+
+
+def _run_plan(ctx) -> dict:
     """The optimiser solve (blocking; call through GATE). If the market-demand check finds products
     whose batch the visible buyers can't absorb at the quoted price, it solves once more with those
     products valued at what the batch really fetches, and keeps whichever plan earns more that way."""
-    s = s or ctx["solve_s"]
+    s = ctx["solve_s"]
     base = ctx["values"]
 
     def solve_with(values):
@@ -626,6 +704,7 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
             "holds": sum(1 for b in sp.get("batches", []) if b.get("hold")),
             "channels": sorted({b["label"] for b in sp.get("batches", []) if not b.get("hold")}),
             "warnings": len(res.get("warnings", [])), "facts": compare.plan_facts(res, s),
+            "area_choice": res.get("area_choice"),
             "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto"))}
 
 

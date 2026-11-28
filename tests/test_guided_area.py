@@ -104,3 +104,16 @@ def test_area_preview_coverage_matches_search_and_dropoff_without_saving(browser
     assert empty.json()['selected'] == []
     assert not any(empty.json()['selling_coverage'].values())
     assert not store.has_settings(pid)
+
+
+def test_auto_area_is_an_explicit_saved_answer_and_manual_form_turns_it_off(browser, eve, monkeypatch):
+    c = browser()
+    pid = setup(c, eve)
+    headers = {'X-CSRF-Token': csrf(c)}
+    response = c.post('/pi/api/save', json={'auto_area': True, 'selected_constellations': [1],
+                     'answered': ['goal', 'cycle', 'area']}, headers=headers)
+    assert response.status_code == 200 and store.load_settings(pid).auto_area
+    response = c.post('/pi/plan/area', data={'con': '1', 'extra_area': '', 'hub_system': 'HUB',
+                                            'csrf_token': csrf(c)}, follow_redirects=False)
+    assert response.status_code == 303
+    assert not store.load_settings(pid).auto_area

@@ -222,3 +222,13 @@ test('the advanced view compares the three goals only once asked, then keeps the
   assert.equal(posts.length, 2);
   assert.equal(posts[1].body.base.effort, 100);
 });
+
+test('automatic area keeps every selling option available until each is planned', () => {
+  const {context} = wizard([]);
+  context.st.auto_area = true;
+  const selling = {id: 'sell', match: () => null, options: ['nohaul', 'courier', 'self', 'orders'].map(id => ({id}))};
+  assert.deepEqual(Array.from(context.stepOptions(selling), option => option.id), ['nohaul', 'courier', 'self', 'orders']);
+  vm.runInContext(guide.slice(guide.indexOf('function needsOwnTrip()'), guide.indexOf('function ownTripNoteHTML')), context);
+  assert.equal(context.needsOwnTrip(), false);
+  assert.equal(context.compareBase().use_self_haul, undefined);
+});

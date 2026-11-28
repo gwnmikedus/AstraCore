@@ -141,7 +141,7 @@ def _plan(pid, cid):
          "kind": "miner", "action": "new"}]}, active=True)
 
 
-def test_home_shows_operates_top_three_and_one_plan_line(browser, eve, monkeypatch, pi):
+def test_home_summarises_operate_in_one_card_and_hands_off(browser, eve, monkeypatch, pi):
     monkeypatch.setattr(service.sde_loader, "cached", lambda: pi)
     c = browser()
     cid, pid = _pilot(c, eve, "Home Pilot", _colonies(time.time()))
@@ -153,9 +153,10 @@ def test_home_shows_operates_top_three_and_one_plan_line(browser, eve, monkeypat
     assert tile["next_up"] == full[:3] and tile["next_up_more"] == len(full) - 3
     assert tile["has_colonies"] and (tile["built"], tile["planned"]) == (1, 2)
 
-    html = c.get("/").text
-    assert 'class="next-up-list"' in html and html.count('class="next-up-item') == 3
-    assert f'href="/pi/operate{full[0]["href"]}"' in html
+    html = c.get("/").text   # a summary that hands off to Operate (#313), not Operate's list again
+    assert 'class="next-up-list"' not in html and 'id="freshness"' not in html and "js/freshness.js" not in html
+    assert f"{len(full)} things need you." in html and "As of " in html
+    assert 'class="primary-link" href="/pi/operate#plan-status"' in html
     assert "Forecast <b>7.3M</b> ISK/day · Built <b>1 / 2</b> · Earned 7d <b>0</b>" in html
     assert "Running operation" not in html and "Extractors ending within 24 h" not in html
     assert 'class="setup-path"' not in html
@@ -168,7 +169,7 @@ def test_home_before_any_colony_says_tracking_starts_instead_of_zeros(browser, e
     _plan(pid, cid)
     html = c.get("/").text
     assert "Tracking starts once your first colony is built" not in html     # build items lead instead
-    assert "Build 2 new colonies" in html
+    assert "1 thing needs you." in html
     assert "Earned 7d" not in html and "In hangars" not in html
 
     store.save_plan_run(pid, "empty", Settings(), {"totals": {"isk_per_day": 1}, "colonies": [],
@@ -269,7 +270,15 @@ def test_refresh_endpoint_needs_csrf_and_pages_carry_the_trigger(browser, eve, m
         return {}
 
     monkeypatch.setattr(service, "refresh_profile", fake_refresh)
-    html = c.get("/").text
+
+    async def ctx(profile_id, *a, **kw):
+        return {"chars": service.planning_characters(profile_id), "pi": pi, "s": Settings(), "books": {},
+                "area": None, "tpl": []}
+
+    monkeypatch.setattr(service, "planning_context", ctx)
+    monkeypatch.setattr(service, "first_build", lambda ctx, active: None)
+    assert "data-auto-refresh" not in c.get("/").text and "Updated 2 h ago" not in c.get("/").text   # Operate's job (#313)
+    html = c.get("/pi/operate").text
     assert 'data-auto-refresh="/refresh/auto"' in html and "refreshing…" in html
     assert "Updated 2 h ago" in html and "ESI only updates a colony after you open it in game" in html
     assert "js/freshness.js" in html
@@ -278,10 +287,10 @@ def test_refresh_endpoint_needs_csrf_and_pages_carry_the_trigger(browser, eve, m
     r = c.post("/refresh/auto", json={}, headers={"X-CSRF-Token": csrf(c)})
     assert r.status_code == 200 and r.json()["refreshed"] is True
 
-    html = c.get("/").text
+    html = c.get("/pi/operate").text
     assert "data-auto-refresh" not in html and "Updated just now" in html
     # within five minutes of a read the page doesn't start another one
     db.set_character(cid, synced_at=time.time() - 2 * 3600)
     assert c.post("/refresh/auto", json={}, headers={"X-CSRF-Token": csrf(c)}).json() == \
         {"refreshed": False, "problems": {}, "wait": pytest.approx(300, abs=5)}
-    assert "data-auto-refresh" not in c.get("/").text
+    assert "data-auto-refresh" not in c.get("/pi/operate").text

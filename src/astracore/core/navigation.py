@@ -1,13 +1,14 @@
 """Canonical destinations for the operation and its supporting pages.
 
-Module sub-navigation (PI: Plan · Area · Settings) comes from `Module.nav` in the module registry.
+Area and Assumptions are Plan sub-views (/pi/plan/area, /pi/plan/assumptions), reached from the Plan page (#312).
 """
 
+# The four places for signed-in pilots (#315). Home is the AstraCore wordmark: a summary that hands off to Operate.
 PRIMARY_NAV = [
-    ("Home", "/", "house", "Your operation at a glance"),
     ("Plan", "/pi/plan", "layers", "Build a plan around your playtime"),
     ("Operate", "/pi/operate", "timer", "Run your current operation"),
     ("Characters", "/profile", "users", "Manage your connected alts"),
+    ("Community", "/community", "orbit", "Roadmap, your feedback and credits"),
 ]
 
 COMMUNITY_PATHS = (

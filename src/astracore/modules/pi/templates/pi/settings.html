@@ -3,20 +3,20 @@
 {% from "pi/_fields.html" import num, check %}
 {% block content %}
 <header class="ac-page-header context-header">
-<div class="eyebrow">PI / Operation settings</div>
-<h1 class="page-title">Settings</h1>
-<p>Set the assumptions behind your plan. Real character data is used where available.</p>
+{% with here='assumptions' %}{% include "pi/_plan_subview.html" %}{% endwith %}
+<h1 class="page-title">Plan assumptions</h1>
+<p>Taxes, yield and shared deposits behind your plan. Real character data is used where available; most pilots never change these.</p>
 {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </header>
 {% set yield_live = s.auto_calibrate and calibrated %}
-<form method="post" action="/pi/settings">
+<form method="post" action="/pi/plan/assumptions">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <article>
   <header><strong>Selling &amp; taxes</strong></header>
   <p class="muted">Buyback terms and courier fees are shared site assumptions. See <a href="/couriers">Couriers</a> for the credited tariff reference.</p>
   <p>{% if s.taxes_from_skills %}Sales tax and broker fee come from your characters’ skills and standings.
     {% else %}You entered sales tax {{ s.sales_tax_pct|pct }} and broker fee {{ s.broker_fee_pct|pct }} yourself
-    (<a href="/pi/settings?expert=1#expert-taxes">Expert</a>).{% endif %}</p>
+    (<a href="/pi/plan/assumptions?expert=1#expert-taxes">Expert</a>).{% endif %}</p>
   {% if rates %}
   <div class="scroll"><table>
     <thead><tr><th>Character</th><th>Accounting</th><th>Sales tax</th><th>Broker Relations</th><th>Broker fee Jita / Amarr</th></tr></thead>
@@ -41,7 +41,7 @@
         <small class="muted">(EVE’s extraction formula, normalised to richness 1.0 and a 3-day program)</small>
       {% else %}Estimate: {{ s.head_yield_per_hour|num }} P0/h per head
         <small class="muted">{% if calibrated %}(measuring from your extractors is switched off){% else %}(no extractor data from your characters yet){% endif %}</small>{% endif %}</p>
-    {% if yield_live and measured %}<p class="muted"><small>Richness of {{ measured|length }} planet{{ '' if measured|length == 1 else 's' }} is also taken from your extractors (listed on <a href="/pi/area#richness">Area</a>).</small></p>{% endif %}
+    {% if yield_live and measured %}<p class="muted"><small>Richness of {{ measured|length }} planet{{ '' if measured|length == 1 else 's' }} is also taken from your extractors (listed on <a href="/pi/plan/area#richness">Area</a>).</small></p>{% endif %}
     {{ check(s, 'auto_calibrate', 'Use yield measured from my characters’ real extractors when available') }}
     <details class="expert-edit" {{ 'open' if not yield_live }}>
       <summary>{{ 'Change the estimate' if not yield_live else 'Estimate used without extractor data' }}</summary>

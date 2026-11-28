@@ -65,7 +65,7 @@ def test_panel_on_signed_in_pages_only(browser, eve):
     page = client.get("/community").text
     assert "data-qf-panel" in page and "quick-feedback.js" in page and "quick-feedback.css" in page
     assert 'href="/feedback">More detail? Use the full form' in page
-    assert '<input type="hidden" name="path" value="/community">' in page
+    assert '<input type="hidden" name="path" value="/roadmap">' in page
     assert "Never your character names, wallet or locations" in page
     # The full form keeps working and doesn't stack a second form on top of itself.
     full = client.get("/feedback").text

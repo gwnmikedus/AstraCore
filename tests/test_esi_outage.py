@@ -315,7 +315,7 @@ def _shows_last_data(r):
     assert "Something went wrong" not in r.text and "secret raw body" not in r.text
 
 
-@pytest.mark.parametrize("path", ["/pi/area", "/pi/plan", "/pi/operate"])
+@pytest.mark.parametrize("path", ["/pi/plan/area", "/pi/plan", "/pi/operate"])
 def test_main_pages_show_last_known_data_when_esi_is_down(browser, eve, esi_down, path):
     c = browser()
     _pilot(c, eve)
@@ -323,16 +323,16 @@ def test_main_pages_show_last_known_data_when_esi_is_down(browser, eve, esi_down
     r = c.get(path)
     _shows_last_data(r)
     assert "OUT-1" in r.text or path == "/pi/plan"
-    if path != "/pi/area":
+    if path != "/pi/plan/area":
         assert "Showing data from 2 days ago" in r.text           # the order books it plans with
 
 
 def test_page_without_any_stored_copy_explains_instead_of_crashing(browser, eve, esi_down):
     c = browser()
     _pilot(c, eve, remember_area=False)
-    r = c.get("/pi/area")
+    r = c.get("/pi/plan/area")
     assert r.status_code == 503
-    assert "couldn" in r.text and "Try again" in r.text and 'href="/pi/area"' in r.text
+    assert "couldn" in r.text and "Try again" in r.text and 'href="/pi/plan/area"' in r.text
     assert "Something went wrong" not in r.text and "secret raw body" not in r.text
 
 

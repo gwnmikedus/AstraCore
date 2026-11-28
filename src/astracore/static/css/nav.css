@@ -1,0 +1,10 @@
+/* Navigation pieces added by the navigation review (#312-#316). Shared CSS files stay with the design system. */
+.community-tabs { gap: var(--space-1) var(--space-2); }
+.community-tabs a { padding-inline: var(--space-3); text-decoration: none; color: var(--ink-muted); border-bottom: 2px solid transparent; }
+.community-tabs a:hover { color: var(--ink); }
+.community-tabs a[aria-current="page"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--signal); }
+.community-tabs .tab-badge { margin-left: var(--space-2); padding: 0 6px; font-size: 11px; line-height: 18px; color: var(--void); background: var(--signal); }
+@media (max-width: 760px) {
+  .community-tabs { flex-wrap: nowrap; overflow-x: auto; }
+  .community-tabs a { white-space: nowrap; padding-inline: var(--space-2); }
+}

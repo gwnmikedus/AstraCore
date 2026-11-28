@@ -14,7 +14,7 @@ import pytest
 from astracore import config
 from test_core import browser, eve, new_id, sso_login  # noqa: F401 (fixtures)
 
-PAGES = ("/", "/about", "/community", "/couriers", "/credits", "/feedback", "/glossary", "/privacy", "/project",
+PAGES = ("/", "/about", "/community", "/community/feedback", "/community/about", "/couriers", "/credits", "/feedback", "/glossary", "/privacy", "/project",
          "/releases", "/roadmap", "/what-we-read", "/welcome", "/profile", "/settings", "/area", "/plan",
          "/operate", "/pi", "/admin")
 SKIP = ("/auth/", "/export/", "/api/", "/static/", "/profile/export", "/reset", "/profile/reset", "/pi/reset")

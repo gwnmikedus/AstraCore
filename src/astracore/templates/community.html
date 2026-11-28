@@ -1,37 +1,6 @@
-{% extends "base.html" %}
-{% from "_artwork.html" import artwork %}
-{% block head %}<link rel="stylesheet" href="{{ asset('css/community.css') }}">{% endblock %}
-{% block content %}
-{% macro pilots(count) %}{{ count }} {{ 'pilot' if count == 1 else 'pilots' }} would use this{% endmacro %}
-{# "This would help me": a signal for the maintainer, never a ranking or a promise. #}
-{% macro help_mark(target) %}{% set count = votes.get(target, 0) %}{% set mine = target in voted %}
-<div class="help-mark">
-  {% if user %}<form method="post" action="/community/votes"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target" value="{{ target }}"><button type="submit" class="outline secondary" aria-pressed="{{ 'true' if mine else 'false' }}">{{ icon('check' if mine else 'plus') }} {{ 'This would help me' if not mine else 'You would use this' }}</button></form>{% endif %}
-  {% if count %}<span class="help-mark-count">{{ icon('users') }} {{ pilots(count) }}</span>{% endif %}
-</div>
-{% endmacro %}
-{% macro stage_pill(report) %}{% if report.stage %}<span class="pill stage stage-{{ report.stage }}">{{ report.stage_label }}</span>{% elif report.delivery == 'withdrawn' %}<span class="pill stage">Withdrawn</span>{% elif report.delivery == 'ambiguous' %}<span class="pill stage">Delivery being checked</span>{% elif report.delivery == 'published' %}<span class="pill stage">Published</span>{% else %}<span class="pill stage">Waiting for publication</span>{% endif %}{% endmacro %}
-<div class="ac-stack community-page">
-<header class="ac-page-header community-header" id="welcome">
-<div class="eyebrow">AstraCore / Built with capsuleers</div>
-<h1 class="page-title">Community</h1>
-<p class="community-intro">AstraCore is free, and it's built with the pilots who use it. Every idea, bug report and "this would help me" tells us what to build next. Thank you for flying with us.</p>
-{{ artwork('community-rendezvous', '(max-width: 760px) 100vw, 480px', 'community-header-art') }}
-<div class="community-actions"><a class="primary-link" href="/feedback?kind=idea">{{ icon('lightbulb', 'icon-lightbulb') }} Suggest an idea</a><a class="text-action" href="/feedback?kind=bug">{{ icon('bug', 'icon-bug') }} Report a bug</a><a class="text-action" href="#build">{{ icon('github') }} Contribute</a>{% if user and user.is_admin %}<a href="/community/admin">Manage feedback</a>{% endif %}</div>
-{% if moved %}<p class="community-moved" role="status"><a href="#my-reports-title">{{ icon('sparkles') }} {{ moved }} of your reports moved</a> since your last visit.</p>{% endif %}
-{% for report in live_now %}<p class="flash ok community-live" role="status">{{ icon('circle-check') }}<span>Your {{ 'bug fix' if report.kind == 'bug' else 'idea' }} is live: <a href="/community/reports/{{ report.id }}">{{ report.title }}</a>. Thank you.</span></p>{% endfor %}
-{% for item in marked_live %}<p class="flash ok community-live" role="status">{{ icon('circle-check') }}<span>You said this would help you, and it's live: {% call external_link(item.url, new_tab=false) %}{{ item.title }}{% endcall %}. <a href="/releases">See what's new</a>. Thanks for telling us.</span></p>{% endfor %}
-<nav class="community-page-nav" aria-label="On this page">{% if user %}<a href="#my-reports-title">Your bug reports &amp; ideas</a>{% endif %}<a href="#roadmap-title">Roadmap</a><a href="#reports-title">Open ideas & bugs</a><a href="#whats-new-title">What's new</a><a href="#thanks">Thank you</a><a href="#build">Build with us</a><a href="#creator">Founder & support</a></nav>
-<nav class="community-page-nav" aria-label="About AstraCore"><a href="/about">About</a><a href="/project">Source & contribute</a><a href="/credits#contributors">People & credits</a><a href="/releases">What's new</a><a href="/what-we-read">What we read</a><a href="/privacy">Privacy</a></nav>
-</header>
-
-{% if user %}<section class="ac-section" aria-labelledby="my-reports-title" id="your-reports"><h2 id="my-reports-title">Your bug reports &amp; ideas</h2>
-<p class="muted">Track feedback you submitted through AstraCore.</p>
-{% if mine %}<p class="muted">Only you and the maintainer see who sent these. The status follows the public discussion on GitHub.</p>
-<ul class="community-report-list">{% for report in mine %}<li{% if report.moved %} class="report-moved"{% endif %}><a href="/community/reports/{{ report.id }}">{{ report.title }}</a><span class="report-state">{% if report.moved %}<span class="report-moved-label">Moved</span>{% endif %}{{ stage_pill(report) }}{% if report.stage == 'declined' %} {% call external_link(report.issue.url, new_tab=false) %}Read the reply{% endcall %}{% endif %}{% if report.credit %}<span class="muted">Reported by {{ report.credit.name }}</span>{% endif %}</span></li>{% endfor %}</ul>
-{% else %}<p class="muted">You haven't submitted a bug report or idea yet. When you do, you'll see here where it stands: Under review · Planned · Being built · Going live soon · Live.</p>{% endif %}
-</section>{% endif %}
-
+{% extends "_community_layout.html" %}
+{% block tab %}
+{% from "_community_macros.html" import help_mark, stage_pill with context %}
 {% macro roadmap_card(item, lane) %}<li class="horizon-card ac-panel"{% if item.slug %} id="direction-{{ item.slug }}"{% endif %}>
   <div class="horizon-card-meta"><span class="console-label">{{ item.area }}</span>{% if item.issue and item.issue.status == 'Completed' %}<span class="pill horizon-soon">Going live soon</span>{% endif %}</div>
   <h4>{{ item.title }}</h4>{% if item.summary %}<p>{{ item.summary }}</p>{% endif %}
@@ -46,7 +15,7 @@
 {% if sync.problem %}<p class="flash warn" role="status">{{ sync.problem }}</p>{% endif %}
 {% if sync.last_success %}<p class="muted">GitHub last checked {{ sync.last_success|ago }}. Issue links show the current discussion.</p>{% else %}<p class="muted">The roadmap is available below. GitHub issue status will appear after the first successful connection.</p>{% endif %}
 </div>
-<p class="horizon-live">{{ icon('circle-check') }} <span><strong>{{ board.released|length }}</strong> {{ 'improvement is' if board.released|length == 1 else 'improvements are' }} live today.</span> <a href="#released-title">See what's released</a> · <a href="#whats-new-title">What's new</a></p>
+<p class="horizon-live">{{ icon('circle-check') }} <span><strong>{{ board.released|length }}</strong> {{ 'improvement is' if board.released|length == 1 else 'improvements are' }} live today.</span> <a href="#released-title">See what's released</a> · <a href="/releases">What's new</a></p>
 <div class="horizon-board">
 {% set lanes = [
   ('now', 'Now', 'Being built, or finished and about to go live.', 'Nothing is being built at this moment. Everything finished so far is live.'),
@@ -75,70 +44,4 @@
 </details>{% else %}<p class="muted">Released work will appear here once it's live.</p>{% endif %}
 </section>
 
-<section class="ac-section" aria-labelledby="whats-new-title" id="whats-new">
-<h2 id="whats-new-title">What's new</h2>
-<article class="ac-panel community-release">
-  <div class="eyebrow">Version {{ latest_release.version }}{% if latest_release.date %} · <time datetime="{{ latest_release.date }}">{{ latest_release.date }}</time>{% endif %}</div>
-  <h3>{{ latest_release.title }}</h3>
-  {% if latest_release.changes %}<ul>{% for change in latest_release.changes[:3] %}<li>{{ change }}</li>{% endfor %}</ul>{% endif %}
-  {% if latest_credits %}<p class="community-reported-by">{{ icon('heart') }} <span>Reported by {% for credit in latest_credits %}{% for name in credit.names %}<strong>{{ name }}</strong>{{ ', ' if not loop.last }}{% endfor %} ({% call external_link(credit.url, new_tab=false) %}#{{ credit.number }}{% endcall %}){{ '; ' if not loop.last }}{% endfor %}. Thank you.</span></p>{% endif %}
-  <p><a class="text-action" href="/releases#release-{{ latest_release.version }}">Read the full release notes {{ icon('arrow-right') }}</a></p>
-</article>
-</section>
-
-<section class="ac-section community-thanks" aria-labelledby="thanks-title" id="thanks">
-<h2 id="thanks-title">Thank you</h2>
-<p class="community-intro">AstraCore stands on other people's work. Here's who makes it possible, and what we use from each of them.</p>
-<ul class="thanks-grid" role="list">
-  <li class="thanks-card ac-panel" id="shaped">
-    <span class="console-label">{{ icon('heart') }} Pilots who shaped it</span>
-    <p>Pilots who report bugs, send ideas and test early builds decide what gets better next.</p>
-    {% if shaped %}<p class="thanks-names">{% for name in shaped %}<strong>{{ name }}</strong>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
-    <p class="muted">Names appear only when a pilot chooses "Reported by" credit on their own report. We never show wallets, locations or game data.</p>
-  </li>
-  <li class="thanks-card ac-panel">
-    <span class="console-label">{{ icon('github') }} Code contributors</span>
-    <p>Code, documentation and reviews on GitHub.</p>
-    {% if contributor_credits.people %}<p class="thanks-names">{% for person in contributor_credits.people %}<strong>{{ person.characters|map(attribute='name')|join(', ') if person.characters else person.login }}</strong>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
-    <a class="text-action" href="/credits#contributors">Meet the contributors {{ icon('arrow-right') }}</a>
-  </li>
-  <li class="thanks-card ac-panel">
-    <span class="console-label">{{ icon('layers') }} DalShooth</span>
-    <p>Every PI template AstraCore suggests comes from DalShooth's collection. We refer to those templates and never write our own.</p>
-    {{ external_link('https://github.com/DalShooth/EVE_PI_Templates', 'DalShooth/EVE_PI_Templates') }}
-  </li>
-  <li class="thanks-card ac-panel">
-    <span class="console-label">{{ icon('truck') }} Couriers</span>
-    <p>Humpback Whale Logistic (Dracarys.), and VOC Hauling before it: the courier tariffs hauling costs and sale options are based on.</p>
-    <a href="/couriers">Couriers</a>
-  </li>
-  <li class="thanks-card ac-panel">
-    <span class="console-label">{{ icon('globe-lock') }} ESI and Fuzzwork</span>
-    <p>Fenris Creations (formerly CCP Games) for EVE Online, ESI, EVE SSO and the image server. Steve Ronuken's Fuzzwork for the static data with PI schematics.</p>
-    <span class="thanks-links">{{ external_link('https://developers.eveonline.com', 'EVE developers') }} {{ external_link('https://www.fuzzwork.co.uk/dump/', 'Fuzzwork') }}</span>
-  </li>
-  <li class="thanks-card ac-panel">
-    <span class="console-label">{{ icon('route') }} Other community tools</span>
-    <p>Tools many pilots use alongside AstraCore. Listed for convenience, not as partners or endorsements.</p>
-    <ul class="thanks-tools">{% for tool in tools %}<li>{{ external_link(tool.url, tool.name) }} <span class="muted">{{ tool.use }}</span></li>{% endfor %}</ul>
-    <p class="muted">Before we build something another tool already does, we talk to its author. Tool authors can {{ external_link(github_url ~ '/issues/72', 'ask for an edit on GitHub', new_tab=false) }}.</p>
-  </li>
-  <li class="thanks-card ac-panel">
-    <span class="console-label">{{ icon('house') }} Our home</span>
-    <p>Dutch Legions, the corporation AstraCore grew up in.</p>
-    {{ external_link('https://dutchlegions.nl', 'Dutch Legions') }}
-  </li>
-</ul>
-<p class="muted">Libraries, fonts, licences and the full list of credits are on the <a href="/credits">Credits page</a>.</p>
-</section>
-
-<section class="ac-section" aria-labelledby="build-title" id="build">
-<h2 id="build-title">Build with us</h2>
-<p class="community-intro">Code, documentation and careful testing all help. Start with the contribution guide and an existing issue, or propose an improvement before starting a larger change.</p>
-<div class="ac-actions">{{ external_link(project.repository_url, 'Explore the source on GitHub', cls='text-action') }}{{ external_link(project.contributing_url, 'Contribution guide', cls='text-action') }}<a class="text-action" href="/project">Source, licence and how to contribute {{ icon('arrow-right') }}</a></div>
-<p class="muted">The source is available under {{ external_link(project.license_url, project.license_name) }}: noncommercial use, changes and sharing are allowed. Issues and pull requests are public, so keep character names, wallets and locations out of them.</p>
-</section>
-
-{% include "_creator.html" %}
-</div>
 {% endblock %}

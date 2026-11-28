@@ -493,14 +493,9 @@ def _whatif_settings(base: Settings, opt: dict) -> Settings:
 async def _whatif_card(pid: int, base: Settings, opt: dict, progress=None) -> dict:
     """One answer card. The full plan is cached (shared with the plan result), the card shows its summary."""
     ss = _whatif_settings(base, opt)
-    key = service.plan_key(pid, ss)
-    if key in GATE._cache:
-        res = GATE._cache[key]
-    else:
-        ctx = await service.planning_context(pid, ss, persist_default=False)
-        res = await GATE.cached(service.plan_key(pid, ss), service.run_plan, ctx,
-                                **({"progress": progress} if progress else {}))
-    return {"id": opt.get("id"), **service.whatif_summary(res, ss)}
+    res = await service.solve(pid, ss, progress=progress, gate=GATE)
+    return {"id": opt.get("id"), "_comparison_stamp": res.get("comparison_stamp"),
+            **service.whatif_summary(res, ss)}
 
 
 @router.post("/api/whatif")
@@ -531,12 +526,16 @@ async def api_whatif(request: Request):
     try:
         async with GATE.request(pid, "whatif"):
             rows = list(await asyncio.gather(*[_whatif_card(pid, base, o) for o in options]))
+            fixed = {c["id"]: c for c in service.reconcile_plan_cards(pid, base, options, rows, gate=GATE)}
     except Busy:
         return busy_response()
     except Superseded:
         return superseded_response()
-    fixed = {c["id"]: c for c in service.same_plan_cards(options, rows)}
-    return JSONResponse([fixed.get(r.get("id"), r) for r in rows])
+    return JSONResponse([_public_card(fixed.get(r.get("id"), r)) for r in rows])
+
+
+def _public_card(row: dict) -> dict:
+    return {key: value for key, value in row.items() if not key.startswith("_")}
 
 
 async def _whatif_stream(pid: int, base: Settings, options: list):
@@ -551,15 +550,15 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
             loop.call_soon_threadsafe(events.put_nowait, {"area_progress": {"id": opt.get("id"), **value}})
 
         row = await _whatif_card(pid, base, opt, **({"progress": progress} if base.auto_area else {}))
-        await events.put({"card": row})
+        await events.put({"card": _public_card(row)})
         return row
 
     async def work():
         try:
             async with GATE.request(pid, "whatif"):
                 rows = await asyncio.gather(*[card(o) for o in options])
-            for row in service.same_plan_cards(options, list(rows)):
-                await events.put({"card": row})      # corrections once every card is in
+                for row in service.reconcile_plan_cards(pid, base, options, list(rows), gate=GATE):
+                    await events.put({"card": row})      # corrections once every card is in
             final = {"done": True}
         except Busy:
             final = {"busy": True, "retry_after": 3}
@@ -598,14 +597,27 @@ async def _prefetch(pid: int, base: Settings, options: list, generation: int) ->
         for opt in options:
             ss = _whatif_settings(base, opt)
             while GATE.is_current(pid, "prefetch", generation):
-                if service.plan_key(pid, ss) in GATE._cache:
+                key = service.plan_key(pid, ss)
+                if service.cached_plan(GATE, key) is not None:
+                    break
+                fallback = store.plan_fallback(pid, ss, service.fallback_stamp(pid))
+                if fallback is not None:
+                    GATE.remember(key, fallback)
                     break
                 if GATE.idle():
                     ctx = await service.planning_context(pid, ss, persist_default=False)
                     if not GATE.is_current(pid, "prefetch", generation):
                         return
                     try:
-                        await GATE.warm(service.plan_key(pid, ss), service.run_plan, ctx)
+                        key = service.plan_key(pid, ss)
+                        stamp = service.fallback_stamp(pid)
+                        await GATE.warm(key, service.run_plan, ctx)
+                        if not GATE.is_current(pid, "prefetch", generation) or service.fallback_stamp(pid) != stamp:
+                            GATE.discard(key)
+                            return
+                        result = GATE.get_cached(key)
+                        if result is not None:
+                            result["comparison_stamp"] = stamp
                         break
                     except Skipped:
                         pass         # a pilot's request took the slot meanwhile: wait for the next one

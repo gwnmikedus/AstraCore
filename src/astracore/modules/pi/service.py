@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
+import json
 import logging
 import math
 import time
@@ -11,7 +13,7 @@ from typing import Dict, List, Optional
 
 from astracore import db
 from astracore.core import fmt
-from astracore.core.solvegate import GATE, cache_key
+from astracore.core.solvegate import GATE, Superseded, cache_key
 from astracore.esi import errors as esi_errors
 from astracore.esi.client import ESIClient
 
@@ -535,7 +537,7 @@ async def comparison_context(profile_id, settings):
     ctx = await planning_context(profile_id, settings, persist_default=False)
     if not settings.auto_area:
         return ctx
-    result = await GATE.cached(plan_key(profile_id, settings), run_plan, ctx)
+    result = await solve(profile_id, settings)
     choice = result.get("area_choice")
     if not choice:
         return ctx
@@ -676,7 +678,7 @@ def data_stamp(profile_id: int) -> tuple:
     """Changes whenever anything a plan depends on changes (characters, overrides, prices, admin values)."""
     chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"])
                   for c in db.list_characters(profile_id))
-    return (profile_id, chars, tuple(sorted(store.planet_overrides(profile_id).items())),
+    return (profile_id, chars, store.plan_generation(profile_id), tuple(sorted(store.planet_overrides(profile_id).items())),
             prices.cached().get("at"), prices.history_cached().get("at"), carrier.routes_info().get("at"),
             tuple(sorted(store.admin_defaults().items())), sde_loader.stamp())
 
@@ -687,15 +689,51 @@ def plan_key(profile_id: int, s: Settings) -> str:
     return cache_key(data_stamp(profile_id), s.solve_json(), "plan")
 
 
-async def solve(profile_id: int, s: Optional[Settings] = None) -> dict:
-    """Full plan for the profile with settings `s` (default: saved), cached and through the gate."""
+def _stamp_for_data(stamp) -> str:
+    raw = cache_key(stamp, "{}", "comparison_fallback")
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def fallback_stamp(profile_id: int) -> str:
+    return _stamp_for_data(data_stamp(profile_id))
+
+
+def cached_plan(gate, key):
+    result = gate.get_cached(key)
+    if result is not None and (result.get("comparison_fallback") or {}).get("expires", math.inf) <= time.time():
+        gate.discard(key)
+        return None
+    return result
+
+
+async def solve(profile_id: int, s: Optional[Settings] = None, *, progress=None, gate=None) -> dict:
+    """Full plan, including a qualified fallback for these exact requested settings and data."""
+    gate = gate or GATE
     s = s or store.load_settings(profile_id)
     key = plan_key(profile_id, s)
-    if key in GATE._cache:
-        return await GATE.cached(key, run_plan, None)
+    result = cached_plan(gate, key)
+    if result is not None:
+        # The full key proves which data produced a server-owned warm/direct result.
+        result.setdefault("comparison_stamp", _stamp_for_data(json.loads(key)[0]))
+        return result
+    result = store.plan_fallback(profile_id, s, fallback_stamp(profile_id))
+    if result is not None:
+        gate.remember(key, result)
+        return result
     ctx = await planning_context(profile_id, copy.deepcopy(s), persist_default=False)
-    # planning_context may have refreshed prices or trade history: file the plan under the data it used
-    return await GATE.cached(plan_key(profile_id, s), run_plan, ctx)
+    # A refresh may have changed the data stamp while building the context.
+    key = plan_key(profile_id, s)
+    result = store.plan_fallback(profile_id, s, fallback_stamp(profile_id))
+    if result is not None:
+        gate.remember(key, result)
+        return result
+    stamp = fallback_stamp(profile_id)
+    result = await gate.cached(key, run_plan, ctx, **({"progress": progress} if progress else {}))
+    if fallback_stamp(profile_id) != stamp:
+        gate.discard(key)
+        raise Superseded()
+    result["comparison_stamp"] = stamp
+    return result
 
 
 def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
@@ -743,8 +781,8 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
     """A wider answer never shows less ISK than an answer it contains (like `optimizer.alternatives` for
     goals): each solve has a node limit and a small optimality gap, and it weighs ISK against effort, so
     the wider one can come out lower. Such a card shows the best contained answer's plan instead, with
-    `same_as` = that answer's id; the page saves that answer when it is picked, so the plan stays the one
-    shown. Returns only the cards that changed. `cards` = whatif cards with their option's id."""
+    `same_as` = that answer's id. The requested answer stays unchanged; the server retains the
+    qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id."""
     by_id = {c.get("id"): c for c in cards if "error" not in c and (c.get("totals") or {}).get("isk_per_day") is not None}
     patches = [(o.get("id"), o.get("patch") or {}) for o in options if o.get("id") in by_id]
     out = []
@@ -931,3 +969,52 @@ async def refresh_profile(profile_id: int, only: Optional[int] = None,
         # every character, also one whose EVE login expired: its alliance decides the area (one public call)
         await refresh_affiliations(esi, characters(profile_id))
     return problems
+
+
+def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], cards: List[dict], gate=None) -> List[dict]:
+    """Reuse a proven contained result without turning its usage into the pilot's allowed limit."""
+    gate = gate or GATE
+    settings = {}
+    for option in options:
+        ss = copy.deepcopy(base)
+        ss.update(option.get("patch") or {})
+        settings[option.get("id")] = ss
+    stamp = fallback_stamp(profile_id)
+    if any(row.get("_comparison_stamp") != stamp for row in cards):
+        return []   # do not bind an earlier card's economics to newly refreshed data
+    book = prices.cached()
+    max_age = prices.INCOMPLETE_MAX_AGE if book.get("failed") else prices.MAX_AGE
+    expires = min(time.time() + store.RESULT_MAX_AGE, (book.get("at") or 0) + max_age)
+    history_at = prices.history_cached().get("at")
+    if history_at:
+        expires = min(expires, history_at + prices.HISTORY_MAX_AGE)
+    if expires <= time.time():
+        return []   # no unexpired quote to retain: keep the actual wide result instead
+    out = []
+    for corrected in same_plan_cards(options, cards):
+        requested, source = settings[corrected["id"]], settings[corrected["same_as"]]
+        source_result = cached_plan(gate, plan_key(profile_id, source))
+        target_result = cached_plan(gate, plan_key(profile_id, requested))
+        if (source_result is None or target_result is None or "error" in source_result
+                or source_result.get("comparison_stamp") != stamp or target_result.get("comparison_stamp") != stamp):
+            continue   # a refresh/eviction means these summaries no longer prove an owned snapshot
+        if source_result.get("totals") != corrected.get("totals"):
+            continue
+        result = copy.deepcopy(source_result)
+        source_expiry = (result.get("comparison_fallback") or {}).get("expires", expires)
+        valid_until = min(expires, source_expiry)
+        result["comparison_fallback"] = {"expires": valid_until}
+        if result.get("tier_need"):
+            result["tier_need"]["allowed"] = requested.max_tier
+        changed_area = requested.max_systems != source.max_systems or requested.max_jumps != source.max_jumps
+        if changed_area:
+            result["warnings"] = [w for w in result.get("warnings", [])
+                                  if not isinstance(w, dict) or w.get("code") not in ("out_of_reach", "unused_slots")]
+            free = result["totals"].get("slots_total", 0) - result["totals"].get("colonies", 0)
+            if free > 0:
+                result["warnings"].append(notices.unused_slots(free, requested.max_systems,
+                                                              requested.max_jumps, requested.per_planet))
+        store.remember_plan_fallback(profile_id, requested, stamp, result, valid_until)
+        gate.remember(plan_key(profile_id, requested), result)
+        out.append({"id": corrected["id"], "same_as": corrected["same_as"], **whatif_summary(result, requested)})
+    return out

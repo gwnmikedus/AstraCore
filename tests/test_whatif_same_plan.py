@@ -2,6 +2,7 @@
 plan's ISK/day with what its batches pay out."""
 import asyncio
 import json
+import time
 
 import pytest
 
@@ -76,14 +77,11 @@ def test_area_and_budget_answers_are_corrected_too():
     assert [(c['id'], c['same_as']) for c in fixed] == [('b5', 'b1')]
 
 
-def test_saving_the_shown_answer_plans_the_shown_plan():
-    """The page saves the contained answer for a "same plan" card: its settings, and so its cached plan,
-    are exactly those of the card whose figures are shown."""
-    base = Settings()
-    fixed = service.same_plan_cards(TIERS, [card(1, 1), card(2, 2), card(3, 3), card(4, 2.5)])[0]
-    shown = next(o for o in TIERS if o['id'] == fixed['same_as'])
-    saved = routes._whatif_settings(base, shown)
-    assert saved.solve_json() == routes._whatif_settings(base, TIERS[2]).solve_json()
+def test_a_fallback_is_a_display_choice_not_the_saved_limit():
+    wide, narrow = TIERS[-1], TIERS[0]
+    assert service.answer_contains(wide["patch"], narrow["patch"])
+    saved = routes._whatif_settings(Settings(), wide)
+    assert saved.max_tier == 4
 
 
 # ----------------------------------------------------------------------------- the endpoint
@@ -95,9 +93,18 @@ def pilot(browser, eve):  # noqa: F811
 
 
 def fake_cards(monkeypatch, isk):
+    monkeypatch.setattr(service, "data_stamp", lambda pid: (pid, "fictional comparison"))
+    monkeypatch.setattr(service.prices, "cached", lambda: {"at": time.time(), "failed": 0})
+    monkeypatch.setattr(service.prices, "history_cached", lambda: {"at": None})
+
     async def whatif_card(pid, base, opt):
         await asyncio.sleep({1: 0.03, 2: 0.0, 3: 0.02, 4: 0.01}[opt['id']])
-        return card(opt['id'], isk[opt['id']])
+        row = card(opt['id'], isk[opt['id']])
+        stamp = service.fallback_stamp(pid)
+        result = {**row, "colonies": [], "hub": "Fictional drop-off", "warnings": [], "comparison_stamp": stamp}
+        settings = routes._whatif_settings(base, opt)
+        routes.GATE.remember(service.plan_key(pid, settings), result)
+        return {**row, "_comparison_stamp": stamp}
     monkeypatch.setattr(routes, '_whatif_card', whatif_card)
 
 

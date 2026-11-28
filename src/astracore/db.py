@@ -296,8 +296,18 @@ def _migrate_v11(c: sqlite3.Connection) -> None:
     c.executescript(QUICK_NOTES_SCHEMA)
 
 
+def _migrate_v12(c: sqlite3.Connection) -> None:
+    """Keep qualified comparison fallbacks separate from the pilot's requested limits."""
+    if "pi_generation" not in _cols(c, "profiles"):
+        c.execute("ALTER TABLE profiles ADD COLUMN pi_generation INTEGER NOT NULL DEFAULT 0")
+    c.execute("CREATE TABLE IF NOT EXISTS plan_fallbacks ("
+              "profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, "
+              "settings_json TEXT NOT NULL, stamp TEXT NOT NULL, expires REAL NOT NULL, "
+              "result_json TEXT NOT NULL, PRIMARY KEY(profile_id, settings_json))")
+
+
 MIGRATIONS = [_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4, _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
-              _migrate_v9, _migrate_v10, _migrate_v11]
+              _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12]
 
 
 def adopt_legacy_db() -> bool:
@@ -426,6 +436,8 @@ def pop_notices(profile_id: int) -> List[dict]:
 
 def delete_profile(profile_id: int) -> None:
     """Everything of the profile goes (characters, tokens, accounts, settings, plans, overrides, sessions)."""
+    from .core.solvegate import GATE
+    GATE.clear(profile_id)
     with session() as c:
         cids = [r[0] for r in c.execute("SELECT character_id FROM characters WHERE profile_id=?", (profile_id,))]
         c.executemany("DELETE FROM tokens WHERE character_id=?", [(x,) for x in cids])

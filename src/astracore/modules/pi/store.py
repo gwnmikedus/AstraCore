@@ -115,6 +115,36 @@ def plan_settings(settings: Settings) -> dict:
     return data
 
 
+def plan_generation(profile_id: int) -> Optional[int]:
+    with db.session() as c:
+        row = c.execute("SELECT pi_generation FROM profiles WHERE id=?", (profile_id,)).fetchone()
+    return row["pi_generation"] if row else None
+
+
+MAX_FALLBACKS = 32
+
+
+def remember_plan_fallback(profile_id: int, settings: Settings, stamp: str, result: dict, expires: float) -> None:
+    """A bounded, expiring server-owned result; never a restriction on the saved preferences."""
+    with db.session() as c:
+        c.execute("DELETE FROM plan_fallbacks WHERE expires <= ? OR (profile_id=? AND stamp<>?)",
+                  (time.time(), profile_id, stamp))
+        c.execute("REPLACE INTO plan_fallbacks(profile_id, settings_json, stamp, expires, result_json) "
+                  "VALUES(?,?,?,?,?)", (profile_id, settings.solve_json(), stamp, expires, json.dumps(result)))
+        c.execute("DELETE FROM plan_fallbacks WHERE profile_id=? AND settings_json NOT IN "
+                  "(SELECT settings_json FROM plan_fallbacks WHERE profile_id=? ORDER BY expires DESC, rowid DESC LIMIT ?)",
+                  (profile_id, profile_id, MAX_FALLBACKS))
+
+
+def plan_fallback(profile_id: int, settings: Settings, stamp: str) -> Optional[dict]:
+    with db.session() as c:
+        c.execute("DELETE FROM plan_fallbacks WHERE expires <= ? OR (profile_id=? AND stamp<>?)",
+                  (time.time(), profile_id, stamp))
+        row = c.execute("SELECT result_json FROM plan_fallbacks WHERE profile_id=? AND settings_json=? AND stamp=?",
+                        (profile_id, settings.solve_json(), stamp)).fetchone()
+    return json.loads(row["result_json"]) if row else None
+
+
 def remember_plan_result(profile_id: int, settings: Settings, result: dict, stamp: str) -> str:
     """One latest, expiring snapshot per profile; clients only receive its random handle."""
     result_id = secrets.token_urlsafe(32)
@@ -309,7 +339,11 @@ def strip_character(profile_id: int, character_id: int) -> None:
 def reset_profile(profile_id: int) -> None:
     """Reset AstracorePI: settings, plans and overrides go; characters stay."""
     db.delete_module_settings(profile_id, MODULE_ID)
+    from astracore.core.solvegate import GATE
+    GATE.clear(profile_id)
     with db.session() as c:
+        c.execute("UPDATE profiles SET pi_generation=pi_generation+1 WHERE id=?", (profile_id,))
         c.execute("DELETE FROM plan_results WHERE profile_id=?", (profile_id,))
+        c.execute("DELETE FROM plan_fallbacks WHERE profile_id=?", (profile_id,))
         c.execute("DELETE FROM plan_runs WHERE profile_id=?", (profile_id,))
         c.execute("DELETE FROM planet_overrides WHERE profile_id=?", (profile_id,))

@@ -51,3 +51,15 @@ test('an alternative that also needs self-haul is excluded even under another an
   ctx.results.sell.courier.self_haul = true;
   assert.equal(ctx.recommend(step), null);
 });
+
+test('regional home estimates cannot justify an automatic effort recommendation', () => {
+  const {ctx, step} = fixture();
+  ctx.results.sell.self = {income: 200e6, minutes: 1, home_sale_unverified: true};
+  assert.equal(ctx.recommend(step), 'courier');
+  const html = ctx.advice(step, 'courier', 'self');
+  assert.match(html, /buy-order range and access/);
+  assert.doesNotMatch(html, /worth it|suggest/);
+  ctx.results.sell.courier.home_sale_unverified = true;
+  assert.equal(ctx.recommend(step), null);
+  assert.equal(step.options.length, 2);
+});

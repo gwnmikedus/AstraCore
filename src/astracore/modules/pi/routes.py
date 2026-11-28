@@ -1065,12 +1065,15 @@ async def export_md(request: Request):
         out += [f"## How you get paid (every {fmt.num(sp['every_days'])} days from {sp['dropoff']})", ""]
         for b in sp["batches"]:
             items = ", ".join(f"{fmt.num(v)} {k}" for k, v in b["items"].items())
-            line = f"- **{b['label']}**: {items} ({fmt.m3(b['m3'])}) - " + ("hold" if b.get("hold") else f"≈ {fmt.isk(b['net'])} net")
+            label = selling.LABELS["local_buy"] if b.get("channel") == "local_buy" else b["label"]
+            line = f"- **{label}**: {items} ({fmt.m3(b['m3'])}) - " + ("hold" if b.get("hold") else f"≈ {fmt.isk(b['net'])} net")
             c = b.get("contract") or {}
             if c.get("type") == "Courier":
                 line += (f" - Courier, private to {c['assign_to']}, {c['from']} → {c['to']}, "
                          f"reward {fmt.num(c['reward'])}, collateral {fmt.num(c['collateral'])}")
             out.append(line)
+            if b.get("channel") == "local_buy":
+                out.append(f"  - {selling.HOME_SALE_NOTE}")
         out.append("")
     if res.get("transfers"):
         out += ["## Transfers between characters", ""]
@@ -1094,11 +1097,12 @@ async def export_csv(request: Request):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["character", "system", "planet", "planet_type", "template", "product", "out_per_day",
-                "in_per_day", "isk_per_day", "m3_per_week", "action", "template_author", "template_source"])
+                "in_per_day", "isk_per_day", "m3_per_week", "action", "template_author", "template_source", "valuation_note"])
     for c in res.get("colonies", []):
         w.writerow([c["character"], c["system"], c["planet"], c["planet_type"], c["template"], c["product"],
                     json.dumps(c["out_per_day"]), json.dumps(c["in_per_day"]), c["value_per_day"],
-                    c["m3_per_week"], c["action"], "DalShooth", c.get("template_url") or dalshooth.REPO_URL])
+                    c["m3_per_week"], c["action"], "DalShooth", c.get("template_url") or dalshooth.REPO_URL,
+                    selling.HOME_SALE_NOTE if selling.home_sale_unverified(res) else ""])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="astracore-pi-plan.csv"'})
 

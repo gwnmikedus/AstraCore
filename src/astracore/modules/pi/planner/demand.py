@@ -19,7 +19,7 @@ from ..settings import Settings
 from ..static_data.sde_loader import PIData
 from . import prices, selling
 
-MARKET_LABELS = {"jita": "Jita 4-4", "amarr": "Amarr VIII", "home": "Home market (region-wide)"}
+MARKET_LABELS = {"jita": "Jita 4-4", "amarr": "Amarr VIII", "home": "Home market (regional estimate; buyer unverified)"}
 # Share of a region's daily traded units a new seller can expect to take with sell orders.
 SELL_CAPTURE = (0.10, 0.30)
 THIN_PRICE_DROP = 0.05     # walking the book costs more than 5% below the top buy price
@@ -258,6 +258,9 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                     row["advice"] += (" Alternatives: ship smaller batches more often, split the batch "
                                       "between hubs, or list sell orders and accept a slower sale.")
                 warnings.append(f"{name}: {row['advice']}")
+            if c == "local_buy":
+                row["location_unverified"] = True
+                row["advice"] = selling.HOME_SALE_NOTE + (" " + row["advice"] if row["advice"] else "")
             rows.append(row)
     rows.sort(key=lambda r: ("ok", "unknown", "slow", "thin", "short").index(r["status"]), reverse=True)
     covered = [r["history"]["days"] for r in rows if r.get("history")]

@@ -733,11 +733,8 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .hero-copy-slides h2 span { color: var(--ink-muted); }
 .hero-copy-slides .lead { font-size: var(--fs-xl); line-height: 28px; }
 .hero-tour .hero-actions { margin-top: 24px; }
-.hero-visual { min-width: 0; background: var(--hull); border: 1px solid var(--line); clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 24px 100%, 0 calc(100% - 24px)); }
-.hero-visual-topline, .hero-visual-bottomline { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; color: var(--ink-muted); font: 400 var(--fs-4xs)/16px var(--font-mono); text-transform: uppercase; letter-spacing: .03em; }
-.hero-visual-topline { border-bottom: 1px solid var(--line); }
-.hero-visual-topline > span:first-child { display: flex; align-items: center; gap: 8px; }
-.hero-visual-bottomline { border-top: 1px solid var(--line); font-size: var(--fs-4xs); }
+.hero-visual { position: relative; min-width: 0; background: var(--hull); border: 1px solid var(--line); clip-path: polygon(0 0, calc(100% - 24px) 0, 100% 24px, 100% 100%, 24px 100%, 0 calc(100% - 24px)); }
+.hero-visual-badge { position: absolute; top: 20px; right: 28px; z-index: 2; margin: 0; height: 18px; font-size: var(--fs-3xs); color: var(--ink-muted); background: var(--hull); }
 .hero-visual-scenes { display: grid; height: 600px; overflow: hidden; background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 96px 96px; }
 .hero-visual-scene { grid-area: 1 / 1; min-width: 0; min-height: 0; padding: 24px; }
 .tour-scene-heading { margin-bottom: 16px; }
@@ -868,8 +865,6 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
   .hero-copy-slides { min-height: 380px; }
   .hero-copy-slides h1, .hero-copy-slides h2 { font-size: var(--fs-6xl); }
   .hero-visual-scenes { height: 700px; }
-  .hero-visual-topline, .hero-visual-bottomline { padding-inline: 12px; font-size: var(--fs-4xs); }
-  .hero-visual-bottomline { flex-wrap: wrap; gap: 0 12px; }
   .tour-scene-heading { margin-bottom: 20px; }
   .tour-scene-heading h3 { font-size: var(--fs-3xl); line-height: 28px; }
   .tour-scene-heading .console-label { font-size: var(--fs-4xs); }
@@ -956,13 +951,6 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .production-chain > .ic { color: var(--line-strong); }
 .preview-routine { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-bottom: 12px; }
 .preview-routine p { margin: 8px 0; font-size: var(--fs-md); }
-.workflow-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-.workflow-step { position: relative; padding: 32px; background: var(--hull); border: 1px solid var(--line); }
-.workflow-number { position: absolute; top: 32px; right: 32px; font: 400 var(--fs-xs) var(--font-mono); color: var(--ink-muted); }
-.workflow-step > .ic { margin-bottom: 32px; color: var(--ink-muted); }
-.workflow-step h3 { font-size: var(--fs-3xl); }
-.workflow-step p { color: var(--ink-muted); line-height: 24px; margin-bottom: 24px; }
-.workflow-caption { display: block; border-top: 1px solid var(--line); padding-top: 16px; color: var(--ink-muted); font: 500 var(--fs-3xs)/18px var(--font-mono); text-transform: uppercase; letter-spacing: .04em; }
 .operations-feature { display: grid; grid-template-columns: 1fr 1fr; gap: 64px; align-items: center; margin: 88px 0; }
 .operations-art { position: relative; padding: 24px; background: var(--hull); border: 1px solid var(--line); }
 .operations-art > img { width: 100%; height: auto; display: block; }
@@ -989,7 +977,6 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
   .landing-hero { gap: 24px; }
   .preview-console { grid-template-columns: 280px 1fr; }
   .preview-controls, .preview-output { padding: 24px; }
-  .workflow-step { padding: 24px; }
   .operations-feature { gap: 32px; }
 }
 @media (max-width: 760px) {
@@ -1013,8 +1000,6 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
   .production-chain { gap: 4px; }
   .production-chain span { font-size: var(--fs-2xs); letter-spacing: .02em; }
   .preview-routine { gap: 16px; }
-  .workflow-grid { grid-template-columns: 1fr; gap: 16px; }
-  .workflow-step > .ic { margin-bottom: 20px; }
   .operations-feature { grid-template-columns: 1fr; gap: 32px; }
   .operations-art > img { max-height: 320px; object-fit: contain; }
   .launch-panel { flex-direction: column; align-items: flex-start; }

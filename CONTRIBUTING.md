@@ -48,6 +48,8 @@ Create a branch from `main`, keep the change small enough to review, and follow 
 
 Use a short-lived branch named `feat/<topic>`, `fix/<topic>`, `docs/<topic>` or `chore/<topic>`; coding-agent branches use `codex/<topic>`. Outside contributors should open a pull request from their fork. Keep personal editor and agent configuration, local launchers and private reviews out of commits; use `.git/info/exclude` or your global Git ignore file for those local rules. The shared rules for coding agents are in [AGENTS.md](AGENTS.md).
 
+**Say it once.** A caveat, assumption or disclaimer appears in full once per page, in the place that collects them (on the plan result: the *Assumptions* strip). Numbers it affects get a short tag that points there, not another copy of the sentence. Keep caveat wording in one source (for the home-market sale: `selling.HOME_SALE_NOTE`). Prefer a figure, bar or badge over a sentence that only restates numbers.
+
 For a behavior change, add a useful regression test. Verify the affected flow on the project's designated test deployment, including narrow screens where relevant. Do not restart or deploy the shared production instance as part of a contribution. Repository owners' local workflow instructions take precedence over these general development notes.
 
 The CI checks run in isolated GitHub-hosted jobs:

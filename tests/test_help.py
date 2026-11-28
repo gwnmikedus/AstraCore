@@ -66,13 +66,12 @@ def test_guided_setup_has_the_help_toggles_and_no_time_paragraph(browser, eve, m
     html = c.get("/pi/plan").text
     assert re.search(r'<script src="/static/js/help\.js\?v=[^"]+" defer></script>', html)
     assert re.search(r'<script src="/static/js/plan-help\.js\?v=[^"]+" defer></script>', html)
-    # the server-rendered "?" next to the yield estimate
-    assert ('<button type="button" class="help-btn" aria-expanded="false" aria-controls="help-yield-head" '
-            'aria-label="Why is yield an estimate?"') in html
-    assert '<span class="help-answer" id="help-yield-head" hidden>' in html
-    assert 'href="/pi/glossary#yield"' in html
+    # Say it once (#368): the yield caveat and its "?" live in the result's Assumptions strip, not the header too
+    assert 'help-yield-head' not in html
+    assert "AC.helpFor(HELP.yield" in script("plan-render.js")
     # the browser-side answers come from glossary.answers()
     data = plan_data(html)
+    assert "yield" in data["help_answers"]
     assert "time" in data["help_answers"] and data["glossary_url"] == "/pi/glossary"
     assert "/static/js/plan-render.js" in html and "/static/js/guide.js" in html
     guide = script("guide.js")

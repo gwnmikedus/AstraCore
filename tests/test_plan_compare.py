@@ -290,3 +290,8 @@ def test_factory_only_plan_omits_extractor_uncertainty_but_mixed_plan_keeps_it()
     mixed = compare.plan_facts(factory)
     assert mixed['uses_extraction'] is True
     assert any(f['key'] == 'yield_unknown' for f in mixed['uncertainty']['factors'])
+
+
+def test_unknown_miner_count_keeps_extraction_assumptions_for_legacy_plans():
+    assert compare.uses_extraction({"totals": {"miners": None}, "colonies": [{"kind": "miner"}]})
+    assert compare.uses_extraction({"totals": {}})

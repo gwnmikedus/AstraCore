@@ -147,8 +147,8 @@ def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
 def uses_extraction(res: dict) -> bool:
     """Keep yield assumptions for legacy plans unless their colony mix proves extraction is unused."""
     totals = res.get("totals") or {}
-    if "miners" in totals:
-        return bool(totals["miners"])
+    if isinstance(totals.get("miners"), (int, float)):
+        return totals["miners"] > 0
     colonies = res.get("colonies") or []
     return not colonies or any(c.get("kind") != "factory" for c in colonies)
 

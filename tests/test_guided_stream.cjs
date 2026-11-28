@@ -232,3 +232,27 @@ test('automatic area keeps every selling option available until each is planned'
   assert.equal(context.needsOwnTrip(), false);
   assert.equal(context.compareBase().use_self_haul, undefined);
 });
+
+test('automatic Area with no productive selling route offers an explicit own-haul preview', async () => {
+  const {context, steps, release} = wizard([
+    {card: {id: 1, error: 'No productive PI plan fits'}},
+    {card: {id: 3, error: 'No productive PI plan fits'}},
+  ]);
+  const nodes = {};
+  context.$ = id => nodes[id] ||= {innerHTML: '', textContent: ''};
+  context.st.auto_area = true;
+  context.SELL = {self: {use_self_haul: true, use_local: false, use_jita: true, use_amarr: true}};
+  const area = {...steps[0], id: 'area', isArea: true};
+  const loading = context.load(area);
+  release();
+  await loading;
+  assert.match(nodes.advice.innerHTML, /Preview with my own hauling/);
+  assert.match(nodes.advice.innerHTML, /Journey time, fuel and loss risk are not priced/);
+  assert.equal(context.st.use_self_haul, undefined);
+  let recomputed = false;
+  context.load = () => { recomputed = true; };
+  nodes['preview-area-self-haul'].onclick();
+  assert.equal(context.st.use_self_haul, true);
+  assert.equal(context.st.area_self_haul_preview, true);
+  assert.equal(recomputed, true);
+});

@@ -13,13 +13,14 @@
     const key = AC.esc(id);
     return `<div class="money-slider" id="${key}">
       <div class="money-slider-heading">
-        <label for="${key}-range">An hour of my time is worth</label>
+        <label for="${key}-range">Value of an hour of active PI time</label>
         <output for="${key}-range ${key}-exact" data-money-output>${valueText(value)}</output>
       </div>
+      <p id="${key}-basis" class="muted text-small">Start with what you could earn doing something else, then adjust for how much you enjoy PI upkeep. This values active work, not the hours your planets produce while you are offline.</p>
       <div class="money-slider-track">
         <span class="money-slider-fill" aria-hidden="true"></span>
         <input type="range" id="${key}-range" min="0" max="${rangeMax(value)}" step="any" value="${value}"
-          data-money-range aria-describedby="${key}-help">
+          data-money-range aria-describedby="${key}-basis ${key}-help">
       </div>
       <div class="money-slider-ends" aria-hidden="true"><span>Income first · 0 ISK</span><span>Less upkeep · <span data-money-max></span></span></div>
       <div class="money-slider-entry">
@@ -30,6 +31,12 @@
         <button type="button" class="outline secondary" data-money-reset>Use goal default</button>
       </div>
       <small id="${key}-help" data-money-help></small>
+      <details class="money-time-explainer">
+        <summary>How should I choose this value?</summary>
+        <p>Your income from another activity, such as ratting, is a useful starting point if you would otherwise spend this time doing that activity. Use a lower value if PI fits spare moments or you enjoy it, or a higher value if you want the chores to pay more.</p>
+        <p>For example, at 500M ISK/hour, an extra 30 minutes of upkeep per week needs about 250M extra ISK per week to offset that time. The value affects which plan is suggested; it is not a bill deducted from your wallet or the income shown.</p>
+        <p>The goal defaults are optional starting values, not measured earning rates. Set zero if you want income to decide regardless of the estimated upkeep.</p>
+      </details>
       <small id="${key}-error" class="bad" data-money-error hidden>Enter an ISK amount of zero or more.</small>
     </div>`;
   }
@@ -101,8 +108,8 @@
         isDefault = usingDefault;
         reset.disabled = usingDefault && !editing;
         root.querySelector('[data-money-help]').textContent = usingDefault
-          ? `Goal default: ${valueText(goalDefault)}. Higher values favor less upkeep.`
-          : `Custom value. Goal default: ${valueText(goalDefault)}. Higher values favor less upkeep.`;
+          ? `Goal default: ${valueText(goalDefault)}. Optional starting value; higher values favor less upkeep.`
+          : `Custom value. Goal default: ${valueText(goalDefault)}. Optional starting value; higher values favor less upkeep.`;
       },
       setDisabled(disabled) {
         range.disabled = disabled;

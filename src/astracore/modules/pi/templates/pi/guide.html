@@ -18,10 +18,8 @@
     <h1>Build an operation that fits your life.</h1>
     <div class="ctx">{{ chars|length }} character{{ 's' if chars|length != 1 }}{% if eligible_characters < chars|length %} ({{ eligible_characters }} can plan){% endif %} · {{ slots }} colony slots · <a href="{{ area_url }}">{{ n_systems }} systems selected</a>
       <span id="home-context">{% if s.home_system %}· home {{ s.home_system }}{% elif dropoff %}· drop-off {{ dropoff }}{% endif %}</span>
-      · {% if calibrated %}<span class="ok">extractor yield measured (miners only)</span>{% else %}<span class="warn">extractor yield is an estimate (miners only; {{ head_yield|num }} P0/h per head)</span>{% endif %}
-      {%- if help_answers %}{{ help_toggle('help-yield-head', help_answers.yield.text, help_answers.yield.label, glossary_url ~ '#' ~ help_answers.yield.more) }}{% endif %}</div>
-    <a class="adv" href="{{ advanced_url }}">Advanced: all options on one screen →</a>
-    <a class="adv" href="{{ settings_url }}">Assumptions: taxes and yield →</a>
+      {%- if calibrated %} · <span class="ok">extractor yield measured</span>{% endif %}</div>
+    <p class="adv-links"><a class="adv" href="{{ advanced_url }}">Advanced: all options on one screen</a> · <a class="adv" href="{{ settings_url }}">Assumptions: taxes and yield</a></p>
     <p class="g-head-line">Plan · {{ chars|length }} character{{ 's' if chars|length != 1 }} · {{ slots }} slots · <a href="{{ advanced_url }}">Advanced</a></p>
   </div>
   {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
@@ -45,7 +43,7 @@
   'api': api, 'settings_url': settings_url, 'export': export, 'selling_coverage': selling_coverage,
   'hour_defaults': hour_defaults, 'expert_url': expert_url, 'advanced_url': advanced_url, 'operate_url': operate_url,
   'help_answers': help_answers or {}, 'glossary_url': glossary_url or '/pi/glossary',
-  'richness_labels': richness_labels or [], 'template_repo': template_repo,
+  'richness_labels': richness_labels or [], 'template_repo': template_repo, 'home_sale_note': home_sale_note,
 }|tojson }}</script>
 <script src="{{ asset('js/eve-images.js') }}" defer></script>
 <script src="{{ asset('js/plan-render.js') }}" defer></script>

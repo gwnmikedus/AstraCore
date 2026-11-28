@@ -72,6 +72,7 @@ function demandRow(fields = {}) {
   context.AC.eveImg = () => '';
   context.esc = context.AC.esc;
   context.num = context.AC.num;
+  vm.runInContext(render.slice(render.indexOf('// Say it once'), render.indexOf('// opts.steps')), context);
   vm.runInContext(render.slice(render.indexOf('const DEMAND_STATUS')), context);
   return context.renderDemand({capture: [0.1, 0.3], books_at: 0, rows: [{
     item: 'Fictional PI product', tier: 2, market_label: 'Jita sell orders', side: 'sell',
@@ -188,8 +189,7 @@ test('richness on the result is one short button until opened, labelled like the
 test('legacy regional demand never presents its depth as verified buyers at the drop-off', () => {
   const html = demandRow({channel: 'local_buy', market: 'home', side: 'buy', status: 'ok',
     immediate: {filled: 70, short: 0, avg_net: 100, quoted_net: 100, levels: 1}});
-  assert.match(html, /Buyer location unverified/);
-  assert.match(html, /Conditional regional-book estimate/);
+  assert.match(html, /<a class="est-tag" href="#plan-assumptions"[^>]*>Buyer location unverified<\/a>/);
   assert.doesNotMatch(html, /Enough buyers/);
 });
 
@@ -205,8 +205,48 @@ test('legacy local batches replace stored instant claims without changing histor
     taxes: {}, channels: []});
   assert.match(html, /Home-market estimate \(buyer unverified\)/);
   assert.match(html, /verify buyer first/);
-  assert.match(html, /station or structure access/);
+  assert.match(html, /<a class="est-tag" href="#plan-assumptions"[^>]*>buyer unverified<\/a>/);
+  assert.doesNotMatch(html, /station or structure access/);   // said once, in the Assumptions strip (#368)
   assert.doesNotMatch(html, /instant/);
   assert.equal(batch.net, 123);
   assert.equal(batch.speed, 'instant');
+});
+
+// Say it once (#368): the home-sale caveat is printed in full exactly once per result.
+test('the home-sale caveat appears once: in Assumptions, with short tags elsewhere', () => {
+  const CAVEAT = 'Unverified regional estimate: confirm an actual buyer’s location. Delivery time, fuel and loss risk are not priced.';
+  const context = {window: {}, PLAN_DATA: {home_sale_note: CAVEAT}};
+  vm.createContext(context);
+  vm.runInContext(readFileSync(path.join(__dirname, '../src/astracore/static/js/fmt.js'), 'utf8'), context);
+  Object.assign(context, {AC: Object.assign(context.window.AC, {eveImg: () => '', icon: () => '', helpFor: () => ''}),
+    HELP: {}, GLOSSARY: '', SETTINGS_URL: '', isk: String, m3: String, incomeCheckHTML: () => '', sellOrdersHTML: () => ''});
+  context.esc = context.AC.esc; context.num = context.AC.num;
+  vm.runInContext(render.slice(render.indexOf('function planUsesExtraction('), render.indexOf('// The 0.5×')), context);
+  vm.runInContext(render.slice(render.indexOf('// Say it once'), render.indexOf('// opts.steps')), context);
+  vm.runInContext(render.slice(render.indexOf('function renderSelling('), render.indexOf('// Can the output')), context);
+  vm.runInContext(render.slice(render.indexOf('const DEMAND_STATUS')), context);
+  const res = {colonies: [{kind: 'miner'}], yield: {head_yield: 1000},
+    selling: {dropoff: 'Example', every_days: 7, net_per_cycle: 1, batches: [{channel: 'local_buy', items: {}, net: 1, m3: 1}]},
+    taxes: {}, channels: [], demand: {capture: [0.1, 0.3], books_at: 0, rows: [
+      {item: 'A', tier: 1, market_label: 'Home', channel: 'local_buy', market: 'home', side: 'buy', status: 'ok', per_day: 1, qty: 7,
+       advice: CAVEAT + ' Buyers may not refill fast enough.', immediate: {filled: 7, short: 0, avg_net: 1, quoted_net: 1, levels: 1}},
+      {item: 'B', tier: 1, market_label: 'Home', channel: 'local_buy', market: 'home', side: 'buy', status: 'ok', per_day: 1, qty: 7,
+       immediate: {filled: 7, short: 0, avg_net: 1, quoted_net: 1, levels: 1}}]}};
+  const html = context.assumptionsHTML(res) + context.renderSelling(res);
+  assert.equal(html.split('Delivery time, fuel and loss risk are not priced').length - 1, 1);
+  assert.match(html, /id="plan-assumptions"/);
+  assert.match(html, /Yield is an estimate/);
+  assert.match(html, /Buyers may not refill fast enough\./);   // legacy advice keeps its own words
+  assert.ok((html.match(/class="est-tag"/g) || []).length >= 3);
+});
+
+test('a character whose colonies share one upkeep rhythm says it once', () => {
+  const context = {num: String, m3: v => `${v} m³`};
+  vm.createContext(context);
+  vm.runInContext(render.slice(render.indexOf('// One "visit every'), render.indexOf('// opts.steps')), context);
+  const miner = days => ({kind: 'miner', upkeep: {visit_every_days: days, capacity_m3: 100}});
+  assert.ok(context.sharedUpkeep([miner(2), miner(2)]));
+  assert.equal(context.sharedUpkeep([miner(2), miner(3)]), null);
+  assert.equal(context.sharedUpkeep([]), null);
+  assert.equal(context.upkeepLine(miner(2)), 'visit every 2 days · 100 m³ buffer');
 });

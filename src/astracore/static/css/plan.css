@@ -68,3 +68,22 @@
   .page-guide .track::after { transition: none; }
   .page-guide .plan-progress::before { animation: none; }
 }
+
+/* Say it once (#368): one Assumptions strip, short tags that point to it, one hero figure. */
+.plan-assumptions { --tone: var(--line-strong); }
+.plan-assumptions h6 { margin: 0 0 var(--space-1); }
+.plan-assumptions ul { margin: 0; padding-left: var(--space-4); }
+.plan-assumptions li { margin: var(--space-1) 0; }
+.plan-assumptions li:empty { display: none; }
+.est-tag { display: inline-block; margin-left: var(--space-1); padding: 0 6px; border: 1px solid var(--status-warn);
+  color: var(--status-warn); font-size: var(--fs-xs); line-height: 18px; letter-spacing: .02em; text-decoration: none;
+  white-space: nowrap; vertical-align: 1px; }
+.est-tag:hover, .est-tag:focus-visible { background: color-mix(in srgb, var(--status-warn) 14%, transparent); }
+.plan-cards { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.plan-cards .card-hero { grid-column: span 2; }
+.plan-cards .card-hero .v { font-size: calc(var(--fs-3xl) * 1.35); line-height: 1.1; }
+.plan-cards .card-hero .v small { font-family: var(--font-body, inherit); font-size: var(--fs-sm); color: var(--ink-muted); letter-spacing: 0; }
+@media (max-width: 520px) { .plan-cards .card-hero { grid-column: 1 / -1; } }
+.template-credit { margin: 0 0 var(--space-1); }
+.page-guide .g-head .adv-links { margin: var(--space-3) 0 0; }
+.page-guide .g-head .adv-links .adv { margin: 0; }

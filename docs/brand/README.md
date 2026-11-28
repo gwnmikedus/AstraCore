@@ -10,7 +10,7 @@ The production brand of AstraCore. The MVP look (Pico, navy and cyan, rounded ca
 - [`logos/`](logos/): master SVGs and `generate.py`, which draws them.
 - Orbital Command is the approved composition: a static platform hero, available PI story, real product walkthrough, and clearly marked community directions.
 - `static/img/brand/orbital-command/manifest.json` records selected artwork dimensions, responsive variants and original generated provenance. Marketing illustrations remain separate from official EVE game imagery.
-- The source kit is `assets for possible usage/orbital-command/` (local, excluded from Git). The served general cover is `static/img/share-card.png`, copied from `brand/social/platform-og.png`; PI uses `static/img/brand/orbital-command/pi-og.png`. Editable SVGs remain in the source kit. `social-card.svg` and its generator preserve the previous PI cover for reference.
+- The source kit is `assets for possible usage/orbital-command/` (local, excluded from Git). The general cover source is `static/img/share-card.png`, copied from `brand/social/platform-og.png`; PI's is `static/img/brand/orbital-command/pi-og.png`. Pages serve JPEG copies next to them (`share-card.jpg`, `pi-og.jpg`, 1200 × 630, ~150 KB): after changing a PNG, re-export with `sips -s format jpeg -s formatOptions 62 <png> --out <jpg>`. Editable SVGs remain in the source kit. `social-card.svg` and its generator preserve the previous PI cover for reference.
 - `static/css/orbital-command.css` extends shared page styles for marketing bands, compact context headers, grouped dashboard readouts and responsive artwork. Both theme tokens remain authoritative.
 
 ## In the app

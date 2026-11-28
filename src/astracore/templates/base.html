@@ -11,7 +11,8 @@
   <meta property="og:site_name" content="AstraCore">
   <meta property="og:title" content="AstraCore · {{ 'Your planets. Your pace.' if module and module.id == 'pi' else 'All your alts. One operation.' }}">
   <meta property="og:description" content="{{ 'Plan, build and run your planetary operation across all your characters.' if module and module.id == 'pi' else 'A command center for your EVE characters. Start with planetary operations. Help shape what comes next.' }}">
-  <meta property="og:image" content="{{ request.base_url|string|trim('/') }}{{ asset('img/brand/orbital-command/pi-og.png' if module and module.id == 'pi' else 'img/share-card.png') }}">
+  <meta property="og:image" content="{{ request.base_url|string|trim('/') }}{{ asset('img/brand/orbital-command/pi-og.jpg' if module and module.id == 'pi' else 'img/share-card.jpg') }}">
+  <meta property="og:image:type" content="image/jpeg">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="AstraCore. {{ 'Your planets. Your pace.' if module and module.id == 'pi' else 'All your alts. One operation.' }} Original orbital station artwork.">
@@ -21,6 +22,7 @@
   <link rel="icon" href="{{ asset('img/favicon-32.png') }}" type="image/png" sizes="32x32">
   <link rel="apple-touch-icon" href="{{ asset('img/apple-touch-icon.png') }}">
   <meta name="theme-color" content="#0b0c0d">
+  <link rel="preload" href="{{ asset('fonts/barlow-condensed-600.woff2') }}" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="{{ asset('css/astracore.css') }}">
   <link rel="stylesheet" href="{{ asset('css/layout.css') }}">
   <link rel="stylesheet" href="{{ asset('css/orbital-command.css') }}">
@@ -35,11 +37,12 @@
       document.querySelector('meta[name="theme-color"]').content = getComputedStyle(document.documentElement).getPropertyValue('--void').trim();
     })();
   </script>
-  <script src="{{ asset('js/fmt.js') }}"></script>
-  <script src="{{ asset('js/icons.js') }}"></script>
-  <script src="{{ asset('js/links.js') }}"></script>
-  <script src="{{ asset('js/eve-images.js') }}"></script>
-  <script src="{{ asset('js/astracore.js') }}"></script>
+  {# Deferred: they run in this order after parsing, before DOMContentLoaded. Page scripts that use AC are deferred too
+     (or wait for DOMContentLoaded), so nothing reads AC at parse time. eve-images.js loads only on the plan pages. #}
+  <script src="{{ asset('js/fmt.js') }}" defer></script>
+  <script src="{{ asset('js/icons.js') }}" defer></script>
+  <script src="{{ asset('js/links.js') }}" defer></script>
+  <script src="{{ asset('js/astracore.js') }}" defer></script>
   <script src="{{ asset('js/navigation.js') }}" defer></script>
   <script src="{{ asset('js/experience.js') }}" defer></script>
   <script src="{{ asset('js/flight-tips.js') }}" defer></script>

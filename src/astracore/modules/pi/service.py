@@ -697,7 +697,8 @@ async def solve(profile_id: int, s: Optional[Settings] = None) -> dict:
 def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
     """One comparison row: totals plus effort (`minutes_per_week` for settings `s`) and uncertainty."""
     if "error" in res:
-        return {"error": res["error"], "selling_coverage": res.get("selling_coverage")}
+        return {"error": res["error"], "error_steps": res.get("error_steps", []),
+                "selling_coverage": res.get("selling_coverage")}
     sp = res.get("selling") or {}
     return {"totals": res["totals"], "selling_coverage": res.get("selling_coverage"), "mix": optimizer._mix(res["colonies"]), "hub": res["hub"],
             "sell_net_per_day": sp.get("net_per_day"), "sell_net_per_cycle": sp.get("net_per_cycle"),

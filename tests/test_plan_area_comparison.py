@@ -202,3 +202,9 @@ def test_empty_candidate_never_hides_a_productive_plan(pi, monkeypatch):
     ctx['area']['systems'].pop('2')
     result = service.run_plan(ctx)
     assert 'error' in result and 'lower value for your time' in result['error']
+
+
+def test_comparison_errors_keep_actionable_selling_recovery_steps():
+    row = service.whatif_summary({'error': 'No productive plan', 'error_steps': ['area', 'sell', 'goal']})
+    assert row['error_steps'] == ['area', 'sell', 'goal']
+    assert service.whatif_summary({'error': 'Skills missing'})['error_steps'] == []

@@ -926,8 +926,8 @@ async function showPlan() {
   const chips = STEPS.filter(s => s.options && !OPTIONAL_IDS.has(s.id)).map(s =>
     `<button type="button" class="chip" data-i="${STEPS.indexOf(s)}" aria-label="Change ${esc(s.title)}: ${esc(labelOf(s))}">${s.title}: <b>${esc(labelOf(s))}</b></button>`).join('');
   $('q').innerHTML = `
-    <div class="eyebrow">Done</div>
-    <h2 id="question-title" tabindex="-1">Your operation, mapped out.</h2>
+    <div class="eyebrow">Plan result</div>
+    <h2 id="question-title" tabindex="-1">Checking your setup…</h2>
     <p class="muted chips-note">Change any answer: the others stay as they are. Yield, taxes and shared deposits are under <a href="${esc(EXPERT_URL)}">Expert</a>.</p>
     <div class="chips">${chips}</div>
     ${additionalChoicesHTML()}
@@ -965,6 +965,7 @@ async function showPlan() {
   if (my !== seq || res.superseded) return;
   $('planres').removeAttribute('aria-busy');
   if (res.error) {
+    $('question-title').textContent = res.empty_plan ? 'No colonies fit this setup yet.' : 'Your plan is unavailable.';
     $('planres').innerHTML = `<div class="flash warn"><span>${esc(res.error)}${stepLinks(res.error_steps)}</span><button class="outline" id="retry-plan">Retry plan</button></div>`
       + AC.planWarningsHTML(res.warnings, {steps: stepNames()});
     operateHandoff(PLANS.some(p => p.active), 'Plan unavailable');
@@ -972,6 +973,7 @@ async function showPlan() {
     linkSteps($('planres'));
     return;
   }
+  $('question-title').textContent = 'Your operation, mapped out.';
   EXPORT_Q = '?result=' + encodeURIComponent(res.result_id);
   $('planres').innerHTML = planHTML(res, {steps: stepNames(), collapseCharacters: true});
   linkSteps($('planres'));

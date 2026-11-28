@@ -374,6 +374,15 @@ def _apply(s: Settings, body: dict) -> Settings:
     return s
 
 
+def _empty_plan_error() -> dict:
+    return {"error": store.EMPTY_PLAN_MESSAGE, "empty_plan": True, "error_steps": ["goal", "area", "tier", "buy"]}
+
+
+def _check_plan_colonies(result: dict) -> None:
+    if "error" not in result and not result.get("colonies"):
+        result.update(_empty_plan_error())
+
+
 @router.post("/api/suggest")
 async def api_suggest(request: Request):
     pid = _pid(request)
@@ -392,6 +401,7 @@ async def api_suggest(request: Request):
         return busy_response()
     except Superseded:
         return superseded_response()
+    _check_plan_colonies(res)
     res["weights"] = time_weights(s)
     if "error" not in res:
         res["facts"] = compare.plan_facts(res, s)
@@ -430,6 +440,8 @@ async def _advanced_result(request: Request, apply: bool):
             if before != _result_stamp(pid) or baseline != store.plan_settings(store.load_settings(pid)):
                 return JSONResponse({"error": "Your planning data or answers changed. Recalculate your preview.",
                                      "stale": True}, status_code=409)
+            if apply:
+                _check_plan_colonies(res)
             if "error" not in res and apply:
                 # Navigation may have changed during the solve; retain its newest values.
                 current = store.load_settings(pid)
@@ -690,6 +702,8 @@ async def api_plan_save(request: Request):
                                      lambda: _result_stamp(pid), active=bool(body.get("active")))
     except store.StaleResult as exc:
         return JSONResponse({"error": str(exc), "stale": True}, status_code=409)
+    except store.EmptyPlan:
+        return JSONResponse(_empty_plan_error(), status_code=422)
     return JSONResponse({"ok": True, "id": run["id"], "label": run["label"], "active": run["active"],
                          "plans": store.list_plan_runs(pid)})
 

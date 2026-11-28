@@ -30,7 +30,7 @@ def test_every_character_excluded_lands_on_a_page_that_includes_them_again(brows
     assert r.status_code == 200
     assert "Every character is left out of the plan." in r.text
     assert f'action="/pi/characters/{cid}/toggle"' in r.text and ">Include</button>" in r.text
-    for page in ("/pi/area", "/pi/plan"):                         # they send the pilot back to /pi, which explains
+    for page in ("/pi/plan/area", "/pi/plan"):                         # they send the pilot back to /pi, which explains
         r = c.get(page, follow_redirects=False)
         assert r.status_code == 303 and r.headers["location"] == "/pi"
 

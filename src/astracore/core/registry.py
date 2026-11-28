@@ -46,7 +46,6 @@ class Module:
     tagline: str
     required_bundle: Bundle
     optional_bundles: List[Bundle] = field(default_factory=list)
-    nav: List[Tuple[str, str, str, str]] = field(default_factory=list)  # (label, href, icon name, menu description)
     dashboard_tile: Optional[Callable] = None        # async (profile) -> dict for templates/dashboard.html
     on_character_removed: Optional[Callable] = None  # (profile_id, character_id) -> None
     on_profile_reset: Optional[Callable] = None      # (profile_id) -> None (module data only)

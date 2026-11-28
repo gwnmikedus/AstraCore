@@ -20,6 +20,8 @@
   })();
 </script>{% endblock %}
 {% block content %}
+{# Short on purpose (#316): hero (film) → how it works → one preview → FAQ → launch. The tour, Operate feature,
+   directions, contributors and founder teaser live on Community and Credits. #}
 <section class="platform-hero" aria-labelledby="hero-title">
   <picture class="platform-scene" data-parallax="hero">
     <source media="(max-width: 760px)" srcset="{{ asset('img/brand/orbital-command/hero-platform-mobile-480.webp') }} 480w, {{ asset('img/brand/orbital-command/hero-platform-mobile-768.webp') }} 768w, {{ asset('img/brand/orbital-command/hero-platform-mobile-1024.webp') }} 1024w" sizes="(max-width: 390px) 600px, (max-width: 600px) 580px, 100vw" width="1024" height="1536">
@@ -50,10 +52,14 @@
     </div>
   </div>
 </section>
-<div class="capability-strip" aria-label="What your plan includes"><span>{{ icon('users') }} Every alt, planned together</span><span>{{ icon('clock') }} Your time counts</span><span>{{ icon('download') }} DalShooth colony templates, ready to place</span><span>{{ icon('route') }} From extraction to selling</span></div>
-<section class="pi-story landing-section" id="pi-today" aria-labelledby="pi-today-title">
-{{ gutter_art('poco', 'right') }}  <div class="pi-story-copy"><div class="eyebrow">01 / PI available today</div><h2 id="pi-today-title">Your planets.<br>Your pace.</h2><p class="lead">Plan, build and run your planetary operation across all your characters.</p><p>Compare income against the time it takes. Place DalShooth colony templates. See the next restart, pickup and sale in one place.</p><a class="text-action" href="#preview">Find your routine {{ icon('arrow-right') }}</a><p class="muted">Forecasts account for taxes and hauling. Yield and prices can change.</p></div>
-  <div class="pi-story-art"><div class="art-viewport" data-parallax="section">{{ artwork('pi-orbit', '(max-width: 760px) 100vw, (min-width: 1360px) 680px, 50vw') }}</div><span class="art-caption">PI / Plan. Build. Operate.</span></div>
+<section class="landing-section workflow-band" id="pi-today" aria-labelledby="workflow-title">
+{{ gutter_art('poco', 'right') }}
+  <div class="section-heading"><div><div class="eyebrow">How it works / Plan → Build → Operate</div><h2 id="workflow-title">The hard part gets a flight plan.</h2></div><p>No blank spreadsheet.<br>No guessing what comes next.</p></div>
+  <div class="workflow-grid">
+    <div class="workflow-step"><span class="workflow-number">01</span>{{ icon('users', 'xl') }}<h3>Plan your operation.</h3><p>Connect your characters through EVE. Choose your area, schedule and balance of income against effort. Starting fresh works too.</p><span class="workflow-caption">Your schedule sets the constraints</span></div>
+    <div class="workflow-step"><span class="workflow-number">02</span>{{ icon('route', 'xl') }}<h3>Build with a clear list.</h3><p>Follow a character-by-character build list. Download the DalShooth colony templates and place them in EVE.</p><span class="workflow-caption">Ready-to-place colony templates</span></div>
+    <div class="workflow-step"><span class="workflow-number">03</span>{{ icon('factory', 'xl') }}<h3>Operate. Then go fly.</h3><p>Keep an eye on extractors, factory inputs and products waiting to collect. Compare selling channels after fees and taxes.</p><span class="workflow-caption">A plan you can actually fly</span></div>
+  </div>
 </section>
 <section class="landing-section" id="preview" aria-labelledby="preview-title">
 {{ gutter_art('miner', 'left') }}  <div class="section-heading"><div><div class="eyebrow">PI / Find your rhythm</div><h2 id="preview-title">Good PI starts with how you play.</h2></div><p>Less hauling or longer production chains?<br>Try a direction. See what running it involves.</p></div>
@@ -84,75 +90,8 @@
   </div>
   <noscript><p class="muted">Sign in to compare set and forget, balanced, and maximum ISK with your characters.</p></noscript>
 </section>
-<section class="landing-section workflow-band" aria-labelledby="workflow-title">
-  <div class="section-heading"><div><div class="eyebrow">02 / Plan → Build → Operate</div><h2 id="workflow-title">The hard part gets a flight plan.</h2></div><p>No blank spreadsheet.<br>No guessing what comes next.</p></div>
-  <div class="workflow-grid">
-    <div class="workflow-step"><span class="workflow-number">01</span>{{ icon('users', 'xl') }}<h3>Plan your operation.</h3><p>Connect your characters through EVE. Choose your area, schedule and balance of income against effort. Starting fresh works too.</p><span class="workflow-caption">Your schedule sets the constraints</span></div>
-    <div class="workflow-step"><span class="workflow-number">02</span>{{ icon('route', 'xl') }}<h3>Build with a clear list.</h3><p>Follow a character-by-character build list. Download the DalShooth colony templates and place them in EVE.</p><span class="workflow-caption">Ready-to-place colony templates</span></div>
-    <div class="workflow-step"><span class="workflow-number">03</span>{{ icon('factory', 'xl') }}<h3>Operate. Then go fly.</h3><p>Keep an eye on extractors, factory inputs and products waiting to collect. Compare selling channels after fees and taxes.</p><span class="workflow-caption">A plan you can actually fly</span></div>
-  </div>
-</section>
-<section class="landing-section product-proof" aria-labelledby="proof-title">{{ gutter_art('stargate', 'right') }}<div class="section-heading"><div><div class="eyebrow">03 / A closer look</div><h2 id="proof-title">From every alt to one operation.</h2></div><p>A walkthrough using official EVE assets.<br>Illustrative actions, never live character data.</p></div><section class="landing-hero hero-tour product-tour" data-hero-tour aria-label="Illustrative PI walkthrough">
-  <div class="hero-copy">
-    <div class="eyebrow">PI / Illustrated walkthrough</div>
-    <div class="hero-copy-slides">
-      <div data-hero-copy="0">
-        <h2>Every character.<br><span>One plan.</span></h2>
-        <p class="lead">Your empire is bigger than one character.</p>
-        <p class="hero-description">Bring every alt, every colony, and every system into one plan. AstraCore connects the work so you can see what the whole operation needs.</p>
-      </div>
-      <div data-hero-copy="1" hidden>
-        <h2>Pick a pace.<br><span>Then build.</span></h2>
-        <p class="lead">The complicated part gets a flight plan.</p>
-        <p class="hero-description">Choose the balance of ISK and effort that fits your playtime. Compare production chains across your characters, then build with DalShooth colony templates, ready to place.</p>
-      </div>
-      <div data-hero-copy="2" hidden>
-        <h2>Know what’s next.<br><span>Then go fly.</span></h2>
-        <p class="lead">Every character’s work, in one place.</p>
-        <p class="hero-description">See which extractors need a restart, which factories need inputs, and what is ready to collect. Consolidate your alts’ output into one pickup routine.</p>
-      </div>
-      <div data-hero-copy="3" hidden>
-        <h2>From your planets.<br><span>To your wallet.</span></h2>
-        <p class="lead">A plan that follows through to the sale.</p>
-        <p class="hero-description">Haul to Jita or Amarr, use a courier or buyback, or sell close to home? Compare selling channels after hauling, fees, and taxes—and use your best selling character.</p>
-      </div>
-    </div>
-    <div class="hero-actions"><a href="/what-we-read" class="text-action">What we read {{ icon('arrow-right') }}</a></div>
-  </div>
-  {% include "_hero_tour.html" %}
-  <div class="hero-tour-controls" data-hero-controls hidden>
-    <div class="hero-tour-tabs" role="tablist" aria-label="AstraCore features">
-      <button id="hero-tab-0" type="button" role="tab" aria-controls="hero-scene-0" aria-selected="true" data-hero-tab="0"><span>01</span> Every character</button>
-      <button id="hero-tab-1" type="button" role="tab" aria-controls="hero-scene-1" aria-selected="false" tabindex="-1" data-hero-tab="1"><span>02</span> Plan &amp; build</button>
-      <button id="hero-tab-2" type="button" role="tab" aria-controls="hero-scene-2" aria-selected="false" tabindex="-1" data-hero-tab="2"><span>03</span> Operate</button>
-      <button id="hero-tab-3" type="button" role="tab" aria-controls="hero-scene-3" aria-selected="false" tabindex="-1" data-hero-tab="3"><span>04</span> Sell</button>
-    </div>
-    <button class="hero-tour-pause" type="button" data-hero-pause aria-pressed="false">Pause tour</button>
-  </div>
-</section>
-</section>
-<section class="operations-feature" aria-labelledby="operate-title">
-{{ gutter_art('station', 'left') }}  <div class="operations-art" aria-hidden="true"><span class="console-label">PI / Logistics</span><img src="{{ asset('img/eve/renders/655-epithal-512.webp') }}" srcset="{{ asset('img/eve/renders/655-epithal-256.webp') }} 256w, {{ asset('img/eve/renders/655-epithal-384.webp') }} 384w, {{ asset('img/eve/renders/655-epithal-512.webp') }} 512w" sizes="(max-width: 760px) 90vw, 420px" width="512" height="512" alt="" loading="lazy"><span class="art-caption">Epithal <span>/ Planetary transport</span></span></div>
-  <div class="operations-copy"><div class="eyebrow">04 / Keep the operation moving</div><h2 id="operate-title">Log in with a purpose.<br>Then get back to flying.</h2><p>Once your colonies are built, Operate puts the work in front of you. Across every character. In one place.</p>
-    <ul class="operation-list"><li>{{ icon('timer') }}<div><strong>Restart before production stops.</strong><span>See which extractors have stopped or are ending soon.</span></div></li><li>{{ icon('package') }}<div><strong>Collect what’s ready.</strong><span>Find products waiting on launchpads and factories low on inputs.</span></div></li><li>{{ icon('wallet') }}<div><strong>Know how you get paid.</strong><span>Compare selling channels after fees and taxes, and track earned ISK against your active plan.</span></div></li></ul>
-  </div>
-</section>
-<section class="landing-section directions-section" aria-labelledby="directions-title">
-{{ gutter_art('fleet', 'right') }}  <div class="section-heading"><div><div class="eyebrow">05 / Shaped by capsuleers</div><h2 id="directions-title">Help shape what comes next.</h2></div><p>PI is available today.<br>Other operations are possible directions.</p></div>
-  <div class="direction-grid">
-    <div class="direction-card"><div class="art-viewport" data-parallax="section">{{ artwork('fittings-hangar', '(max-width: 760px) 100vw, (min-width: 1360px) 640px, 50vw') }}</div><div class="direction-copy"><span class="console-label">Community direction</span><h3>Fittings across your alts.</h3><p>The right ship, the right character, a shared preparation routine. What would help your operation?</p><a class="text-action" href="/feedback?kind=idea">Shape fittings {{ icon('arrow-right') }}</a></div></div>
-    <div class="direction-card"><div class="art-viewport" data-parallax="section">{{ artwork('pvp-fleet', '(max-width: 760px) 100vw, (min-width: 1360px) 640px, 50vw') }}</div><div class="direction-copy"><span class="console-label">Community direction</span><h3>Ready for the next fleet.</h3><p>PvP and fleet preparation across characters. Bring the problem you would like AstraCore to solve.</p><a class="text-action" href="/feedback?kind=idea">Shape fleet preparation {{ icon('arrow-right') }}</a></div></div>
-  </div>
-  <div class="directions-footer"><p>Help shape AstraCore. Logistics, industry, markets, skills and intel could follow. These are ideas to explore together, with no promised availability.</p><div class="ac-actions"><a class="text-action" href="/roadmap">Explore the roadmap {{ icon('arrow-right') }}</a><a class="text-action" href="/project">Contribute to AstraCore {{ icon('arrow-right') }}</a></div></div>
-</section>
-{% include "_contributors.html" %}
-<section class="landing-section community-teaser" id="founder" aria-labelledby="teaser-title">
-  <div class="section-heading"><div><div class="eyebrow">Founding capsuleer / Community</div><h2 id="teaser-title">Thank you, capsuleers.</h2></div>
-  <p>Started by {{ project.creator }} of Dutch Legions. Built with pilots, DalShooth’s templates, community couriers and EVE’s own data.</p></div>
-  <div class="ac-actions"><a class="text-action" href="/community/about#thanks">Everyone who makes AstraCore possible {{ icon('arrow-right') }}</a><a class="text-action" href="/credits#creator">Our story and voluntary support {{ icon('arrow-right') }}</a></div>
-</section>
 <section class="landing-section" aria-labelledby="questions-title">
-  <div class="section-heading faq-heading"><div><div class="eyebrow">Before you undock</div><h2 id="questions-title">A few things worth knowing.</h2></div>{{ doodle('constellation') }}</div>
+{{ gutter_art('stargate', 'right') }}  <div class="section-heading faq-heading"><div><div class="eyebrow">Before you undock</div><h2 id="questions-title">A few things worth knowing.</h2></div>{{ doodle('constellation') }}</div>
   <div class="landing-faq">
     <details><summary>Can I use this if I haven’t started PI?</summary><p>Yes. Your characters’ skills determine the colony slots and templates they can use. Choose your area and routine, then follow the build list in your plan. You place the colonies in EVE yourself.</p></details>
     <details><summary>Does AstraCore control my characters?</summary><p>Read-only by default. AstraCore reads skills, colonies, hangars, contracts, orders, and wallet data. Sending waypoints to EVE is a separate opt-in for each character. <a href="/what-we-read">See every permission in plain words.</a></p></details>
@@ -164,4 +103,4 @@
 {% if origin %}<div class="members landing-members"><span class="muted">Born within</span>{% if origin.corporation %}<span class="m">{{ logo_img('corporation', origin.corporation.id, 32) }}{{ origin.corporation.label }}</span>{% endif %}{% if origin.alliance %}<span class="m">{{ logo_img('alliance', origin.alliance.id, 32) }}{{ origin.alliance.label }}</span>{% endif %}</div>{% endif %}
 {% endblock %}
 
-{% block scripts %}<script src="{{ asset('js/hero-tour.js') }}" defer></script><script src="{{ asset('js/hero-film.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ asset('js/hero-film.js') }}" defer></script>{% endblock %}

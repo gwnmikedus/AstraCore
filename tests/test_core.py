@@ -869,3 +869,17 @@ def test_footer_credits_the_app_not_ccp_and_credits_page():
         assert "used under the EVE Developer License: © 2014 CCP hf." in home
         page = c.get("/credits").text
         assert "DalShooth" in page and "Barlow" in page and "Fuzzwork" in page
+
+
+def test_welcome_greets_new_and_returning_pilots_correctly(browser, eve):
+    """#316: an onboarded pilot, or one with several characters, isn't told their first character just connected."""
+    c = browser()
+    sso_login(c, eve, new_id(), "Fresh pilot")
+    page = c.get("/welcome").text
+    assert "Welcome aboard" in page and "Your first character is connected." in page
+    db.update_profile(me(c), onboarded=1)
+    page = c.get("/welcome").text
+    assert "Welcome back" in page and "first character" not in page and "Your character is connected." in page
+    db.link_character(new_id(), me(c), "Second alt")
+    page = c.get("/welcome").text
+    assert "Your 2 characters are connected." in page and "first character" not in page

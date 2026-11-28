@@ -16,11 +16,12 @@
   <div>
     <div class="eyebrow">PI / Mission planning</div>
     <h1>Build an operation that fits your life.</h1>
-    <div class="ctx">{{ chars|length }} character{{ 's' if chars|length != 1 }}{% if eligible_characters < chars|length %} ({{ eligible_characters }} can plan){% endif %} · {{ slots }} colony slots · {{ n_systems }} systems selected
+    <div class="ctx">{{ chars|length }} character{{ 's' if chars|length != 1 }}{% if eligible_characters < chars|length %} ({{ eligible_characters }} can plan){% endif %} · {{ slots }} colony slots · <a href="{{ area_url }}">{{ n_systems }} systems selected</a>
       {% if dropoff %}· drop-off {{ dropoff }}{% endif %}
       · {% if calibrated %}<span class="ok">yield measured from your extractors</span>{% else %}<span class="warn">yield is an estimate ({{ head_yield|num }} P0/h per head)</span>{% endif %}
       {%- if help_answers %}{{ help_toggle('help-yield-head', help_answers.yield.text, help_answers.yield.label, glossary_url ~ '#' ~ help_answers.yield.more) }}{% endif %}</div>
     <a class="adv" href="{{ advanced_url }}">Advanced: all options on one screen →</a>
+    <a class="adv" href="{{ settings_url }}">Assumptions: taxes and yield →</a>
     <p class="g-head-line">Plan · {{ chars|length }} character{{ 's' if chars|length != 1 }} · {{ slots }} slots · <a href="{{ advanced_url }}">Advanced</a></p>
   </div>
   {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}

@@ -1,0 +1,3 @@
+/* Signed-in menu (#315): the header shows the four places above 860px (orbital-command.css), so the menu
+   only repeats them on narrower screens. */
+@media (min-width: 861px) { .menu-primary { display: none; } }

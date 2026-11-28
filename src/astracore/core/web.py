@@ -70,11 +70,6 @@ def render(request: Request, name: str, *, module_id: Optional[str] = None, stat
     user = current_user(request)
     sess = getattr(request.state, "session", None)
     section = section_for(request.url.path)
-    # A module's sub-nav shows only inside the section its own pages belong to (PI: Plan, Area, Settings).
-    subnav = module.nav if module and user and section and any(
-        section_for(href) == section for _, href, *_ in module.nav) else None
-    ctx.setdefault("subnav", subnav)
-    ctx.setdefault("active_nav", request.url.path)
     ctx.update(
         request=request, user=user, module=module, modules=registry.MODULES,
         project=PROJECT, app_release=current_release(),

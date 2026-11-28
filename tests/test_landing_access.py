@@ -43,10 +43,10 @@ def test_landing_states_free_invite_only_read_only_and_creator(browser, monkeypa
         assert item in row
     assert 'href="/what-we-read"' in re.search(r'<ul class="assurance-row".*?</ul>', page, re.S).group(0)
     # DalShooth makes the templates; AstraCore only refers to them.
-    assert "Colony templates included" not in text and "DalShooth colony templates, ready to place" in text
+    assert "Colony templates included" not in text and "Download the DalShooth colony templates" in text
     assert page.count("Build my PI plan") <= 3                         # navigation, hero, closing panel
     headlines = [_text(h) for h in re.findall(r"<h[12][^>]*>.*?</h[12]>", page, re.S)]
-    for line in ("All your alts.", "Your planets."):                  # each headline is used once
+    for line in ("All your alts.", "The hard part gets a flight plan."):   # each headline is used once
         assert sum(line in h for h in headlines) == 1
     # The preview announces only its title and description, not the whole panel.
     live = re.search(r'<div class="preview-live" aria-live="polite" aria-atomic="true">(.*?)</div>', page, re.S)

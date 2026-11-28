@@ -58,16 +58,6 @@
 <div class="site-shell">
 <main class="container">
   {% include "_navigation.html" %}
-  {% if subnav %}
-  <nav class="section-navigation{{ ' plan-navigation' if module and module.id == 'pi' else '' }}" aria-label="{{ 'Plan setup' if module and module.id == 'pi' else (module.name if module else 'Section') }}">
-    <ul class="subnav">
-      {% if module %}<li class="code"><span class="pill code">{{ module.short }}</span></li>{% endif %}
-      {% for label, href, ic, _ in subnav %}
-      <li><a href="{{ href }}" class="{{ 'active' if active_nav == href else '' }}" {% if active_nav == href %}aria-current="page"{% endif %}>{{ icon(ic) }} {{ label }}</a></li>
-      {% endfor %}
-    </ul>
-  </nav>
-  {% endif %}
   {% if flash %}<div class="flash {{ flash_kind or 'info' }}" role="status">{{ icon('circle-x' if flash_kind == 'bad' else ('triangle-alert' if flash_kind == 'warn' else ('circle-check' if flash_kind == 'ok' else 'info'))) }}<span>{{ flash }}</span></div>{% endif %}
   {% if esi_outage %}{% include "_esi_outage.html" %}{% endif %}
   <div id="main-content" class="{% block content_class %}{% endblock %}" tabindex="-1">{% block content %}{% endblock %}</div>

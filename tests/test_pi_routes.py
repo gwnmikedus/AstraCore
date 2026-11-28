@@ -241,7 +241,7 @@ def test_area_scan_picker_includes_unused_and_unselected_planets(browser, eve, m
     assert '<option value="31">P31 (Barren)</option>' in html
     assert '<option value="21">P21 (Barren)</option>' in html
     assert '<option value="32">' not in html and '<option value="33">' not in html
-    assert html.count('action="/pi/area/richness" id="scan-richness"') == 1
+    assert html.count('action="/pi/plan/area/richness" id="scan-richness"') == 1
 
     response = c.post("/pi/area/richness", data={"planet_id": "31", "richness": "1.5", "csrf_token": csrf(c)})
     assert response.status_code == 200

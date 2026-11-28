@@ -10,6 +10,6 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}">
     <button class="outline">Refresh now</button></form>{% endif %}
   <details class="freshness-help"><summary><span class="sr-only">Why can colony data be older?</span><span aria-hidden="true">?</span></summary>
-    <p>{{ note }} AstraCore reads your characters again when you open Home or Operate and the data is over 15 minutes old.</p></details>
+    <p>{{ note }} AstraCore reads your characters again when you open Operate and the data is over 15 minutes old.</p></details>
 </div>
 {%- endmacro %}

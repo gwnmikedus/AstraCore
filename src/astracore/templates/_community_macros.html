@@ -1,0 +1,11 @@
+{# Shared by the Community tabs (#314); import with context (csrf_token, user, votes). #}
+{% from "_links.html" import external_link %}
+{% macro pilots(count) %}{{ count }} {{ 'pilot' if count == 1 else 'pilots' }} would use this{% endmacro %}
+{# "This would help me": a signal for the maintainer, never a ranking or a promise. #}
+{% macro help_mark(target) %}{% set count = votes.get(target, 0) %}{% set mine = target in voted %}
+<div class="help-mark">
+  {% if user %}<form method="post" action="/community/votes"><input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="target" value="{{ target }}"><button type="submit" class="outline secondary" aria-pressed="{{ 'true' if mine else 'false' }}">{{ icon('check' if mine else 'plus') }} {{ 'This would help me' if not mine else 'You would use this' }}</button></form>{% endif %}
+  {% if count %}<span class="help-mark-count">{{ icon('users') }} {{ pilots(count) }}</span>{% endif %}
+</div>
+{% endmacro %}
+{% macro stage_pill(report) %}{% if report.stage %}<span class="pill stage stage-{{ report.stage }}">{{ report.stage_label }}</span>{% elif report.delivery == 'withdrawn' %}<span class="pill stage">Withdrawn</span>{% elif report.delivery == 'ambiguous' %}<span class="pill stage">Delivery being checked</span>{% elif report.delivery == 'published' %}<span class="pill stage">Published</span>{% else %}<span class="pill stage">Waiting for publication</span>{% endif %}{% endmacro %}

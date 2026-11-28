@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_artwork.html" import artwork %}
+{% block head %}<link rel="stylesheet" href="{{ asset('css/community.css') }}"><link rel="stylesheet" href="{{ asset('css/nav.css') }}">{% endblock %}
+{% block content %}
+<div class="ac-stack community-page">
+<header class="ac-page-header community-header" id="welcome">
+<div class="eyebrow">AstraCore / Built with capsuleers</div>
+<h1 class="page-title">Community</h1>
+<p class="community-intro">AstraCore is free, and it's built with the pilots who use it. Every idea, bug report and "this would help me" tells us what to build next. Thank you for flying with us.</p>
+{{ artwork('community-rendezvous', '(max-width: 760px) 100vw, 480px', 'community-header-art') }}
+<div class="community-actions"><a class="primary-link" href="/feedback?kind=idea">{{ icon('lightbulb', 'icon-lightbulb') }} Suggest an idea</a><a class="text-action" href="/feedback?kind=bug">{{ icon('bug', 'icon-bug') }} Report a bug</a>{% if user and user.is_admin %}<a href="/community/admin">Manage feedback</a>{% endif %}</div>
+{# Three tabs with their own URLs (#314); the old one-page anchors are forwarded by the script below. #}
+<nav class="community-page-nav community-tabs" aria-label="Community">
+{% for key, href, label in [('roadmap', '/roadmap', 'Roadmap'), ('feedback', '/community/feedback', 'Your feedback'), ('about', '/community/about', 'About & credits')] %}<a href="{{ href }}"{% if tab == key %} aria-current="page"{% endif %}>{{ label }}{% if key == 'feedback' and news %} <span class="tab-badge">{{ news }} new</span>{% endif %}</a>{% endfor %}
+</nav>
+</header>
+{% block tab %}{% endblock %}
+</div>
+<script nonce="{{ nonce }}">
+  // Links and bookmarks from the one-page Community (#314): send old anchors to the tab that has them now.
+  (() => {
+    const tabs = {'my-reports-title': '/community/feedback', 'your-reports': '/community/feedback',
+      'whats-new-title': '/community/about', 'whats-new': '/community/about', 'thanks': '/community/about',
+      'thanks-title': '/community/about', 'shaped': '/community/about', 'build': '/community/about',
+      'build-title': '/community/about', 'creator': '/community/about',
+      'roadmap': '/roadmap', 'roadmap-title': '/roadmap', 'reports-title': '/roadmap', 'released-title': '/roadmap'};
+    const id = decodeURIComponent(location.hash.slice(1));
+    const to = tabs[id] || (/^(direction|issue)-/.test(id) ? '/roadmap' : '');
+    if (to && to !== location.pathname && !document.getElementById(id)) location.replace(to + location.search + location.hash);
+  })();
+</script>
+{% endblock %}

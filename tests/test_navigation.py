@@ -107,8 +107,25 @@ def test_area_and_settings_urls_redirect_into_plan(browser, old, new):
     assert r.status_code == 301 and r.headers["location"] == new
 
 
-@pytest.mark.parametrize("path", ["/about", "/project", "/credits", "/releases", "/roadmap",
-                                  "/community", "/feedback?kind=bug", "/privacy", "/what-we-read"])
+def test_plan_page_reaches_area_and_assumptions(navigator):
+    html = navigator.get("/pi/plan").text
+    for href in ('href="/pi/plan?view=advanced"', 'href="/pi/plan/area"', 'href="/pi/plan/assumptions"'):
+        assert href in html
+    assert 'href="/pi/plan/area"' in navigator.get("/pi/plan?view=advanced").text
+
+
+@pytest.mark.parametrize("old,new", [
+    ("/pi/area", "/pi/plan/area"), ("/pi/settings", "/pi/plan/assumptions"),
+    ("/pi/settings?expert=1", "/pi/plan/assumptions?expert=1"),
+    ("/space", "/pi/plan/area"), ("/settings", "/pi/plan/assumptions"),
+])
+def test_area_and_settings_urls_redirect_into_plan(browser, old, new):
+    r = browser().get(old, follow_redirects=False)
+    assert r.status_code == 301 and r.headers["location"] == new
+
+
+@pytest.mark.parametrize("path", ["/about", "/project", "/credits", "/releases", "/roadmap", "/community/feedback",
+                                  "/community/about", "/feedback?kind=bug", "/privacy", "/what-we-read"])
 def test_information_pages_share_one_community_destination(navigator, path):
     response = navigator.get(path)
     assert response.status_code == 200
@@ -118,18 +135,21 @@ def test_information_pages_share_one_community_destination(navigator, path):
     assert community[0]["attrs"]["aria-current"] == ("page" if path == "/community" else "true")
 
 
-def test_community_hub_exposes_existing_information_routes(browser):
-    html = browser().get("/community").text
-    links = _links(html, 'aria-label="About AstraCore"')
-    assert [link["attrs"]["href"] for link in links] == [
-        "/about", "/project", "/credits#contributors", "/releases", "/what-we-read", "/privacy"]
+@pytest.mark.parametrize("path,tab", [("/roadmap", "/roadmap"), ("/community/feedback", "/community/feedback"),
+                                      ("/community/about", "/community/about"), ("/community", "/roadmap")])
+def test_community_has_three_tabs_with_their_own_urls(browser, path, tab):
+    """#314: one tab row instead of two chip rows; /community opens the Roadmap unless something of yours moved."""
+    html = browser().get(path).text
+    links = _links(html, '<nav class="community-page-nav community-tabs" aria-label="Community">')
+    assert [link["attrs"]["href"] for link in links] == ["/roadmap", "/community/feedback", "/community/about"]
+    assert [link["attrs"]["href"] for link in links if link["attrs"].get("aria-current") == "page"] == [tab]
+    assert 'aria-label="On this page"' not in html and 'aria-label="About AstraCore"' not in html
     assert 'href="/feedback?kind=idea"' in html and 'href="/feedback?kind=bug"' in html
-    assert 'href="#roadmap-title"' in html and 'href="#reports-title"' in html
 
 
 @pytest.mark.parametrize("path,selected,current", [
     ("/", None, None), ("/about", "/about", "page"),
-    ("/community", "/community", "page"), ("/roadmap", "/community", "true"),
+    ("/community", "/community", "true"), ("/roadmap", "/community", "true"),
     ("/project", "/community", "true"), ("/credits", "/community", "true"),
     ("/releases", "/community", "true"), ("/feedback?kind=bug", "/community", "true"),
     ("/privacy", "/community", "true"), ("/what-we-read", "/community", "true"),

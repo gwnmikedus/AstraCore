@@ -212,7 +212,6 @@ class SolveGate:
         self._inflight[key] = future
         try:
             res = await runner(fn, *args, **kwargs)
-            self._check_current()
         except BaseException as e:
             if isinstance(e, asyncio.CancelledError):
                 future.cancel()

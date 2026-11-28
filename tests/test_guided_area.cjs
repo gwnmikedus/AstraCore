@@ -11,7 +11,7 @@ function fixture() {
   const nodes = {}, calls = [], posts = [], loads = [], renders = [];
   let gate = false;
   const get = id => {
-    if (id === 'enable-own-trip') return gate ? {} : null;
+    if (id === 'own-trip-note') return gate ? {} : null;
     return nodes[id] ||= {
       dataset: {}, isConnected: true, hidden: false, value: '',
       querySelectorAll() { return []; },
@@ -24,6 +24,10 @@ function fixture() {
     SELL_COVERAGE: unsupported, results: {},
     fetch(url) { return new Promise(resolve => calls.push({url, resolve})); },
     setHint() {}, paint() {}, load(step) { loads.push(step.id); },
+    // Continue says why it can't go on (aria-disabled + reason); here only "is it blocked?" matters.
+    nextReason: () => (ctx.st.selected_constellations.length ? '' : 'Choose an area to continue'),
+    setNext(reason) { get('next').blocked = !!reason; },
+    saveStatus() {},
     needsOwnTrip() {
       return ctx.st.selected_constellations.length > 0 && !ctx.st.use_self_haul &&
         !Object.values(ctx.SELL_COVERAGE).some(Boolean);
@@ -83,7 +87,7 @@ test('Continue saves the chosen area together with its travel answer once', asyn
   assert.deepEqual(Array.from(calls[0].body.answered), ['goal', 'cycle', 'area']);
 });
 
-test('a searched area remains available after the own-trip prerequisite rerenders the question', async () => {
+test('a searched area remains available after the own-trip note rerenders the question', async () => {
   const {ctx, calls} = fixture();
   calls[0].resolve(response(1));
   await tick();
@@ -106,7 +110,7 @@ test('empty to covered area compares without requiring an own trip', async () =>
   assert.deepEqual(renders, []);
 });
 
-test('covered to unsupported search gates comparisons before whatif runs', async () => {
+test('covered to unsupported search re-renders the question with the own-trip note before comparing', async () => {
   const {ctx, get, calls, loads, renders} = fixture();
   calls[0].resolve(response(1, covered));
   await tick();
@@ -142,7 +146,7 @@ test('removing the last constellation preserves an empty preview instead of choo
   get('area-hub').onchange();
   await tick();
   assert.deepEqual(Array.from(ctx.st.selected_constellations), []);
-  assert.equal(get('next').disabled, true);
+  assert.equal(get('next').blocked, true);
   assert.equal(calls.length, 1);
   assert.equal(posts.length, 0);
 });
@@ -176,6 +180,6 @@ test('clearing the last constellation discards a pending coverage response', asy
   await tick();
   assert.deepEqual(Array.from(ctx.st.selected_constellations), []);
   assert.equal(ctx.SELL_COVERAGE, covered);
-  assert.equal(get('next').disabled, true);
+  assert.equal(get('next').blocked, true);
   assert.deepEqual(renders, []);
 });

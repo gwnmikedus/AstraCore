@@ -22,6 +22,7 @@ function fixture(noArea = false) {
     answered: new Set(), STEP_CONTEXT: {cycle: 'Pick a rhythm'}, esc: String,
     AC: {icon: () => ''}, hourPicker: () => '', blockedNote: () => '', stepHelp: () => '', wireHour() {}, navigate() {}, commit() {}, go() {},
     choose: (step, id) => chosen.push(id), paint() {}, load() {},
+    optOf: (step, id) => (step.options || []).find(o => o.id === id),
     document: {querySelectorAll: () => options}};
   vm.createContext(context);
   vm.runInContext(guide.slice(guide.indexOf('const SELL ='), guide.indexOf('const STEPS =')), context);
@@ -105,27 +106,37 @@ test('answer details handle their own mouse and keyboard interactions without se
 });
 
 
-test('outside coverage waits for an explicit own-trip choice before comparisons', async () => {
+test('no selling route never blocks an earlier step: comparisons assume an own trip and say so', () => {
   const {context, $} = fixture();
   context.SELL_COVERAGE = {local: false, courier: false, trade_hub: false};
-  const requests = [];
-  context.AC.post = async (url, body) => { requests.push({url, body}); return {ok: true}; };
-  context.API = '/pi/api';
   let loads = 0;
   context.load = () => loads++;
-  const step = {id: 'cycle', q: 'How often?', match: () => 1, options: []};
-  context.showQuestion(step);
-  assert.equal($('next').disabled, true);
-  assert.equal(loads, 0);
-  assert.match($('q').innerHTML, /Use my own trip to a trade hub/);
-  $('enable-own-trip').isConnected = true;
-  await $('enable-own-trip').onclick();
-  assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, '/pi/api/save');
-  assert.equal(requests[0].body.use_self_haul, true);
-  assert.equal(context.st.use_self_haul, true);
-  assert.equal(context.saved.use_self_haul, true);
+  context.showQuestion({id: 'tier', q: 'Products?', match: () => 1, options: []});
   assert.equal(loads, 1);
+  assert.match($('q').innerHTML, /id="own-trip-note"/);
+  assert.match($('q').innerHTML, /assume you haul to Jita or Amarr yourself/);
+  assert.doesNotMatch($('q').innerHTML, /enable-own-trip|flash warn/);
+  assert.equal(context.compareBase().use_self_haul, true);   // compared as an own trip
+  assert.equal(context.st.use_self_haul, undefined);         // but nothing is saved or changed
+});
+
+test('Goal never mentions or waits on the selling route', () => {
+  const {context, $} = fixture();
+  context.SELL_COVERAGE = {local: false, courier: false, trade_hub: false};
+  context.cur = 0;
+  context.clearTimeout = () => {};
+  context.setTimeout = () => 0;
+  context.prefetchNext = () => {};
+  context.showQuestion({id: 'goal', isGoal: true, q: 'What do you want?', match: () => 'balanced', options: []});
+  assert.doesNotMatch($('q').innerHTML, /own-trip|courier/i);
+  assert.match($('q').innerHTML, /<button id="next" aria-describedby="next-reason" aria-disabled="false">/);
+});
+
+test('Selling explains the missing courier where the own trip is chosen', () => {
+  const {context, $} = fixture();
+  context.SELL_COVERAGE = {local: false, courier: false, trade_hub: false};
+  context.showQuestion({id: 'sell', q: 'Selling?', match: () => null, options: [{id: 'self', label: 'Own trip'}]});
+  assert.match($('q').innerHTML, /class="flash warn" id="own-trip-note".*No courier serves this drop-off/s);
 });
 
 test('outside selling offers own trips and hides unreachable Delve or courier choices', () => {
@@ -144,4 +155,13 @@ test('logins without an area can be selected without unavailable income comparis
   assert.match($('wizard-status').textContent, /Income comparisons follow once you choose an area/);
   options[1].onclick();
   assert.deepEqual(chosen, [2]);
+});
+
+test('a saved answer the drop-off no longer offers is not pre-selected, so Continue never waits on it', () => {
+  const {context} = fixture();
+  context.SELL_COVERAGE = {local: false, courier: false, trade_hub: false};
+  context.answered.add('sell');
+  context.showQuestion({id: 'sell', q: 'Selling?', match: () => 'nohaul', options: [
+    {id: 'nohaul', label: 'Home'}, {id: 'self', label: 'Own trip'}]});
+  assert.equal(context.picks.sell, undefined);
 });

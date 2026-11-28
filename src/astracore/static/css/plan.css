@@ -1,0 +1,68 @@
+/* Plan pages: the guided wizard (pi/guide.html, .page-guide rules) and the plan result shared with the Advanced
+   view (pi/planner.html). Loaded after astracore.css, so these rules refine its ones. */
+
+/* ---- tracker: progress line drawn with transform, locked steps say why ---------------------------------- */
+.page-guide .track::after { width: 92%; transform: scaleX(var(--progress-scale, 0)); transform-origin: left center;
+  transition: transform .25s cubic-bezier(.2, .7, .3, 1); }
+.page-guide .track li > button[aria-disabled="true"] { cursor: not-allowed; color: var(--ink-muted); }
+.page-guide .track li > button[aria-disabled="true"]:hover .dot { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.page-guide .track-reason { margin: -16px 0 16px; font: 400 12px/18px var(--font-mono); color: var(--ink-muted); text-align: center; }
+.page-guide .track-reason:empty { display: none; }
+
+/* ---- one step counter: the tracker's "Step 2 of 6 · Logins" on every width (the question card no longer repeats it) */
+.page-guide .step-name { display: block; color: var(--ink); font-weight: 500; }
+
+/* ---- "Answers save as you continue" with a brief Saving… / Saved after it ------------------------------- */
+.page-guide .save-line { display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; justify-content: end; }
+.page-guide #save-status:empty { display: none; }
+.page-guide .save-badge { color: var(--ink); }
+.page-guide .save-badge::before { content: "· "; color: var(--ink-muted); }
+.page-guide .save-badge.is-saved { color: var(--status-ok); }
+
+/* ---- Continue: never silently dead. aria-disabled keeps it focusable; the reason sits next to it. -------- */
+.page-guide .q .nav #next[aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.page-guide .q .nav .next-reason { font-size: 12px; line-height: 16px; color: var(--ink-muted); text-align: right; max-width: 260px; }
+.page-guide .q .nav .next-reason:empty { display: none; }
+.page-guide .q .nav .hint { flex: 1; }
+.page-guide .own-trip-note { font-size: 13px; line-height: 20px; }
+
+/* ---- Goal: the slider is the control; the exact field and "Use goal default" live under More options ---- */
+.page-guide .money-more { margin-top: 8px; font-size: 13px; }
+.page-guide .money-more > summary { min-height: 44px; display: flex; align-items: center; color: var(--ink-muted); cursor: pointer; }
+.page-guide .money-more[open] > summary { margin-bottom: 8px; }
+
+/* ---- the result: staged progress while it's worked out, one character card open at a time --------------- */
+.page-guide .plan-progress { display: flex; align-items: center; gap: 10px; margin: 0 0 16px; font: 400 13px/20px var(--font-mono); color: var(--ink); }
+.page-guide .plan-progress::before { content: ""; flex: none; width: 8px; height: 8px; background: var(--signal); animation: plan-pulse 1.2s ease-in-out infinite; }
+@keyframes plan-pulse { 50% { opacity: .25; } }
+.page-guide details.who-fold > summary.h { cursor: pointer; list-style: none; }
+.page-guide details.who-fold > summary.h::-webkit-details-marker { display: none; }
+.page-guide details.who-fold:not([open]) > summary.h { margin-bottom: 0; }
+.page-guide details.who-fold > .who-route { flex-wrap: wrap; }
+.page-guide .todo code { overflow-wrap: anywhere; }   /* the templates folder path never widens a phone screen */
+.rich-toggle { display: block; width: auto; min-height: 28px; margin: 4px 0 0; padding: 2px 8px; font: 400 12px/18px var(--font-sans); text-transform: none; letter-spacing: 0; }
+
+/* ---- phones: the first question starts on the first screen ---------------------------------------------- */
+@media (max-width: 760px) {
+  .page-guide .g-head.context-header { padding: 12px 16px; margin: 16px 0 12px; }
+  .page-guide .g-head.context-header > :not(div), .page-guide .g-head.context-header > div > :not(.g-head-line) { display: none; }
+  .page-guide .g-head-line { display: block; margin: 0; font-size: 13px; line-height: 20px; color: var(--ink-muted); }
+  .page-guide .characters-panel { margin-bottom: 12px; padding-block: 0; }
+  .page-guide .characters-panel > summary { min-height: 44px; display: flex; align-items: center; flex-wrap: wrap; gap: 0 6px; font-size: 13px; }
+  .page-guide .track-reason { margin: -8px 0 12px; text-align: left; }
+  /* One line on a phone: the brief Saving… / Saved takes the label's place, so the question never moves down. */
+  .page-guide .save-line { flex-wrap: nowrap; }
+  .page-guide .save-line:has(#save-status:not(:empty)) .save-label { display: none; }
+  .page-guide .save-badge::before { content: none; }
+  .page-guide #save-status:not(:empty) { min-height: 0; }
+  .page-guide .q { padding: 20px 16px; }
+  .page-guide .q h2 { font-size: 28px; line-height: 32px; margin: 0 0 8px; }
+  .page-guide .q .intro { margin-bottom: 12px; }
+  .page-guide .q .nav:has(.next-reason:not(:empty)) .hint { display: none; }
+  .page-guide .q .nav .next-reason { flex: 1; min-width: 0; text-align: left; font-size: 11px; line-height: 14px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-guide .track::after { transition: none; }
+  .page-guide .plan-progress::before { animation: none; }
+}

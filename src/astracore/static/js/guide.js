@@ -12,6 +12,7 @@ const HOME_MARKET = PLAN_DATA.home_market || '';
 const EXPERT_URL = PLAN_DATA.expert_url, ADVANCED_URL = PLAN_DATA.advanced_url, OPERATE_URL = PLAN_DATA.operate_url;
 const $ = id => document.getElementById(id);
 const {isk, num, m3, count, duration, esc} = AC;
+const FLOW = AC.guideFlow;   // js/guide-flow.js: Continue and tracker reasons, plan stages, step direction
 const API = PLAN_DATA.api, SETTINGS_URL = PLAN_DATA.settings_url;
 let EXPORT = PLAN_DATA.export, EXPORT_Q = '?current=1';
 
@@ -179,6 +180,19 @@ function hourPicker() {
 }
 function wireHour(step) {
   const root = $('hour'); if (!root) return;
+  // One control for one value: the slider stays, the exact ISK field and "Use goal default" go under More options
+  // (an invalid exact value opens it again: money-slider's reportValidity()).
+  const exact = root.querySelector('[data-money-exact]');
+  const entry = exact && exact.closest ? exact.closest('.money-slider-entry') : null;
+  if (entry && !entry.closest('.money-more')) {
+    const more = document.createElement('details');
+    more.className = 'money-more';
+    more.innerHTML = '<summary>Type an exact amount</summary>';
+    const help = root.querySelector('[data-money-help]'), error = root.querySelector('[data-money-error]');
+    (help || entry).after(more);
+    more.append(entry);
+    if (error) more.append(error);
+  }
   hourControl = AC.wireMoneySlider(root, {
     value: iskPerHour(), defaultValue: HOUR_DEFAULT[goalId()], isDefault: +st.hour_isk < 0,
     onCommit: (value, {useDefault}) => {
@@ -186,13 +200,13 @@ function wireHour(step) {
       st.hour_isk = useDefault || value === HOUR_DEFAULT[goalId()] ? -1 : value;
       const hourValue = st.hour_isk;
       const revision = ++hourSaveRevision;
-      $('save-status').textContent = 'Saving time preference…';
+      saveStatus('Saving…');
       // Keep an earlier request from reaching the server after a newer preference or answer.
       hourSave = hourSave.then(() => revision === hourSaveRevision
         ? AC.post(API + '/save', {hour_isk: hourValue}) : {superseded: true});
       hourSave.then(r => {
         if (saving || revision !== hourSaveRevision) return;
-        $('save-status').textContent = r.error ? 'Preference not saved. Continue to retry.' : 'Time preference saved';
+        if (r.error) saveStatus('Preference not saved. Continue to retry.'); else saveStatus('Saved', {fade: true});
       });
       // The value of your time shapes the plans themselves, not only the advice: compare again.
       if (step.isGoal) { paint(step); prefetchNext(step); } else load(step);
@@ -275,29 +289,40 @@ function drawTrack() {
   const mainSteps = MAIN.map(i => STEPS[i]);
   const reachPosition = Math.max(MAIN.indexOf(cur), AC.tourReach(mainSteps, answered));
   const done = mainSteps.filter(s => s.options && answered.has(s.id)).length;
+  const lockSteps = mainSteps.map(s => ({id: s.id, title: s.title, answered: answered.has(s.id), result: s.id === 'plan'}));
   $('track').innerHTML = MAIN.map((i, position) => {
     const s = STEPS[i], result = i === RESULT;
     const isDone = i !== cur && answered.has(s.id);
     const ans = s.options && answered.has(s.id) && i !== cur ? labelOf(s) : '';
     const dot = result ? AC.icon('layers') : (isDone ? AC.icon('check') : position + 1);
-    const disabled = position > reachPosition || (result && i !== cur && !optionalConfirmed()) || saving;
-    const hint = i === cur || disabled ? '' : i > cur ? ' (jump ahead)' : ' (change)';
-    return `<li class="${isDone ? 'done' : i === cur ? 'cur' : ''} ${result ? 'result' : ''}" data-i="${i}">
-      <button type="button" ${disabled ? 'disabled' : ''} ${i === cur ? 'aria-current="step"' : ''} aria-label="${esc(s.title)}${ans ? ': ' + esc(ans) : ''}${hint}">
+    const locked = i !== cur && (position > reachPosition || (result && !optionalConfirmed()) || saving);
+    // A step that can't be opened yet says why (Finish the Area step first): on the button and when tried.
+    const reason = locked ? (FLOW.trackLockReason(lockSteps, position, {saving, optionalConfirmed: optionalConfirmed(),
+      current: MAIN.indexOf(cur)}) || 'Answer the current question first') : '';
+    const hint = i === cur ? '' : locked ? ` (locked: ${reason})` : i > cur ? ' (jump ahead)' : ' (change)';
+    return `<li class="${isDone ? 'done' : i === cur ? 'cur' : ''} ${result ? 'result' : ''} ${locked ? 'locked' : ''}" data-i="${i}">
+      <button type="button" ${locked ? 'aria-disabled="true"' : ''} ${i === cur ? 'aria-current="step"' : ''} data-reason="${esc(reason)}"
+        ${locked ? `title="${esc(reason)}"` : ''} aria-label="${esc(s.title)}${ans ? ': ' + esc(ans) : ''}${esc(hint)}">
       <span class="dot">${dot}</span><span class="lbl">${s.title}</span><span class="ans">${esc(ans)}</span>
       </button></li>`;
   }).join('');
 
   const position = Math.max(0, MAIN.indexOf(OPTIONAL_IDS.has(STEPS[cur].id) ? optionalReturn : cur));
-  $('track').style.setProperty('--progress', (position / QUESTIONS) * 92 + '%');
+  $('track').style.setProperty('--progress-scale', String(FLOW.progressScale(position, QUESTIONS)));
   $('progress-label').textContent = cur === RESULT ? 'Your flight plan'
     : `Setup ${Math.round(done / QUESTIONS * 100)}% complete · ${QUESTIONS - done} main question${QUESTIONS - done === 1 ? '' : 's'} remaining`;
+  // The one place the step number is shown (the question card no longer repeats it).
   $('step-name').textContent = OPTIONAL_IDS.has(STEPS[cur].id) ? `More options · ${STEPS[cur].title}`
     : cur === RESULT ? STEPS[cur].title : `Step ${questionPosition()} of ${QUESTIONS} · ${STEPS[cur].title}`;
 
-  document.querySelectorAll('.track li button:not(:disabled)').forEach(button => {
+  $('track-reason').textContent = '';
+  document.querySelectorAll('.track li button').forEach(button => {
     const i = +button.parentElement.dataset.i;
-    if (i !== cur) button.onclick = () => navigate(i);
+    if (i === cur) return;
+    const reason = button.dataset.reason;
+    const explain = () => { $('track-reason').textContent = reason; };
+    button.onclick = () => { if (reason) { explain(); setHint(reason); } else navigate(i); };
+    if (reason) { button.onfocus = explain; button.onmouseenter = explain; }
   });
 }
 
@@ -329,22 +354,33 @@ function go(i, focus = true) {
   if (saving) return;
   seq++;
   comparisonRequest?.abort();
+  const from = cur;
   cur = Math.max(0, Math.min(STEPS.length - 1, i));
   const visit = seq;
   AC.post(API + '/save', {guide_step: cur}).then(r => {
-    if (r.error && visit === seq) $('save-status').textContent = 'Position not saved. Continue to retry.';
+    if (r.error && visit === seq) saveStatus('Position not saved. Continue to retry.');
   });
   // After the first question the hero folds to one line on phones, so the question starts on the first screen.
   document.body.classList.toggle('guide-later', cur > 0);
   drawTrack();
   STEPS[cur].id === 'plan' ? showPlan() : showQuestion(STEPS[cur]);
   if (focus) {
-    AC.enterPanel($('q'));   // the one step transition: a fade, so the smooth scroll below lands where it aims
+    slideIn($('q'), FLOW.stepDirection(from, cur));   // the one step transition: transform/opacity only, layout stays put
     const title = $('question-title');
     if (title) title.focus({preventScroll: true});
     if (AC.tourScroll({top: $('q').getBoundingClientRect().top, viewport: window.innerHeight}))
       $('q').scrollIntoView({block: 'start', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});
   }
+}
+
+// A short slide in the direction of travel (a later step comes in from the right, an earlier one from the
+// left). Off under prefers-reduced-motion. Transform and opacity only, so the scroll after it lands where it aims.
+function slideIn(el, direction) {
+  if (!el || !el.animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.getAnimations().forEach(animation => animation.cancel());
+  const dx = direction === 'forward' ? 24 : direction === 'back' ? -24 : 0;
+  el.animate([{opacity: 0.2, transform: `translateX(${dx}px)`}, {opacity: 1, transform: 'none'}],
+    {duration: 200, easing: 'cubic-bezier(.2, .7, .3, 1)'});
 }
 
 // The first steps say early which characters the planner will leave out, and where to see what to train.
@@ -354,13 +390,33 @@ function blockedNote() {
     '<a href="#characters-panel" id="see-characters">see Characters in this plan</a></span></div>';
 }
 
+// The brief note next to "Answers save as you continue": Saving… then Saved, which fades after a moment.
+let saveStatusTimer = null;
+function saveStatus(text, {fade = false} = {}) {
+  clearTimeout(saveStatusTimer);
+  const el = $('save-status');
+  el.textContent = text;
+  el.classList.toggle('is-saved', text === 'Saved');
+  if (fade) saveStatusTimer = setTimeout(() => { if (el.textContent === text) { el.textContent = ''; el.classList.remove('is-saved'); } }, 2500);
+}
+
 function setHint(text) {
   if ($('navhint')) $('navhint').textContent = text;
   $('wizard-status').textContent = text;
 }
 
+// No courier, trade hub or home market serves the drop-off, and the pilot hasn't chosen to haul themselves.
+// That's a Selling question: it never blocks the earlier steps. Their comparisons assume the pilot's own trip
+// (and say so), and Selling, where it's the only way left, is where it's chosen and saved.
 function needsOwnTrip() {
   return !!st.selected_constellations?.length && !SELL_COVERAGE.local && !SELL_COVERAGE.courier && !SELL_COVERAGE.trade_hub && !st.use_self_haul;
+}
+function compareBase() { return needsOwnTrip() ? {...st, ...SELL.self} : {...st}; }
+function ownTripNoteHTML(step) {
+  if (!needsOwnTrip() || routineOnly(step)) return '';
+  return step.id === 'sell'
+    ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. Journey time, fuel and loss risk are not priced.</p></div></div>'
+    : '<p class="muted own-trip-note" id="own-trip-note">No courier serves this drop-off, so these estimates assume you haul to Jita or Amarr yourself. You choose how to sell at the Selling step.</p>';
 }
 // The answers a question shows with the current answers `st`: the selling routes this drop-off has, and
 // "your current setting" when it matches none of the usual answers.
@@ -386,10 +442,10 @@ let prefetchTimer = null;
 function prefetchNext(step) {
   clearTimeout(prefetchTimer);
   const next = STEPS[nextIndex(STEPS.indexOf(step))];
-  if (!next || !next.options || !st.selected_constellations?.length || needsOwnTrip()) return;
+  if (!next || !next.options || !st.selected_constellations?.length) return;
   prefetchTimer = setTimeout(() => {
     if (STEPS[cur] !== step || saving) return;
-    AC.post(API + '/whatif', {base: {...st}, prefetch: true,
+    AC.post(API + '/whatif', {base: compareBase(), prefetch: true,
       options: stepOptions(next).map(o => ({id: o.id, patch: o.patch}))});
   }, 400);
 }
@@ -406,15 +462,15 @@ function showQuestion(step) {
   step.options = stepOptions(step);
   const m = step.match(st);
   $('q').innerHTML = `
-    <div class="eyebrow">${OPTIONAL_IDS.has(step.id) ? 'More options' : `Step ${questionPosition()} of ${QUESTIONS}`}</div>
+    ${OPTIONAL_IDS.has(step.id) ? '<div class="eyebrow">More options</div>' : ''}
     <h2 id="question-title" tabindex="-1">${step.q}</h2>
     <p class="intro">${step.id === 'batch' && st.use_self_haul ? 'Balance quicker payouts against fewer trips and more cargo.' : STEP_CONTEXT[step.id]}</p>
     ${routineOnly(step) ? '' : '<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.</p>'}
+    ${ownTripNoteHTML(step)}
     ${step.id === 'chain' && autoTeamwork(st) ? '<p class="muted">This is on right now because you chose Up to P3 or P4: those chains rarely fit one character’s slots. Pick an answer to decide yourself.</p>' : ''}
     ${cur <= 1 ? blockedNote() : ''}
     <details class="question-explainer"><summary>How this affects your plan</summary><p>${step.id === 'batch' && st.use_self_haul ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move. Journey time, fuel and loss risk are not priced.' : step.intro}</p></details>
     ${stepHelp(step)}
-    ${needsOwnTrip() ? '<div class="flash warn"><div><strong>No selling route from this drop-off yet.</strong><p>No courier serves this drop-off. You can haul to Jita or Amarr yourself; journey time, fuel and loss risk are not priced.</p><button type="button" id="enable-own-trip">Use my own trip to a trade hub</button><p id="own-trip-status" role="status"></p></div></div>' : ''}
     <div class="opts" id="opts" role="radiogroup" aria-label="${esc(step.q)}">${step.options.map((o, index) => `
       <div class="opt" data-id="${esc(JSON.stringify(o.id))}" role="radio" tabindex="-1" aria-checked="false"
         aria-labelledby="answer-name-${index}" aria-describedby="answer-blurb-${index}${routineOnly(step) ? '' : ' answer-results-' + index}">
@@ -429,30 +485,21 @@ function showQuestion(step) {
     ${step.isGoal ? hourPicker() : `<details class="question-explainer time-settings"><summary>Change the value of your time</summary>${hourPicker()}</details>`}
     ${OPTIONAL_IDS.has(step.id) ? '' : additionalChoicesHTML()}
     <div class="nav">
-      <button class="outline secondary" id="back" ${cur === 0 ? 'disabled' : ''}>${AC.icon('arrow-left')} <span class="nav-label">Back</span></button>
+      <button class="outline secondary ${cur === 0 ? 'nav-first' : ''}" id="back" ${cur === 0 ? 'hidden' : ''}>${AC.icon('arrow-left')} <span class="nav-label">Back</span></button>
       <span class="hint" id="navhint"></span>
-      <button id="next" ${routineOnly(step) ? '' : 'disabled'}>${OPTIONAL_IDS.has(step.id) ? 'Save and return' : step.id === 'sell' ? 'Confirm and build' : 'Continue'} ${AC.icon('arrow-right')}</button>
+      <span class="next-reason" id="next-reason"></span>
+      <button id="next" aria-describedby="next-reason" aria-disabled="${routineOnly(step) ? 'false' : 'true'}">${OPTIONAL_IDS.has(step.id) ? 'Save and return' : step.id === 'sell' ? 'Confirm and build' : 'Continue'} ${AC.icon('arrow-right')}</button>
     </div>`;
-  const ownTrip = $('enable-own-trip');
-  if (ownTrip) ownTrip.onclick = async () => {
-    ownTrip.disabled = true;
-    const result = await AC.post(API + '/save', SELL.self);
-    if (!ownTrip.isConnected) return;
-    if (result.error) {
-      $('own-trip-status').textContent = result.error;
-      ownTrip.disabled = false;
-      return;
-    }
-    Object.assign(st, SELL.self);
-    Object.assign(saved, SELL.self);
-    for (const key of Object.keys(results)) delete results[key];
-    showQuestion(step);
-  };
   const see = $('see-characters');
   if (see) see.onclick = () => { $('characters-panel').open = true; };
   $('back').onclick = () => navigate(backIndex());
   wireAdditionalChoices();
-  $('next').onclick = async () => { const target = nextIndex(); if (await commit(step, target, step.id === 'sell')) go(target); };
+  $('next').onclick = async () => {
+    // Not ready: say why (the reason is also shown next to the button), never a silent dead button.
+    if ($('next').getAttribute('aria-disabled') === 'true') { setHint($('next-reason').textContent || 'Pick an answer to continue'); return; }
+    const target = nextIndex();
+    if (await commit(step, target, step.id === 'sell')) go(target);
+  };
   document.querySelectorAll('.opt').forEach(el => {
     const pick = () => {
       const id = JSON.parse(el.dataset.id);
@@ -486,11 +533,13 @@ function showQuestion(step) {
   if (step.isArea) wireArea(step);
   wireHour(step);
   // First visit to this question: the suggestion is pre-selected once it's known. Afterwards: the saved answer.
-  if (picks[step.id] === undefined && (answered.has(step.id) || routineOnly(step) || OPTIONAL_IDS.has(step.id)) && m != null) picks[step.id] = m;
+  // A saved answer this drop-off no longer offers (Sell at home only, without a home market) isn't pre-selected:
+  // the suggestion is, once the cards are in.
+  if (picks[step.id] === undefined && (answered.has(step.id) || routineOnly(step) || OPTIONAL_IDS.has(step.id)) && m != null &&
+      optOf(step, m)) picks[step.id] = m;
   paint(step);
   setHint(step.isGoal ? 'Your routine comes first. No commitment yet.' : 'Comparing setups with your characters…');
-  if (needsOwnTrip()) $('next').disabled = true;
-  else if (!routineOnly(step) && !step.isArea) load(step);
+  if (!routineOnly(step) && !step.isArea) load(step);
   else if (step.id === 'cycle') setHint('Choose your routine now. Income comparisons follow once you choose an area.');
   else if (!step.isArea) prefetchNext(step);
 }
@@ -504,7 +553,7 @@ async function load(step) {
   delete results[step.id];
   complete[step.id] = false;
   paint(step);
-  const base = {...st};
+  const base = compareBase();
   // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them.
   const cards = {};
   const end = await AC.postStream(API + '/whatif', {base, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
@@ -526,7 +575,7 @@ async function load(step) {
   const coverage = rows.find(r => r.selling_coverage)?.selling_coverage;
   if (coverage && JSON.stringify(coverage) !== JSON.stringify(SELL_COVERAGE)) {
     SELL_COVERAGE = coverage;
-    if (step.id === "sell" || needsOwnTrip()) { showQuestion(step); return; }
+    if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
   }
   results[step.id] = Object.fromEntries(rows.map(x => [x.id, x]));
   complete[step.id] = true;
@@ -573,13 +622,26 @@ function choose(step, id) {
   prefetchNext(step);
 }
 
+// Why Continue can't go on yet ('' = it can): shown next to the button, read out with it.
+function nextReason(step) {
+  const pick = picks[step.id], r = pick != null ? (results[step.id] || {})[pick] : null;
+  return FLOW.continueReason({saving, routine: routineOnly(step), isArea: !!step.isArea,
+    hasArea: !!st.selected_constellations?.length, comparing: !complete[step.id], pick: pick ?? null,
+    pickReady: !!(r && !r.error), pickError: !!r?.error});
+}
+function setNext(reason) {
+  if (!$('next')) return;
+  $('next').setAttribute('aria-disabled', reason ? 'true' : 'false');
+  $('next-reason').textContent = reason;
+  if ($('back')) $('back').setAttribute('aria-disabled', String(saving));
+}
+
 function paint(step) {
   const res = results[step.id] || {};
   const done = routineOnly(step) || !!complete[step.id];   // every card is in: suggest and advise
   const rec = done ? recommend(step) : null;
   const pick = picks[step.id];
-  const valid = routineOnly(step) || !!(res[pick] && !res[pick].error && (!step.isArea || st.selected_constellations?.length));
-  if ($('next')) $('next').disabled = saving || !valid || needsOwnTrip();
+  setNext(nextReason(step));
   $('opts').setAttribute('aria-busy', String(!done));
   const vals = step.options.map(o => value(step, res[o.id])).filter(v => v != null);
   const top = Math.max(1, ...vals);
@@ -729,7 +791,7 @@ async function wireArea(step) {
     if (!det.isConnected || visit !== areaSeq) return;
     if (replaceSelection || (!preserveSelection && !st.selected_constellations?.length)) st.selected_constellations = a.selected || [];
     SELL_COVERAGE = a.selling_coverage;
-    if (needsOwnTrip() !== !!$('enable-own-trip')) { showQuestion(step); return; }
+    if (needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
     $('guided-area-start').hidden = !!st.selected_constellations.length;
     $('area-summary').textContent = st.selected_constellations.length ? `Suggested area: ${st.selected_constellations.length} constellation${st.selected_constellations.length === 1 ? '' : 's'}. Continue confirms this area and your travel choice.` : 'No planets found yet. Search for your operating region below.';
     const sel = new Set((st.selected_constellations && st.selected_constellations.length ? st.selected_constellations : a.selected).map(Number));
@@ -747,17 +809,16 @@ async function wireArea(step) {
       seq++;
       comparisonRequest?.abort();
       clearTimeout(prefetchTimer);
-      if (!ids.length) { $('area-summary').textContent = 'Choose at least one constellation below.'; st.selected_constellations = []; delete results[step.id]; $('next').disabled = true; setHint('Select at least one constellation.'); return; }
+      if (!ids.length) { $('area-summary').textContent = 'Choose at least one constellation below.'; st.selected_constellations = []; delete results[step.id]; setNext(nextReason(step)); setHint('Select at least one constellation.'); return; }
       st.selected_constellations = ids; st.hub_system = $('area-hub').value;
       delete results[step.id];
       paint(step);
-      $('save-status').textContent = 'Area preview · Continue saves your choice';
+      saveStatus('Area preview: Continue saves it');
       loadArea(st.extra_area || null, false, true);
     };
     det.querySelectorAll('input[type=checkbox]').forEach(x => x.onchange = apply);
     $('area-hub').onchange = apply;
-    if (!needsOwnTrip()) load(step);
-    else { paint(step); setHint('Choose your own trip to a trade hub before comparing setups.'); }
+    load(step);
   };
   $('find-area').onclick = () => {
     const search = $('area-search').value.trim();
@@ -769,7 +830,7 @@ async function wireArea(step) {
     comparisonRequest?.abort();
     clearTimeout(prefetchTimer);
     delete results[step.id];
-    $('next').disabled = true;
+    setNext(nextReason(step));
     loadArea(search, true);
   };
   loadArea(st.extra_area || null);
@@ -780,22 +841,20 @@ async function commit(step, target, confirmOptions = false) {
   if (!hourControl.reportValidity()) return false;
   saving = true;
   hourControl.setDisabled(true);
-  $('next').disabled = true;
-  $('back').disabled = true;
+  setNext(nextReason(step));
   drawTrack();
-  $('save-status').textContent = 'Saving your answer…';
+  saveStatus('Saving…');
   const result = await save(step, target, confirmOptions);
   saving = false;
   hourControl.setDisabled(false);
   if (result.error || result.superseded) {
-    $('save-status').textContent = 'Answer not saved';
+    saveStatus('Answer not saved');
     setHint(result.error || 'Try saving your answer again.');
-    $('next').disabled = false;
-    $('back').disabled = cur === 0;
+    setNext(nextReason(step));
     drawTrack();
     return false;
   }
-  $('save-status').textContent = 'Answer saved · you can change it later';
+  saveStatus('Saved', {fade: true});
   return true;
 }
 
@@ -842,7 +901,8 @@ async function showPlan() {
       <li>For each character below, place a command center on the listed planet and load the template shown.</li>
       <li>Then go to <span id="operate-instruction">Operate</span>: it tracks extractors, pickups and what to sell where, straight from ESI.</li>
     </ol></div>
-    <div id="planres"><div class="skel skel-tall"></div><div class="skel"></div><div class="skel skel-wide"></div></div>
+    <div id="planres" aria-busy="true"><p class="plan-progress" id="plan-progress" role="status" aria-live="polite">${esc(FLOW.planStage(0))}</p>
+      <div class="skel skel-tall"></div><div class="skel"></div><div class="skel skel-wide"></div></div>
     <div class="nav">
       <button class="outline secondary" id="back">${AC.icon('arrow-left')} Back</button>
       <span class="hint"><a href="${esc(ADVANCED_URL)}">Fine-tune with every option →</a></span>
@@ -852,9 +912,21 @@ async function showPlan() {
   wireAdditionalChoices();
   $('back').onclick = () => navigate(backIndex());
   operateHandoff(PLANS.some(p => p.active), 'Calculating your plan…');
+  // Staged progress words while the plan is worked out (it can take a while with market checks), in a live region.
+  const started = Date.now();
+  let queued = false;
+  const stage = setInterval(() => {
+    const el = $('plan-progress');
+    if (my !== seq || !el) { clearInterval(stage); return; }
+    const text = queued ? 'AstraCore is busy, your plan is queued…' : FLOW.planStage(Date.now() - started);
+    if (el.textContent !== text) el.textContent = text;
+  }, 500);
   const res = await AC.post(API + '/suggest', {}, {onBusy: () => {
-    if (my === seq) $('planres').innerHTML = '<div class="busy-note">AstraCore is busy, your plan is queued…</div>'; }});
+    queued = true;
+    if (my === seq && $('plan-progress')) $('plan-progress').textContent = 'AstraCore is busy, your plan is queued…'; }});
+  clearInterval(stage);
   if (my !== seq || res.superseded) return;
+  $('planres').removeAttribute('aria-busy');
   if (res.error) {
     $('planres').innerHTML = `<div class="flash warn"><span>${esc(res.error)}${stepLinks(res.error_steps)}</span><button class="outline" id="retry-plan">Retry plan</button></div>`
       + AC.planWarningsHTML(res.warnings, {steps: stepNames()});
@@ -864,7 +936,7 @@ async function showPlan() {
     return;
   }
   EXPORT_Q = '?result=' + encodeURIComponent(res.result_id);
-  $('planres').innerHTML = planHTML(res, {steps: stepNames()});
+  $('planres').innerHTML = planHTML(res, {steps: stepNames(), collapseCharacters: true});
   linkSteps($('planres'));
   $('plan-compare').innerHTML = activeComparison(res);
   $('build-instructions').hidden = false;

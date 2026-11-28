@@ -14,8 +14,20 @@ const TEMPLATE_REPO = PLAN_DATA.template_repo || '';   // DalShooth's template r
 // view previews. onNeverProduce(names) and onRichnessSaved() are defined by each page.
 let NEVER = [];
 
-// While P0 yield is still an estimate, say so in the headline with the 0.5x / 2x range.
+function planUsesExtraction(res) {
+  if (typeof res.totals?.miners === 'number') return res.totals.miners > 0;
+  const colonies = res.colonies || [];
+  return !colonies.length || colonies.some(c => c.kind !== 'factory');
+}
+
+// Extraction guidance applies to miners; factory-only plans depend on their inputs and selling route.
 function yieldHeadline(res) {
+  if (!planUsesExtraction(res)) {
+    const factories = res.totals?.factories || (res.colonies || []).filter(c => c.kind === 'factory').length;
+    return factories ? `<div class="warnbox info">${AC.icon('info')} <b>Factory inputs and restocking</b>
+      Keep inputs stocked. Check input prices and availability, restock timing, working capital,
+      selling markets and transport assumptions.</div>` : '';
+  }
   const y = res.yield || {};
   if (y.calibrated || !y.head_yield) return '';
   return `<div class="warnbox headline">${AC.icon('triangle-alert')} <b>Yield is an estimate</b> (${num(y.head_yield)} P0/h per extractor head)

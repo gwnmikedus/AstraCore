@@ -398,6 +398,13 @@ def _buy_side(ctx, res: dict) -> None:
     for r in res.get("bought") or []:
         for src in r.get("sources") or []:
             src["label"] = selling.BUY_LABELS.get(src["channel"], src["channel"])
+            channel = src["channel"]
+            market = "home" if channel.startswith("local") else channel.split("_", 1)[0]
+            side = "buy" if "_order" in channel else "sell"
+            goods = (ctx["books"].get(r["type_id"]) or {}).get(f"{market}_{side}")
+            if goods:
+                broker = 1 + s.broker_fee_pct / 100 if "_order" in channel else 1
+                src["goods_isk_per_unit"] = min(src["isk_per_unit"], round(goods * broker, 2))
         r["where"] = "; ".join(src["label"] for src in r.get("sources") or [])
         r["per_restock"] = round(r["units_per_day"] * cycle)
     res["buying"] = {"enabled": bool(s.buy_inputs), "budget_isk": float(s.input_budget_isk or 0),
@@ -857,8 +864,8 @@ def plan_drift(plan_result: Optional[dict], chars: List[dict], pi=None) -> Optio
 
 
 def restock_purchases(ctx: dict, active: Optional[dict]) -> Optional[dict]:
-    """Operate's shopping list for the inputs the active plan buys: one restock round's worth, bought where
-    it lands cheapest at the drop-off (same pricing as the first-build checklist). None: the plan buys none."""
+    """One restock round using the active plan's recorded input sources and unit allowances.
+    Missing legacy sources use a labelled current quote under the saved delivery settings."""
     res = (active or {}).get("result") or {}
     bought = [r for r in res.get("bought") or [] if r.get("units_per_day", 0) > 0]
     if not bought:
@@ -868,16 +875,23 @@ def restock_purchases(ctx: dict, active: Optional[dict]) -> Optional[dict]:
     need = {r["item"]: math.ceil(r["units_per_day"] * cycle) for r in bought}
     hour = float(settings.get("hour_isk", -1) if settings.get("hour_isk") is not None else -1)
     dropoff = res.get("hub") or ""
-    buy = checklist.purchases(ctx["pi"], {}, need, ctx["books"], selling.in_home(dropoff, ctx["area"]), dropoff,
-                              ctx["area"], hour_isk=hour if hour >= 0 else checklist.DEFAULT_HOUR_ISK)
-    rows = buy["stock"]
+    rows, unresolved = checklist.plan_input_rows(ctx["pi"], need, bought, dropoff)
+    fallback = None
+    if unresolved:
+        fallback = checklist.purchases(ctx["pi"], {}, {item: need[item] for item in unresolved}, ctx["books"],
+                                       selling.in_home(dropoff, ctx["area"]), dropoff, ctx["area"],
+                                       hour_isk=hour if hour >= 0 else checklist.DEFAULT_HOUR_ISK, settings=settings)
+        rows += fallback["stock"]
     for r in rows:
         r["item"] = r["key"]
     return {"rows": rows, "cycle_days": cycle, "dropoff": dropoff,
             "isk": round(sum(r["isk"] for r in rows)), "hauling": round(sum(r["haul_isk"] for r in rows)),
             "landed": round(sum(r["landed_isk"] for r in rows)),
+            "combined_quotes": any(r.get("combined_quote") for r in rows),
+            "legacy_fallback": bool(unresolved), "transport_unknown": bool(unresolved) and "use_self_haul" not in settings,
+            "customs_per_day": sum(c.get("tax_per_day", 0) for c in res.get("colonies") or []),
             "unpriced": [r["key"] for r in rows if not r["where"]],
-            "multibuy": carrier.paste_list(need), "contracts": buy["contracts"],
+            "multibuy": carrier.paste_list(need), "contracts": fallback["contracts"] if fallback else [],
             "capital_isk": (res.get("totals") or {}).get("capital_isk"),
             "budget_isk": float(settings.get("input_budget_isk") or 0)}
 

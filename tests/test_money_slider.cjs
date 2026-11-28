@@ -147,6 +147,7 @@ function guidedSlider(value = -1) {
   context.hourSaveRevision = 0;
   context.API = '/pi/api';
   context.$ = id => id === 'hour' ? root : elements.output;
+  context.saveStatus = text => { elements.output.textContent = text; };   // guide.js: the note by "Answers save as you continue"
   context.paint = () => {
     repaint++;
     context.hourControl.setValue(context.iskPerHour(), 90e6, context.st.hour_isk < 0);
@@ -186,7 +187,7 @@ test('guide serializes preference saves and skips stale queued values without re
   assert.equal(requests[1].body.hour_isk, 200e6);
   requests[1].resolve({ok: true});
   await context.hourSave;
-  assert.equal(elements.output.textContent, 'Time preference saved');
+  assert.equal(elements.output.textContent, 'Saved');
 });
 
 test('guide reset persists the goal sentinel and exact zero stays numeric for balanced', async () => {

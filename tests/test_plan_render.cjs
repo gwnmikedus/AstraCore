@@ -170,3 +170,17 @@ test('the result reconciles what the batches pay out with the plan figure (#246)
   const same = incomeCheckHTML({income_check: {paid: 80.1e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0.1e6}});
   assert.match(same, /about the same as the 80000000 ISK ISK\/day above\.<\/p>$/);
 });
+
+test('richness on the result is one short button until opened, labelled like the picker', () => {
+  const {richnessToggleHTML, richnessLabel} = load();
+  const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];
+  const html = richnessToggleHTML({planet_id: 4001, planet: 'Gas <I>', richness: 1.22}, LABELS);
+  assert.match(html, /<button type="button" class="rich-toggle[^"]*" data-richness-open="4001"/);
+  assert.match(html, />Not scanned: 1\.22×<\/button>$/);
+  assert.match(html, /aria-label="Richness of Gas &lt;I>: Not scanned: 1\.22×\. Set what the in-game scan showed"/);
+  assert.doesNotMatch(html, /<option|<select/);
+  assert.equal(richnessLabel({richness: 1.25, richness_source: 'scan'}, LABELS), 'Scanned: good (1.25×)');
+  assert.equal(richnessLabel({richness: 1.3, richness_source: 'scan'}, LABELS), 'Scanned: 1.3×');
+  assert.equal(richnessLabel({richness: 0.9, richness_source: 'extractors'}, LABELS), 'Your extractors: 0.9×');
+  assert.equal(richnessToggleHTML({planet: 'old plan without ids', richness: 1}, LABELS), '');
+});

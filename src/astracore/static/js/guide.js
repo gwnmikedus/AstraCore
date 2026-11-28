@@ -1004,13 +1004,10 @@ async function save(step, target, confirmOptions = false) {
 async function showPlan() {
   const my = ++seq;
   $('q').dataset.step = 'plan';
-  const chips = STEPS.filter(s => s.options && !OPTIONAL_IDS.has(s.id)).map(s =>
-    `<button type="button" class="chip" data-i="${STEPS.indexOf(s)}" aria-label="Change ${esc(s.title)}: ${esc(labelOf(s))}">${s.title}: <b>${esc(labelOf(s))}</b></button>`).join('');
   $('q').innerHTML = `
     <div class="eyebrow">Plan result</div>
     <h2 id="question-title" tabindex="-1">Checking your setup…</h2>
-    <p class="muted chips-note">Change any answer: the others stay as they are. Yield, taxes and shared deposits are under <a href="${esc(EXPERT_URL)}">Expert</a>.</p>
-    <div class="chips">${chips}</div>
+    <p class="muted chips-note">Change any answer in the steps above: the others stay as they are.</p>
     ${additionalChoicesHTML()}
     <div id="planbar" role="status" aria-live="polite"></div>
     <div id="plan-compare"></div>
@@ -1023,10 +1020,8 @@ async function showPlan() {
       <div class="skel skel-tall"></div><div class="skel"></div><div class="skel skel-wide"></div></div>
     <div class="nav">
       <button class="outline secondary" id="back">${AC.icon('arrow-left')} Back</button>
-      <span class="hint"><a href="${esc(ADVANCED_URL)}">Fine-tune with every option →</a></span>
       <span id="operate-handoff"></span>
     </div>`;
-  document.querySelectorAll('.chip').forEach(c => c.onclick = () => navigate(+c.dataset.i));
   wireAdditionalChoices();
   $('back').onclick = () => navigate(backIndex());
   operateHandoff(PLANS.some(p => p.active), 'Calculating your plan…');
@@ -1090,10 +1085,15 @@ function linkSteps(root) {
   });
 }
 
+// Two identical rows say nothing: the comparison waits until an answer changes the plan.
+function samePlanFigures(res, active) {
+  const a = res.totals || {}, b = active.totals || {};
+  return ['isk_per_day', 'colonies', 'systems', 'm3_per_week', 'restarts_per_week'].every(k => Math.round(a[k] || 0) === Math.round(b[k] || 0));
+}
 // This plan next to the active one, before deciding whether to replace it.
 function activeComparison(res) {
   const active = PLANS.find(p => p.active);
-  if (!active || !res.facts) return '';
+  if (!active || !res.facts || samePlanFigures(res, active)) return '';
   return `<details class="compare-box" open><summary>Compare with your active plan</summary>
     ${AC.compareTableHTML({caption: 'This plan compared with your active plan', first: 'Plan', rows: [
       {label: 'This plan', note: 'from your answers, not saved yet', totals: res.totals, facts: res.facts, current: true},

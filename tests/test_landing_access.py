@@ -55,6 +55,27 @@ def test_landing_states_free_invite_only_read_only_and_creator(browser, monkeypa
     assert 'class="preview-output" aria-live' not in page
 
 
+def test_landing_tells_the_walkthrough_once_with_one_illustrative_badge_per_visual(browser, monkeypatch):
+    """#371: How it works is the walkthrough (no second 01–03 story) and each visual says Illustrative once."""
+    _gate(monkeypatch, on=False)
+    page = browser().get("/").text
+    text = _text(page)
+    assert "workflow-grid" not in page and "workflow-step" not in page              # the old How it works cards
+    assert text.count("How it works") == 1 and text.count("Plan → Build → Operate") == 1
+    assert page.count('id="pi-today"') == 1 and 'href="#pi-today"' in page          # Explore PI lands on the walkthrough
+    tour = page[page.index('id="pi-today"'):page.index('id="preview"')]
+    assert "data-hero-tour" in tour and "data-hero-tab=\"3\"" in tour
+    film = page[page.index("data-hero-film-bar"):page.index('id="pi-today"')]
+    rhythm = page[page.index('id="preview"'):page.index('id="questions-title"')]
+    for visual in (film, tour, rhythm):
+        assert _text(visual).count("Illustrative") == 1
+    assert text.count("Illustrative") == 3 and "Illustrated" not in text
+    for gone in ("Operation preview", "time compressed", "Connected from extraction to selling",
+                 "never live character data", "A walkthrough, not an income forecast"):
+        assert gone not in text, gone
+    assert text.count("not an income forecast") + text.count("Not an income forecast") == 1
+
+
 def test_landing_without_a_gate_does_not_claim_invite_only(browser, monkeypatch):
     _gate(monkeypatch, on=False)
     row = re.search(r'<ul class="assurance-row".*?</ul>', browser().get("/").text, re.S).group(0)

@@ -61,7 +61,7 @@ LIVE_FIELDS = {"effort", "max_tier", "max_systems", "max_jumps", "cycle_days", "
 
 def render(request: Request, name: str, page: str, title: str, **ctx) -> HTMLResponse:
     return core_render(request, f"pi/{name}", module_id="pi", page=page, page_title=title,
-                       template_repo=dalshooth.REPO_URL, **ctx)
+                       template_repo=dalshooth.REPO_URL, home_sale_note=selling.HOME_SALE_NOTE, **ctx)
 
 
 def _pid(request: Request) -> int:

@@ -24,15 +24,14 @@ function planUsesExtraction(res) {
 function yieldHeadline(res) {
   if (!planUsesExtraction(res)) {
     const factories = res.totals?.factories || (res.colonies || []).filter(c => c.kind === 'factory').length;
-    return factories ? `<div class="warnbox info">${AC.icon('info')} <b>Factory inputs and restocking</b>
-      Keep inputs stocked. Check input prices and availability, restock timing, working capital,
-      selling markets and transport assumptions.</div>` : '';
+    return factories ? `<li><b>Factory inputs and restocking.</b> Keep inputs stocked. Check input prices and availability,
+      restock timing, working capital, selling markets and transport assumptions.</li>` : '';
   }
   const y = res.yield || {};
   if (y.calibrated || !y.head_yield) return '';
-  return `<div class="warnbox headline">${AC.icon('triangle-alert')} <b>Yield is an estimate</b> (${num(y.head_yield)} P0/h per extractor head)
-    until your extractors run, and ISK scales with it. <span id="yieldband"></span>
-    Build 2–3 colonies and refresh: the plan then calibrates itself from your real extractors.${AC.helpFor(HELP.yield, {glossary: GLOSSARY})}</div>`;
+  return `<li><b>Yield is an estimate</b> (${num(y.head_yield)} P0/h per extractor head) until your extractors run, and ISK scales with it.
+    Build 2–3 colonies and refresh: the plan then calibrates itself from your real extractors.${AC.helpFor(HELP.yield, {glossary: GLOSSARY})}
+    <span id="yieldband"></span></li>`;
 }
 // The 0.5× / 2× range costs two extra solves: worked out only when the pilot asks for it.
 function fillYieldBand(base = {}) {
@@ -208,9 +207,36 @@ function incomeCheckHTML(res) {
   const same = !parts.length && small(c.paid - c.plan);
   return `<p class="muted text-small income-check">Paid out ≈ ${day(c.paid)} from the batches below, ${same ? 'about the same as' : 'against'} the ${day(c.plan)} above${parts.length ? ': ' + parts.join('; ') : ''}.</p>`;
 }
-const HOME_SALE_CAVEAT = 'Unverified regional estimate: confirm an actual buyer’s location, buy-order range and station or structure access in EVE. Being in the same region does not establish a sale at your drop-off. Delivery time, fuel and loss risk are not priced.';
+// Say it once (#368): every caveat behind the numbers is listed once, in the Assumptions strip at the top of
+// the result. The numbers it affects carry a short tag (estTag) that points there instead of repeating it.
+// The home-sale wording comes from the server (selling.HOME_SALE_NOTE), so the exports say the same.
+const HOME_SALE_CAVEAT = (typeof PLAN_DATA === 'object' && PLAN_DATA.home_sale_note) || '';
+const SELF_HAUL_CAVEAT = 'Your own hauling trip is not priced: time, fuel and loss risk are yours.';
+// Plans saved before #368 stored the caveat at the start of each demand row's advice.
+const LEGACY_CAVEAT = /^Unverified regional estimate:.*?are not priced\.\s*/;
 function homeSaleUnverified(res) {
   return (res.selling?.batches || []).some(batch => batch.channel === 'local_buy');
+}
+function estTag(label, title) {
+  return ` <a class="est-tag" href="#plan-assumptions" title="${esc(title)}">${esc(label)}</a>`;
+}
+function assumptionsHTML(res) {
+  const items = [yieldHeadline(res)];
+  if (homeSaleUnverified(res) && HOME_SALE_CAVEAT) items.push(`<li>${esc(HOME_SALE_CAVEAT)}</li>`);
+  if (res.self_haul) items.push(`<li>${esc(SELF_HAUL_CAVEAT)}</li>`);
+  const list = items.filter(Boolean);
+  if (!list.length) return '';
+  return `<section class="warnbox plan-assumptions" id="plan-assumptions" aria-labelledby="plan-assumptions-title">
+    <h6 id="plan-assumptions-title">${AC.icon('info')} Assumptions behind these numbers</h6><ul>${list.join('')}</ul></section>`;
+}
+// One "visit every … · buffer" line for a character whose colonies all share it, instead of one per row.
+function sharedUpkeep(colonies) {
+  const key = c => c.upkeep && c.upkeep.visit_every_days ? `${c.kind === 'miner' ? 'visit' : 'restock'}|${c.upkeep.visit_every_days}|${c.upkeep.capacity_m3}` : '';
+  const first = colonies.length ? key(colonies[0]) : '';
+  return first && colonies.every(c => key(c) === first) ? colonies[0] : null;
+}
+function upkeepLine(c) {
+  return `${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(c.upkeep.visit_every_days, 1)} days · ${m3(c.upkeep.capacity_m3)} buffer`;
 }
 
 // opts.steps (guided setup): step id -> answer name, for "Change <answer>" links on warnings.
@@ -220,14 +246,15 @@ function planHTML(res, opts = {}) {
   PRINT_PLAN = res;
   NEVER = [...(res.never_produce || [])];
   const t = res.totals;
-  let h = `<div class="cards">
-    <div class="card"><div class="v">${isk(t.isk_per_day)}</div><div class="l">${homeSaleUnverified(res) ? "ISK / day, regional estimate; buyer and delivery unverified" : res.self_haul ? "ISK / day, after taxes &amp; fees, before your own trip" : "ISK / day, after taxes, hauling &amp; fees"}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
-    <div class="card"><div class="v">${isk(t.isk_per_week)}</div><div class="l">ISK / week</div></div>
+  const tags = [homeSaleUnverified(res) && estTag('buyer unverified', 'Home-market sale: see Assumptions'),
+    (planUsesExtraction(res) && res.yield && res.yield.head_yield && !res.yield.calibrated) && estTag('est. yield', 'Yield is an estimate: see Assumptions')].filter(Boolean).join('');
+  let h = `<div class="cards plan-cards">
+    <div class="card card-hero"><div class="v">${isk(t.isk_per_day)}<small> ISK / day</small></div><div class="l">${res.self_haul ? 'after taxes &amp; fees, before your own trip' : 'after taxes, hauling &amp; fees'} · ${isk(t.isk_per_week)} / week${tags}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
     <div class="card"><div class="v">${m3(t.m3_per_week)}</div><div class="l">to haul / week</div></div>
-    <div class="card"><div class="v">${t.systems}</div><div class="l">systems · drop-off ${esc(res.hub)}</div></div>
     <div class="card"><div class="v">${t.colonies}/${t.slots_total}</div><div class="l">slots used</div></div>
     <div class="card"><div class="v">${count(t.restarts_per_week)}</div><div class="l">extractor restarts / week</div></div>
-    <div class="card"><div class="v">${t.factories}</div><div class="l">factory planets</div></div>
+    <div class="card"><div class="v">${t.systems}</div><div class="l">system${t.systems === 1 ? '' : 's'} · drop-off ${esc(res.hub)}</div></div>
+    ${t.factories ? `<div class="card"><div class="v">${t.factories}</div><div class="l">factory planets</div></div>` : ''}
     ${t.buy_isk_per_day ? `<div class="card"><div class="v">${isk(t.buy_isk_per_day)}</div><div class="l">inputs bought / day (already subtracted)</div></div>
     <div class="card"><div class="v">${isk(t.capital_isk)}</div><div class="l">ISK tied up in inputs${AC.helpFor(HELP.buy, {glossary: GLOSSARY})}</div></div>` : ''}
   </div>`;
@@ -238,10 +265,10 @@ function planHTML(res, opts = {}) {
     h = `<p class="home-anchor">Based around <strong>${esc(home.system)}</strong> · within ${num(home.max_jumps)} gate jumps of home · ${home.max_systems ? `up to ${num(home.max_systems)} systems` : 'any number of systems'}. Home stays your collection and shipping point.</p>` + h;
   }
   const choice = res.area_choice;
-  if (choice) h = `<p class="muted">Compared ${choice.compared} nearby area${choice.compared === 1 ? '' : 's'}; chose drop-off ${esc(choice.hub)} for ${isk(t.isk_per_day)} ISK/day and about ${num(choice.minutes_per_week / 60, 1)} h/week of upkeep. This is a shortlist comparison using estimates; confirm access and selling locations before building.</p>` + h;
-  if (homeSaleUnverified(res)) h = `<div class="flash warn"><p>${HOME_SALE_CAVEAT}</p></div>` + h;
-  h = yieldHeadline(res) + h;
-  h += AC.planWarningsHTML(res.warnings, opts);
+  if (choice) h = `<p class="muted">Compared ${choice.compared} nearby area${choice.compared === 1 ? '' : 's'} and chose drop-off ${esc(choice.hub)}, about ${num(choice.minutes_per_week / 60, 1)} h/week of upkeep.</p>` + h;
+  h = assumptionsHTML(res) + h;
+  // The Assumptions strip already says the home-sale caveat: the notes box doesn't repeat it.
+  h += AC.planWarningsHTML((res.warnings || []).filter(w => !(w && w.code === 'home_sale_unverified')), opts);
   h += `<div class="toolbar">
     <a href="${EXPORT}/templates.zip${EXPORT_Q}" data-export="templates.zip" role="button">${AC.icon('download')} Templates for this plan (${res.templates_needed.length})</a>
     <a href="${EXPORT}/plan.md${EXPORT_Q}" data-export="plan.md" role="button" class="outline">Export .md</a>
@@ -251,11 +278,14 @@ function planHTML(res, opts = {}) {
       ? `<a href="${EXPORT}/shopping.csv${EXPORT_Q}" data-export="shopping.csv" role="button" class="outline" title="Command centers and starter stock to buy, with where and for how much. The .md export has the full first-build checklist.">${AC.icon('package')} Shopping list .csv</a>` : ''}
   </div>`;
   const fold = !!opts.collapseCharacters;
+  // A fresh plan is all new colonies: the badge only helps when new, kept and rebuilt ones mix.
+  const mixed = new Set(res.colonies.map(c => c.action)).size > 1;
   res.characters.forEach((ch, index) => {
     const mine = res.colonies.filter(c => c.character_id === ch.character_id);
+    const shared = sharedUpkeep(mine);
     const head = `<img src="https://images.evetech.net/characters/${ch.character_id}/portrait?size=64" alt="">
       <strong>${esc(ch.name)}</strong>
-      <span class="muted">${ch.used}/${ch.slots} slots · ${isk(ch.value_per_day)}/day · ${m3(ch.m3_per_week)}/wk</span>`;
+      <span class="muted">${ch.used}/${ch.slots} slots · ${isk(ch.value_per_day)}/day · ${m3(ch.m3_per_week)}/wk${shared ? ' · ' + upkeepLine(shared) : ''}</span>`;
     const route = `${ch.route ? `<span class="muted">${fold ? 'Route' : '· route'} ${ch.route.order.map(esc).join(' → ')} (${ch.route.round_trip_jumps} jumps)</span>` : ''}
       ${ch.route && (WAYPOINT_CHARS || []).some(w => w.character_id === ch.character_id)
         ? `<button class="outline send-route copy" data-character="${ch.character_id}" data-systems='${esc(JSON.stringify(ch.route.order))}'>${AC.icon('send')} Send route to EVE</button>` : ''}`;
@@ -266,7 +296,9 @@ function planHTML(res, opts = {}) {
     const close = fold ? '</details>' : '</div>';
     if (!mine.length) { h += `<p class="muted">Nothing worth placing for this character with the current settings.</p>${close}`; return; }
     const upkeepHelp = AC.helpPartsFor(HELP.upkeep, {glossary: GLOSSARY});
-    h += `${upkeepHelp.answer}<div class="scroll"><table><thead><tr><th>Planet</th><th>Template to place${upkeepHelp.button}</th><th>Makes / day</th><th>Needs / day</th><th>Value / day</th><th></th></tr></thead><tbody>`;
+    const needs = mine.some(c => Object.keys(c.in_per_day || {}).length);
+    h += `${upkeepHelp.answer}<p class="muted text-xs template-credit">Templates by ${AC.externalLink(TEMPLATE_REPO, 'DalShooth')}: each name links to its template.</p>
+      <div class="scroll"><table><thead><tr><th>Planet</th><th>Template to place${upkeepHelp.button}</th><th>Makes / day</th>${needs ? '<th>Needs / day</th>' : ''}<th>Value / day</th>${mixed ? '<th></th>' : ''}</tr></thead><tbody>`;
     for (const c of mine) {
       const outs = Object.entries(c.out_per_day).map(([k, v]) => `<span>${AC.eveImg(k)}${num(v)} ${esc(k)}</span>`).join(', ');
       const bought = c.bought_per_day || {};
@@ -275,15 +307,14 @@ function planHTML(res, opts = {}) {
       h += `<tr>
         <td><div class="cellimg">${AC.planetImg(c.planet_type, 28)}<div>${esc(c.planet)}<br><span class="muted">${esc(c.planet_type)} · sec ${c.security}</span>${richnessToggleHTML(c)}</div></div></td>
         <td><div class="cellimg">${AC.structureImg(c.kind === 'miner' ? 'miner' : (c.tier === 4 ? 'factory_p4' : 'factory'), 24)}<div>${AC.externalLink(c.template_url, c.template, {cls: `kind-${c.kind}`})}
-            <br><span class="muted">${AC.externalLink(c.template_url || TEMPLATE_REPO, 'Template by DalShooth')}</span>
             ${c.p0.length ? `<br><span class="muted">extract ${c.p0.map(esc).join(', ')}</span>` : ''}
             ${c.utilisation < 0.99 ? `<br><span class="muted">runs at ${Math.round(c.utilisation*100)}% (limited by inputs)</span>` : ''}
-            ${c.upkeep && c.upkeep.visit_every_days ? `<br><span class="muted">${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(c.upkeep.visit_every_days, 1)} days · ${m3(c.upkeep.capacity_m3)} buffer</span>` : ''}
+            ${!shared && c.upkeep && c.upkeep.visit_every_days ? `<br><span class="muted">${upkeepLine(c)}</span>` : ''}
             ${colonyNotesHTML(c)}</div></div></td>
         <td><span class="itemlist">${outs}</span> <span class="muted">P${c.tier}</span></td>
-        <td class="muted">${ins || '-'}</td>
+        ${needs ? `<td class="muted">${ins || '-'}</td>` : ''}
         <td>${colonyValueHTML(c)}</td>
-        <td><span class="act ${c.action}">${c.action}</span></td></tr>`;
+        ${mixed ? `<td><span class="act ${c.action}">${c.action}</span></td>` : ''}</tr>`;
     }
     h += `</tbody></table></div>${close}`;
   });
@@ -303,7 +334,6 @@ function renderSelling(res) {
   const sp = res.selling; if (!sp) return '';
   const L = res.channel_labels || {};
   let h = `<h5 class="selling-heading">How you get paid <span class="muted">· every ${sp.every_days} days from ${esc(sp.dropoff)} · ≈ ${isk(sp.net_per_cycle)} per batch</span>${AC.helpFor(HELP.courier, {glossary: GLOSSARY})}</h5>`;
-  if (homeSaleUnverified(res)) h += `<p class="warn">${HOME_SALE_CAVEAT}</p>`;
   h += incomeCheckHTML(res);
   const tx = res.taxes || {};
   h += `<p class="muted text-small">` + (res.seller
@@ -316,9 +346,9 @@ function renderSelling(res) {
     const label = regional ? 'Home-market estimate (buyer unverified)' : b.label;
     const speed = regional ? 'verify buyer first' : b.speed;
     h += `<div class="who ${b.hold ? 'held-batch' : ''}"><div class="h"><strong>${esc(label)}</strong>
-      <span class="muted">${esc(speed)} · ${m3(b.m3)} · ${b.hold ? 'hold' : '≈ ' + isk(b.net) + ' net'}${!b.hold && b.quoted_net !== undefined ? ` (${isk(b.quoted_net)} at quoted prices)` : ''}</span></div>
+      <span class="muted">${esc(speed)} · ${m3(b.m3)} · ${b.hold ? 'hold' : '≈ ' + isk(b.net) + ' net'}${!b.hold && b.quoted_net !== undefined ? ` (${isk(b.quoted_net)} at quoted prices)` : ''}</span>${regional ? estTag('buyer unverified', 'Home-market sale: see Assumptions') : ''}</div>
       <div class="muted itemlist">${items}</div>`;
-    if (regional || b.note) h += `<div class="warnbox">${esc(regional ? HOME_SALE_CAVEAT : b.note)}</div>`;
+    if (!regional && b.note) h += `<div class="warnbox">${esc(b.note)}</div>`;
     h += sellOrdersHTML(b);
     if (b.contract && b.contract.type === 'Courier')
       h += `<div class="muted contract-note">Contract: Courier · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
@@ -342,6 +372,24 @@ function renderSelling(res) {
 // Can the output actually be sold there? Visible buyers, recent trades and real proceeds per product.
 const DEMAND_STATUS = {ok: ['ok', 'Enough buyers'], thin: ['warn', 'Thin market'], short: ['bad', 'Not enough buyers'],
                        slow: ['warn', 'Slow to sell'], unknown: ['muted', 'Little evidence']};
+// Small figures for the demand table (#369): a share bar, a day-count strip and price levels walked.
+// Drawn as SVG: sizes are attributes, because the page's CSP blocks inline style attributes.
+function meterHTML(fraction, tone, title) {
+  const w = Math.max(2, Math.min(100, fraction * 100));
+  return `<svg class="meter ${tone}" viewBox="0 0 100 6" preserveAspectRatio="none" role="img" aria-label="${esc(title)}"><title>${esc(title)}</title>` +
+    `<rect class="track" width="100" height="6"/><rect class="fill" width="${w.toFixed(1)}" height="6"/></svg>`;
+}
+function segmentsHTML(days, window, n = 10) {
+  const on = window ? Math.round(days / window * n) : 0;
+  return `<span class="segments" aria-hidden="true">${Array.from({length: n}, (_, i) => `<i${i < on ? ' class="on"' : ''}></i>`).join('')}</span>`;
+}
+function levelsHTML(levels) {
+  if (!(levels > 1)) return '';
+  const k = Math.min(levels, 5);
+  const bars = Array.from({length: k}, (_, i) => { const h = 12 - i * (7 / k); return `<rect x="${i * 4}" y="${(12 - h).toFixed(1)}" width="3" height="${h.toFixed(1)}"/>`; }).join('');
+  return ` <svg class="levels" viewBox="0 0 ${k * 4 - 1} 12" width="${k * 4 - 1}" height="12" role="img" aria-label="${levels} price levels">` +
+    `<title>Selling the whole batch walks ${levels} price levels down the order book</title>${bars}</svg>`;
+}
 function renderDemand(d) {
   if (!d || !d.rows || !d.rows.length) return '';
   const lo = Math.round(d.capture[0] * 100), hi = Math.round(d.capture[1] * 100);
@@ -358,15 +406,24 @@ function renderDemand(d) {
          dropped.map(r => `<li>Dropped ${esc(r.item)}${r.reason ? `: ${esc(r.reason)}` : ''}.</li>`).join('') +
          `</ul><p class="muted">"Counted at" is what one batch really earns per shipping cycle: what the visible buyers pay, or the share of slow sell orders that sells in time. The batch totals above use these values.</p></details>`;
   }
-  h += `<div class="scroll"><table class="demand"><thead><tr><th>Product</th><th>Sold via</th><th>Output / day</th><th>Per batch</th>
-    <th>Visible buyers</th><th>Traded / day</th><th>Selling the batch</th><th>Assessment</th></tr></thead><tbody>`;
+  h += `<div class="scroll"><table class="demand demand-charts"><thead><tr><th>Product</th><th>Per batch</th>
+    <th>Your share of daily trade</th><th>Trading days</th><th>Selling the batch</th><th>Status</th></tr></thead><tbody>`;
   for (const r of d.rows) {
     const regional = r.location_unverified || r.channel === 'local_buy' || r.market === 'home';
     const [cls, label] = regional ? ['warn', 'Buyer location unverified'] : r.book_missing ? ['muted', 'Not checked'] : DEMAND_STATUS[r.status] || DEMAND_STATUS.unknown;
+    const advice = String(r.advice || '').replace(LEGACY_CAVEAT, '');
     const hs = r.history;
-    const traded = hs && hs.days
-      ? `${num(hs.avg_volume)}<br><span class="muted">${hs.days}/${hs.window} days with trades${Number.isFinite(r.volume_share) ? ` · plan = ${AC.pct(r.volume_share * 100, 0)}` : ''}</span>`
+    // Share of what the market trades a day: a bar, so "buyers may not refill" is visible at a glance.
+    const share = Number.isFinite(r.volume_share) ? r.volume_share : null;
+    const shareCell = hs && hs.days
+      ? `${share != null ? meterHTML(share, share > 0.5 ? 'bad' : share > 0.25 ? 'warn' : 'ok',
+          `Plan output ${num(r.per_day)}/day against ${num(hs.avg_volume)} traded/day`) : ''}
+        <span class="muted text-xs">${num(r.per_day)} of ${num(hs.avg_volume)} / day${share != null ? ` · plan = ${AC.pct(share * 100, 0)}` : ''}</span>`
       : '<span class="muted">no history</span>';
+    // How many days of the window had any trade: a row of segments, filled in proportion (not which days).
+    const daysCell = hs && hs.days
+      ? `${segmentsHTML(hs.days, hs.window)}<span class="muted text-xs">${hs.days}/${hs.window} days with trades</span>`
+      : '<span class="muted">–</span>';
     let sale = '<span class="muted">Buyback</span>';
     if (r.book_missing) {
       sale = '<span class="muted">order book not loaded</span>';
@@ -374,18 +431,18 @@ function renderDemand(d) {
       sale = '<span class="bad">only minimum-volume buy orders</span>';
     } else if (r.immediate) {
       const im = r.immediate;
-      sale = !im.filled ? '<span class="bad">no visible buyers</span>' : `≈ ${num(im.avg_net, 2)} net / unit<br><span class="muted">${im.short ? `fills ${num(im.filled)} of ${num(r.qty)}` : `fills all`} · ${im.levels} price level${im.levels === 1 ? '' : 's'}${im.avg_net < im.quoted_net ? ` · quoted ${num(im.quoted_net, 2)}` : ''}</span>`;
+      sale = !im.filled ? '<span class="bad">no visible buyers</span>'
+        : `≈ ${num(im.avg_net, 2)} net / unit${levelsHTML(im.levels)}<br><span class="muted text-xs">${im.short ? `fills ${num(im.filled)} of ${num(r.qty)}` : 'fills all'}` +
+          `${im.avg_net < im.quoted_net ? ` · quoted ${num(im.quoted_net, 2)}` : ''}${r.side !== 'sell' && !r.book_missing ? ` · ${num(r.visible_units)} visible` : ''}</span>`;
     } else if (r.side === 'sell') {
       sale = r.horizon_days ? `est. ${num(r.horizon_days[0], 1)}–${num(r.horizon_days[1], 1)} days` : '<span class="muted">no estimate</span>';
-      if (Number.isFinite(r.price_uncertainty_pct)) sale += `<br><span class="muted">price moved ±${AC.pct(r.price_uncertainty_pct)}</span>`;
+      if (Number.isFinite(r.price_uncertainty_pct)) sale += `<br><span class="muted text-xs">price moved ±${AC.pct(r.price_uncertainty_pct)}</span>`;
     }
-    if (regional) sale = `<span class="warn">Conditional regional-book estimate</span><br>${sale}`;
-    h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td>
-      <td>${esc(r.market_label)}${r.hold ? '<br><span class="muted">held for a later batch</span>' : ''}</td>
-      <td>${num(r.per_day)}</td><td>${num(r.qty)}</td>
-      <td>${r.side === 'sell' ? '<span class="muted">n/a (sell orders)</span>' : r.book_missing ? '<span class="muted">not loaded</span>' : `${num(r.visible_units)}<br><span class="muted">${r.visible_levels} price level${r.visible_levels === 1 ? '' : 's'}</span>`}</td>
-      <td>${traded}</td><td>${sale}</td>
-      <td><span class="${cls}">${esc(label)}</span>${r.advice ? `<br><span class="muted text-xs">${esc(r.advice)}</span>` : ''}</td></tr>`;
+    const status = regional ? estTag(label, 'Home-market sale: see Assumptions') : `<span class="status-pill ${cls}">${esc(label)}</span>`;
+    h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span>
+        <br><span class="muted text-xs">${esc(regional ? String(r.market_label || '').replace(/\s*\(.*\)$/, '') : r.market_label)}${r.hold ? ' · held for a later batch' : ''}</span></td>
+      <td>${num(r.qty)}</td><td class="demand-viz">${shareCell}</td><td class="demand-viz">${daysCell}</td><td>${sale}</td>
+      <td>${status}${advice ? `<details class="demand-why"><summary class="muted text-xs">Why</summary><p class="muted text-xs">${esc(advice)}</p></details>` : ''}</td></tr>`;
   }
   return h + `</tbody></table></div>`;
 }

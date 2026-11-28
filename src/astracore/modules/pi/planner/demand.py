@@ -259,8 +259,8 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                                       "between hubs, or list sell orders and accept a slower sale.")
                 warnings.append(f"{name}: {row['advice']}")
             if c == "local_buy":
+                # The caveat itself is shown once per page (the plan's Assumptions); the row only carries the flag.
                 row["location_unverified"] = True
-                row["advice"] = selling.HOME_SALE_NOTE + (" " + row["advice"] if row["advice"] else "")
             rows.append(row)
     rows.sort(key=lambda r: ("ok", "unknown", "slow", "thin", "short").index(r["status"]), reverse=True)
     covered = [r["history"]["days"] for r in rows if r.get("history")]

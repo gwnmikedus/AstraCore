@@ -26,7 +26,8 @@ def test_regional_sale_keeps_value_but_never_claims_instant_execution(pi):
     row, = assessment['rows']
     assert row['location_unverified']
     assert row['immediate']['filled'] == 70
-    assert 'confirm an actual buyer' in row['advice']
+    # Say it once (#368): the row carries the flag; the caveat itself is shown once per page and per export.
+    assert 'confirm an actual buyer' not in row['advice']
 
 
 def test_legacy_and_mixed_results_flag_any_regional_batch():

@@ -112,7 +112,7 @@ function wizard(events) {
     results: {}, complete: {}, picks: {}, SELL_COVERAGE: {}, API: '/pi/api', AbortController, JSON, Object,
     setTimeout: callback => timers.push(callback), clearTimeout: id => { if (id) timers[id - 1] = null; },
     $: () => ({innerHTML: '', textContent: '', set onclick(f) {}}),
-    needsOwnTrip: () => false, setHint: text => hints.push(text),
+    needsOwnTrip: () => false, setHint: text => hints.push(text), compareBase: () => ({...context.st}),
     recommend: () => 3,
     paint: step => painted.push(JSON.stringify(Object.keys(context.results[step.id] || {})) + (context.complete[step.id] ? ' done' : '')),
     nextIndex(index) { return index + 1; },

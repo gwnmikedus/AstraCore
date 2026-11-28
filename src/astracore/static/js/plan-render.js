@@ -42,6 +42,13 @@ document.addEventListener('click', async e => {
   b.innerHTML = r.ok ? `Sent ${r.sent} waypoints to ${esc(r.character)}` : esc(r.error || 'Failed');
   setTimeout(() => { b.innerHTML = t; b.disabled = false; }, 4000);
 });
+// Folded character cards (guided result) print open, and fold back afterwards.
+window.addEventListener('beforeprint', () => document.querySelectorAll('details.who-fold:not([open])').forEach(d => {
+  d.open = true; d.dataset.printOpened = '1';
+}));
+window.addEventListener('afterprint', () => document.querySelectorAll('details.who-fold[data-print-opened]').forEach(d => {
+  d.open = false; delete d.dataset.printOpened;
+}));
 // "Print build checklist" prints the plan shown last, as one compact table per character.
 let PRINT_PLAN = null;
 document.addEventListener('click', e => {
@@ -65,6 +72,15 @@ document.addEventListener('change', async e => {
   if (r && r.ok) { if (typeof onRichnessSaved === 'function') onRichnessSaved(); return; }
   picks.forEach(p => { p.disabled = false; });
   pick.insertAdjacentHTML('afterend', `<span class="bad text-xs">${esc((r && r.error) || 'Could not save.')}</span>`);
+});
+// The compact richness button (richnessToggleHTML) turns into the scan picker when opened.
+document.addEventListener('click', e => {
+  const b = e.target.closest('button[data-richness-open]'); if (!b) return;
+  b.insertAdjacentHTML('afterend', richnessHTML({planet_id: +b.dataset.richnessOpen, planet: b.dataset.planet,
+    richness: +b.dataset.richness, richness_source: b.dataset.source}));
+  const pick = b.nextElementSibling;
+  b.remove();
+  if (pick) pick.focus();
 });
 // A colony's value cell: its ISK/day, and which factories it supplies. A feeder whose own market value
 // is 0 or meaningless says its value is counted at the factory, never a bare 0.
@@ -120,6 +136,23 @@ function richnessHTML(c, labels = RICHNESS) {
   return `<select class="rich-pick" data-richness-planet="${+c.planet_id}" aria-label="Richness of ${esc(c.planet)} as scanned in game"
     title="Saved right away: it is what you saw in game, not a planner setting."><option value=""${src === 'scan' ? '' : ' selected'}>${esc(base)}</option><optgroup label="Scanned in game">${opts}${own}</optgroup></select>`;
 }
+// The same on the result as one short button ("Not scanned: 1.22×"): the picker with every scan label is built
+// only when the pilot opens it, so a long plan doesn't repeat the full list on every planet row.
+function richnessLabel(c, labels = RICHNESS) {
+  const src = c.richness_source || 'estimate', r = +c.richness;
+  if (src === 'extractors') return `Your extractors: ${num(r, 2)}×`;
+  if (src === 'scan') {
+    const hit = labels.find(([, v]) => Math.abs(v - r) < 1e-6);
+    return hit ? `Scanned: ${hit[0]} (${hit[1]}×)` : `Scanned: ${num(r, 2)}×`;
+  }
+  return `Not scanned: ${num(r, 2)}×`;
+}
+function richnessToggleHTML(c, labels = RICHNESS) {
+  if (!c.planet_id || !labels.length) return '';
+  return `<button type="button" class="rich-toggle outline secondary" data-richness-open="${+c.planet_id}"
+    data-planet="${esc(c.planet)}" data-richness="${+c.richness}" data-source="${esc(c.richness_source || 'estimate')}"
+    aria-label="Richness of ${esc(c.planet)}: ${esc(richnessLabel(c, labels))}. Set what the in-game scan showed">${esc(richnessLabel(c, labels))}</button>`;
+}
 // "Never produce": a checkbox per product this plan makes, plus the ones already left out (ticked).
 function neverProduceHTML(res) {
   const never = res.never_produce || [];
@@ -164,6 +197,7 @@ function incomeCheckHTML(res) {
   return `<p class="muted text-small income-check">Paid out ≈ ${day(c.paid)} from the batches below, ${same ? 'about the same as' : 'against'} the ${day(c.plan)} above${parts.length ? ': ' + parts.join('; ') : ''}.</p>`;
 }
 // opts.steps (guided setup): step id -> answer name, for "Change <answer>" links on warnings.
+// opts.collapseCharacters (guided setup): each character's card is a disclosure, the first one open.
 function planHTML(res, opts = {}) {
   if (res.error) return `<p class="bad">${esc(res.error)}</p>` + AC.planWarningsHTML(res.warnings, opts);
   PRINT_PLAN = res;
@@ -192,17 +226,21 @@ function planHTML(res, opts = {}) {
     ${res.colonies.some(c => c.action === 'new' || c.action === 'rebuild')
       ? `<a href="${EXPORT}/shopping.csv${EXPORT_Q}" data-export="shopping.csv" role="button" class="outline" title="Command centers and starter stock to buy, with where and for how much. The .md export has the full first-build checklist.">${AC.icon('package')} Shopping list .csv</a>` : ''}
   </div>`;
-  for (const ch of res.characters) {
+  const fold = !!opts.collapseCharacters;
+  res.characters.forEach((ch, index) => {
     const mine = res.colonies.filter(c => c.character_id === ch.character_id);
-    h += `<div class="who"><div class="h">
-      <img src="https://images.evetech.net/characters/${ch.character_id}/portrait?size=64" alt="">
+    const head = `<img src="https://images.evetech.net/characters/${ch.character_id}/portrait?size=64" alt="">
       <strong>${esc(ch.name)}</strong>
-      <span class="muted">${ch.used}/${ch.slots} slots · ${isk(ch.value_per_day)}/day · ${m3(ch.m3_per_week)}/wk</span>
-      ${ch.route ? `<span class="muted">· route ${ch.route.order.map(esc).join(' → ')} (${ch.route.round_trip_jumps} jumps)</span>` : ''}
+      <span class="muted">${ch.used}/${ch.slots} slots · ${isk(ch.value_per_day)}/day · ${m3(ch.m3_per_week)}/wk</span>`;
+    const route = `${ch.route ? `<span class="muted">${fold ? 'Route' : '· route'} ${ch.route.order.map(esc).join(' → ')} (${ch.route.round_trip_jumps} jumps)</span>` : ''}
       ${ch.route && (WAYPOINT_CHARS || []).some(w => w.character_id === ch.character_id)
-        ? `<button class="outline send-route copy" data-character="${ch.character_id}" data-systems='${esc(JSON.stringify(ch.route.order))}'>${AC.icon('send')} Send route to EVE</button>` : ''}
-    </div>`;
-    if (!mine.length) { h += `<p class="muted">Nothing worth placing for this character with the current settings.</p></div>`; continue; }
+        ? `<button class="outline send-route copy" data-character="${ch.character_id}" data-systems='${esc(JSON.stringify(ch.route.order))}'>${AC.icon('send')} Send route to EVE</button>` : ''}`;
+    // Folded: the summary carries the name and figures; the route and its button sit inside (no buttons in a summary).
+    h += fold
+      ? `<details class="who who-fold"${index === 0 ? ' open' : ''}><summary class="h">${head}</summary>${route.trim() ? `<div class="h who-route">${route}</div>` : ''}`
+      : `<div class="who"><div class="h">${head}${route}</div>`;
+    const close = fold ? '</details>' : '</div>';
+    if (!mine.length) { h += `<p class="muted">Nothing worth placing for this character with the current settings.</p>${close}`; return; }
     const upkeepHelp = AC.helpPartsFor(HELP.upkeep, {glossary: GLOSSARY});
     h += `${upkeepHelp.answer}<div class="scroll"><table><thead><tr><th>Planet</th><th>Template to place${upkeepHelp.button}</th><th>Makes / day</th><th>Needs / day</th><th>Value / day</th><th></th></tr></thead><tbody>`;
     for (const c of mine) {
@@ -211,7 +249,7 @@ function planHTML(res, opts = {}) {
       const ins = Object.entries(c.in_per_day).map(([k, v]) => `<span>${AC.eveImg(k, 16)}${num(v)} ${esc(k)}${bought[k]
         ? ` <span class="muted">(${bought[k] >= v - 0.5 ? 'bought' : num(bought[k]) + ' bought'})</span>` : ''}</span>`).join('<br>');
       h += `<tr>
-        <td><div class="cellimg">${AC.planetImg(c.planet_type, 28)}<div>${esc(c.planet)}<br><span class="muted">${esc(c.planet_type)} · sec ${c.security}</span>${richnessHTML(c)}</div></div></td>
+        <td><div class="cellimg">${AC.planetImg(c.planet_type, 28)}<div>${esc(c.planet)}<br><span class="muted">${esc(c.planet_type)} · sec ${c.security}</span>${richnessToggleHTML(c)}</div></div></td>
         <td><div class="cellimg">${AC.structureImg(c.kind === 'miner' ? 'miner' : (c.tier === 4 ? 'factory_p4' : 'factory'), 24)}<div>${AC.externalLink(c.template_url, c.template, {cls: `kind-${c.kind}`})}
             <br><span class="muted">${AC.externalLink(c.template_url || TEMPLATE_REPO, 'Template by DalShooth')}</span>
             ${c.p0.length ? `<br><span class="muted">extract ${c.p0.map(esc).join(', ')}</span>` : ''}
@@ -223,8 +261,8 @@ function planHTML(res, opts = {}) {
         <td>${colonyValueHTML(c)}</td>
         <td><span class="act ${c.action}">${c.action}</span></td></tr>`;
     }
-    h += `</tbody></table></div></div>`;
-  }
+    h += `</tbody></table></div>${close}`;
+  });
   h += neverProduceHTML(res);
   h += boughtHTML(res);
   h += transfersHTML(res.transfers);

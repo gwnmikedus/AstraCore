@@ -3,6 +3,7 @@
 {% from "_help.html" import help_toggle %}
 {% block head %}
 <link rel="stylesheet" href="{{ asset('css/money-slider.css') }}">
+<link rel="stylesheet" href="{{ asset('css/plan.css') }}">
 <script src="{{ asset('js/money-slider.js') }}"></script>
 <script src="{{ asset('js/plan-compare.js') }}"></script>
 <script src="{{ asset('js/plan-warnings.js') }}"></script>
@@ -27,8 +28,9 @@
 
 {% include "pi/_characters_panel.html" %}
 
-<div class="guide-progress"><span id="progress-label">Your setup</span><span id="step-name" class="step-name"></span><span id="save-status" role="status">Answers save as you continue</span></div>
+<div class="guide-progress"><span id="progress-label">Your setup</span><span id="step-name" class="step-name"></span><span class="save-line"><span class="save-label">Answers save as you continue</span> <span id="save-status" class="save-badge" role="status"></span></span></div>
 <ol class="track" id="track"></ol>
+<p class="track-reason" id="track-reason" aria-live="polite"></p>
 <div id="wizard-status" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
 <section class="q" id="q" aria-labelledby="question-title"></section>
 <noscript><div class="flash warn">The guided planner needs JavaScript. Enable it and reload to compare setups.</div></noscript>
@@ -45,5 +47,6 @@
   'richness_labels': richness_labels or [], 'template_repo': template_repo,
 }|tojson }}</script>
 <script src="{{ asset('js/plan-render.js') }}"></script>
+<script src="{{ asset('js/guide-flow.js') }}"></script>
 <script src="{{ asset('js/guide.js') }}"></script>
 {% endblock %}

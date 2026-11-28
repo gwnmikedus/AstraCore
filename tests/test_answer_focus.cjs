@@ -30,7 +30,7 @@ function fixture() {
   const option = {id: 1, label: 'Example answer', patch: {cycle_days: 7}};
   const context = {$, answerDetailsOpen: new Set(), results: {area: {1: result}, sell: {1: result}},
     complete: {area: true, sell: true}, picks: {area: 1, sell: 1}, saving: false, st: {selected_constellations: [1]},
-    routineOnly: () => false, recommend: () => 1, needsOwnTrip: () => false,
+    routineOnly: () => false, recommend: () => 1, needsOwnTrip: () => false, setNext() {}, nextReason: () => '',
     value: () => 100, optOf: () => option, minutesPerWeek: () => 10,
     isk: value => String(value), duration: value => String(value), count: value => String(value),
     m3: value => String(value), esc: String, HELP: {}, GLOSSARY: '/pi/glossary',

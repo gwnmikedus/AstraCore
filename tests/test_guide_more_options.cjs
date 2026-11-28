@@ -11,7 +11,7 @@ function fixture(settings = {}) {
     if (!nodes.has(id)) nodes.set(id, {style: {setProperty(key, value) { this[key] = value; }}});
     return nodes.get(id);
   };
-  const context = {S: {guide_step: 0, answered: [], effort: 50, per_planet: 2, cross_character: true,
+  const context = {FLOW: require('../src/astracore/static/js/guide-flow.js'), S: {guide_step: 0, answered: [], effort: 50, per_planet: 2, cross_character: true,
     ship_every_days: 21, hour_isk: -1, ...settings}, SELLER: {}, HOME_MARKET: 'Home', API: '/pi/api', PLANNABLE: 1,
     Promise, window: {}, document: {querySelectorAll: () => []}, $,
     go(index) { visits.push(index); }, setHint() {},
@@ -51,15 +51,15 @@ test('six main questions retain the original indices and skip the optional stops
 });
 
 test('optional questions preserve their originating main progress without changing saved answers', async () => {
-  for (const [origin, optional, expected] of [[3, 5, 46], [7, 6, 76.667], [9, 8, 92]]) {
+  for (const [origin, optional, expected] of [[3, 5, 0.5], [7, 6, 0.8333], [9, 8, 1]]) {
     const {context, run, state, $} = fixture({guide_step: origin, answered: [...MAIN_IDS, 'share', 'chain', 'batch']});
     context.go = index => run(`cur = ${index}`);
     const before = state();
     run('drawTrack()');
-    const progress = $('track').style['--progress'];
+    const progress = $('track').style['--progress-scale'];
     await run(`navigate(${optional})`);
     run('drawTrack()');
-    assert.equal($('track').style['--progress'], progress);
+    assert.equal($('track').style['--progress-scale'], progress);
     assert.ok(Math.abs(parseFloat(progress) - expected) < 0.001);
     assert.deepEqual(state().st, before.st);
     assert.deepEqual(state().saved, before.saved);
@@ -72,7 +72,7 @@ test('reloading a saved optional question keeps progress at its main return posi
     const {run, $, state} = fixture({guide_step: index, answered: BEFORE_SELL});
     const before = state();
     run('drawTrack()');
-    assert.ok(Math.abs(parseFloat($('track').style['--progress']) - 76.667) < 0.001);
+    assert.ok(Math.abs(parseFloat($('track').style['--progress-scale']) - 0.8333) < 0.001);
     assert.deepEqual(state(), before);
   }
 });

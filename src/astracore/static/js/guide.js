@@ -222,9 +222,11 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 // Buying: ISK tied up isn't a daily cost, so the suggestion is the smallest stake that earns at least
 // BUY_ENOUGH of the best answer, not simply the biggest budget.
 const BUY_ENOUGH = 0.9;
+const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul);
+const SELF_HAUL_NOTE = 'Self-haul estimates exclude your journey time, fuel and loss risk. The weekly figure covers colony upkeep only; compare the extra trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
-  const ok = byEffort(step, res);           // least time first: ties go to the easier answer
+  const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
   if (!ok.length) return null;
   if (step.id === 'buy') {
     const tied = o => res[o.id].totals.capital_isk || 0;
@@ -675,7 +677,7 @@ function paint(step) {
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
     const primary = [
-      [AC.icon('clock') + 'Your time / week' + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
+      [AC.icon('clock') + (r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
     ];
     const rows = [
       [AC.icon('truck') + 'Haul / week', m3(t.m3_per_week)],
@@ -702,7 +704,7 @@ function paint(step) {
         <div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>
       </details>
-      ${iskHelp.answer}${timeHelp.answer}
+      ${iskHelp.answer}${timeHelp.answer}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
       ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`;
     const barWidth = Math.max(3, v / top * 100);
     el.querySelector('.bar i').style.width = `${Number.isFinite(barWidth) ? barWidth : 3}%`;
@@ -741,8 +743,11 @@ function samePlanHTML(step, o, r, res) {
 }
 
 function advice(step, rec, pick) {
-  const res = results[step.id]; if (!res || rec == null) return '';
-  const ok = byEffort(step, res);
+  const res = results[step.id]; if (!res) return '';
+  if ((pick != null && res[pick]?.self_haul) || (rec == null && byEffort(step, res).some(o => res[o.id].self_haul)))
+    return `<div class="advice"><p>${SELF_HAUL_NOTE}</p></div>`;
+  if (rec == null) return '';
+  const ok = recommendationOptions(step, res);
   if (ok.length > 1 && ok.slice(1).every(o => !diffs(step, ok[0], o).matters))
     return `<div class="advice"><p>These answers make no real difference for your characters. Pick whichever you like.</p></div>`;
   const r = optOf(step, rec);

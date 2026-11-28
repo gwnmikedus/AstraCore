@@ -55,7 +55,7 @@ LIVE_FIELDS = {"effort", "max_tier", "max_systems", "max_jumps", "cycle_days", "
                "cross_character", "cross_character_set", "hub_system", "product_blacklist", "use_buyback", "use_jita",
                "use_amarr", "use_local", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
                "buy_inputs", "input_budget_isk",
-               "answered", "selected_constellations", "extra_area"}
+               "answered", "selected_constellations", "extra_area", "auto_area"}
 
 
 def render(request: Request, name: str, page: str, title: str, **ctx) -> HTMLResponse:
@@ -166,6 +166,7 @@ async def area_page(request: Request):
     measured = _measured_richness(chars, area, s)
     return render(request, "space.html", "area", "Area", area=area, groups=groups, s=s,
                   sources=area.get("sources", {}), selected=s.selected_constellations,
+                  added_constellations=space_mod.added_constellations(area, s.extra_area.split(",")),
                   sel_systems=sorted(v["name"] for v in sel_systems.values()),
                   courier_hubs=carrier.courier_origins(),
                   scan_systems=[v for v in scan_systems if v["planets"]], richness_labels=RICHNESS_LABELS,
@@ -244,10 +245,16 @@ async def area_save(request: Request):
     new_extra = form.get("extra_area", "").strip()[:TEXT_LIMITS["extra_area"]]
     extra_changed = new_extra != s.extra_area
     refresh = bool(form.get("refresh"))
-    if not chosen and not (extra_changed or refresh):
+    if not chosen and not (extra_changed or refresh or form.get("select_added")):
         # never save an empty selection: it would quietly turn back into the default on the next visit
         return redirect(AREA_URL, "Select at least one constellation. Nothing was changed.", "warn")
+    if form.get("select_added"):
+        s.extra_area = new_extra
+        area = await service.load_space(service.planning_characters(pid), s)
+        if area:
+            chosen = sorted(set(chosen) | set(space_mod.added_constellations(area, new_extra.split(","))))
     if chosen:
+        s.auto_area = False
         s.selected_constellations = chosen
     s.hub_system = form.get("hub_system", "")[:100]
     s.extra_area = new_extra
@@ -265,6 +272,8 @@ async def area_save(request: Request):
         msg = ("Reloaded from ESI and saved your selection." if refresh else
                "Added places are listed below: tick the constellations you want, then Save and plan.")
         return redirect(AREA_URL, msg)
+    if form.get("select_added"):
+        return redirect(AREA_URL, "Added space selected. Review it below, then Save and plan.")
     return redirect(form.get("next") or "/pi/plan")
 
 
@@ -283,6 +292,7 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
     area = await service.load_space(chars, s) if chars else None
     if not area:
         return JSONResponse({"constellations": [], "selected": [], "systems": [],
+                             "matches": [], "added_constellations": [],
                              "selling_coverage": selling.coverage("", None)})
     groups = space_mod.grouped(area, chars, store.planet_overrides(pid))
     selected = (s.selected_constellations if selected_constellations is not None
@@ -296,6 +306,8 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
     hub = optimizer.resolve_hub(area, s, systems, store.planet_overrides(pid)) if systems else None
     return JSONResponse({"constellations": cons, "selected": selected, "systems": names,
                          "hub_system": s.hub_system, "courier_hubs": carrier.courier_origins(),
+                         "matches": area.get("matches", []),
+                         "added_constellations": space_mod.added_constellations(area, s.extra_area.split(",")),
                          "selling_coverage": selling.coverage(hub["name"] if hub else "", area)})
 
 
@@ -362,6 +374,15 @@ def _apply(s: Settings, body: dict) -> Settings:
     return s
 
 
+def _empty_plan_error() -> dict:
+    return {"error": store.EMPTY_PLAN_MESSAGE, "empty_plan": True, "error_steps": ["goal", "area", "tier", "buy"]}
+
+
+def _check_plan_colonies(result: dict) -> None:
+    if "error" not in result and not result.get("colonies"):
+        result.update(_empty_plan_error())
+
+
 @router.post("/api/suggest")
 async def api_suggest(request: Request):
     pid = _pid(request)
@@ -380,6 +401,7 @@ async def api_suggest(request: Request):
         return busy_response()
     except Superseded:
         return superseded_response()
+    _check_plan_colonies(res)
     res["weights"] = time_weights(s)
     if "error" not in res:
         res["facts"] = compare.plan_facts(res, s)
@@ -418,6 +440,8 @@ async def _advanced_result(request: Request, apply: bool):
             if before != _result_stamp(pid) or baseline != store.plan_settings(store.load_settings(pid)):
                 return JSONResponse({"error": "Your planning data or answers changed. Recalculate your preview.",
                                      "stale": True}, status_code=409)
+            if apply:
+                _check_plan_colonies(res)
             if "error" not in res and apply:
                 # Navigation may have changed during the solve; retain its newest values.
                 current = store.load_settings(pid)
@@ -466,7 +490,7 @@ def _whatif_settings(base: Settings, opt: dict) -> Settings:
     return ss
 
 
-async def _whatif_card(pid: int, base: Settings, opt: dict) -> dict:
+async def _whatif_card(pid: int, base: Settings, opt: dict, progress=None) -> dict:
     """One answer card. The full plan is cached (shared with the plan result), the card shows its summary."""
     ss = _whatif_settings(base, opt)
     key = service.plan_key(pid, ss)
@@ -474,7 +498,8 @@ async def _whatif_card(pid: int, base: Settings, opt: dict) -> dict:
         res = GATE._cache[key]
     else:
         ctx = await service.planning_context(pid, ss, persist_default=False)
-        res = await GATE.cached(service.plan_key(pid, ss), service.run_plan, ctx)
+        res = await GATE.cached(service.plan_key(pid, ss), service.run_plan, ctx,
+                                **({"progress": progress} if progress else {}))
     return {"id": opt.get("id"), **service.whatif_summary(res, ss)}
 
 
@@ -519,8 +544,13 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
     a client that disconnects (or moves on) doesn't cancel solves, and a newer comparison supersedes it."""
     events: asyncio.Queue = asyncio.Queue()
 
+    loop = asyncio.get_running_loop()
+
     async def card(opt):
-        row = await _whatif_card(pid, base, opt)
+        def progress(value):
+            loop.call_soon_threadsafe(events.put_nowait, {"area_progress": {"id": opt.get("id"), **value}})
+
+        row = await _whatif_card(pid, base, opt, **({"progress": progress} if base.auto_area else {}))
         await events.put({"card": row})
         return row
 
@@ -554,7 +584,7 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
                 yield json.dumps({"queue": queue or {"ahead": 0, "solves": 0, "eta": 0}}) + "\n"
         if event is not None:
             yield json.dumps(event, default=str) + "\n"
-            if "card" not in event:
+            if any(key in event for key in ("done", "superseded", "busy", "error")):
                 break
     await task
 
@@ -596,7 +626,7 @@ async def api_alternatives(request: Request):
             body = await request.json()
             s = store.load_settings(pid)
             s.update({k: v for k, v in body.get("base", {}).items() if k in ADVANCED_FIELDS})
-            ctx = await service.planning_context(pid, s, persist_default=False)
+            ctx = await service.comparison_context(pid, s)
             key = cache_key(service.data_stamp(pid), ctx["solve_s"].solve_json(), "alternatives")
             alts = await GATE.cached(key, optimizer.alternatives, ctx["pi"], ctx["solve_s"], ctx["area"],
                                      ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
@@ -616,7 +646,7 @@ async def api_sensitivity(request: Request):
             body = await request.json()
             s = store.load_settings(pid)
             s.update({k: v for k, v in body.get("base", {}).items() if k in ADVANCED_FIELDS})
-            ctx = await service.planning_context(pid, s, persist_default=False)
+            ctx = await service.comparison_context(pid, s)
             key = cache_key(service.data_stamp(pid), ctx["solve_s"].solve_json(), "sensitivity")
             rows = await GATE.cached(key, optimizer.yield_sensitivity, ctx["pi"], ctx["solve_s"], ctx["area"],
                                      ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
@@ -672,6 +702,8 @@ async def api_plan_save(request: Request):
                                      lambda: _result_stamp(pid), active=bool(body.get("active")))
     except store.StaleResult as exc:
         return JSONResponse({"error": str(exc), "stale": True}, status_code=409)
+    except store.EmptyPlan:
+        return JSONResponse(_empty_plan_error(), status_code=422)
     return JSONResponse({"ok": True, "id": run["id"], "label": run["label"], "active": run["active"],
                          "plans": store.list_plan_runs(pid)})
 

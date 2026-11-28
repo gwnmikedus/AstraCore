@@ -161,9 +161,8 @@ const stepHelp = step => (STEP_HELP[step.id] || []).map(([key, label]) => {
 
 const value = (step, r) => r && !r.error ? (step.metric === 'sell' ? r.sell_net_per_day : r.totals.isk_per_day) : null;
 const optOf = (step, id) => (step.options || []).find(o => o.id === id);
-// The answer a card saves: a wider answer whose card shows the plan of an answer it contains ("Same plan as
-// Up to P3", see service.same_plan_cards) saves that answer, so the plan stays the one shown.
-const answerOf = (step, id) => { const r = (results[step.id] || {})[id]; return (r && r.same_as != null && optOf(step, r.same_as)) || optOf(step, id); };
+// A fallback describes the current plan, not a narrower permission for the following questions.
+const answerOf = (step, id) => optOf(step, id);
 
 // Estimated minutes of your time per week for an answer (worked out with the plan, see
 // planner/compare.py). Rough, but the same yardstick for every question, so ISK can be weighed against time.
@@ -585,7 +584,7 @@ async function load(step) {
   results[step.id] = Object.fromEntries(rows.map(x => [x.id, x]));
   complete[step.id] = true;
   if (picks[step.id] === undefined) choose(step, recommend(step) ?? step.match(st));
-  else {   // a pick made while cards streamed in may have become "Same plan as …": plan on with that answer
+  else {   // keep the requested limits even when the displayed current plan uses less
     const answer = answerOf(step, picks[step.id]);
     if (answer) Object.assign(st, answer.patch);
     paint(step);
@@ -728,10 +727,10 @@ function teamworkNoteHTML(r) {
   if (!r.teamwork_auto || !r.totals.transfers) return '';
   return `<div class="same-plan">Your characters supply each other here (${r.totals.transfers} transfer${r.totals.transfers === 1 ? '' : 's'}): turned on for P3/P4. Change it under Teamwork.</div>`;
 }
-// A wider answer that planned out lower than an answer it contains shows that answer's plan, and saves that answer.
+// A contained plan can be the best current result while the wider requested answer stays allowed.
 function sameAsHTML(step, r) {
   const same = optOf(step, r.same_as);
-  return same ? `<div class="same-plan">Same plan as ${esc(same.label)}, which earns more here. Choosing this keeps ${esc(same.label)}.</div>` : '';
+  return same ? `<div class="same-plan">Same plan as ${esc(same.label)}, which earns more here. Your ${esc(optOf(step, r.id)?.label || 'selected limits')} choice stays allowed.</div>` : '';
 }
 // Products step: a card whose plan stops below the tier it allows says so, and why ("Same plan as Up to P2").
 function samePlanHTML(step, o, r, res) {

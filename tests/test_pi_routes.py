@@ -141,11 +141,12 @@ def test_plan_cache_ignores_wizard_bookkeeping_and_files_plans_under_the_data_th
     from astracore.modules.pi.settings import Settings
 
     GATE.clear()
-    stamps = iter(["before-refresh", "after-refresh", "after-refresh", "after-refresh"])
-    monkeypatch.setattr(service, "data_stamp", lambda pid: next(stamps))
+    stamp = {"value": "before-refresh"}
+    monkeypatch.setattr(service, "data_stamp", lambda pid: stamp["value"])
     runs = []
 
     async def context(pid, s=None, persist_default=True):
+        stamp["value"] = "after-refresh"
         return {"solve_s": s}
 
     def run(ctx, s=None):

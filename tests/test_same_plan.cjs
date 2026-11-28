@@ -1,4 +1,4 @@
-// #232: a wider answer showing the plan of an answer it contains ("Same plan as Up to P3") saves that answer.
+// #361: a narrower current plan never replaces the pilot’s requested permission.
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const path = require('node:path');
@@ -22,7 +22,7 @@ function fixture() {
   const context = {
     st: {max_tier: 2}, saved: {max_tier: 2}, picks: {}, answered: new Set(), OPTIONAL_IDS: new Set(),
     hourSave: Promise.resolve(), API: '/pi/api', esc: String,
-    results: {tier: {3: {totals: {isk_per_day: 95}}, 4: {totals: {isk_per_day: 95}, same_as: 3}}},
+    results: {tier: {3: {totals: {isk_per_day: 95}}, 4: {id: 4, totals: {isk_per_day: 95}, same_as: 3}}},
     paint() {}, prefetchNext() {},
     AC: {post: (url, body) => { posts.push(body); return Promise.resolve({ok: true}); }},
   };
@@ -31,15 +31,15 @@ function fixture() {
   return {context, posts};
 }
 
-test('picking a "same plan" card plans on with the contained answer and saves it', async () => {
+test('picking a fallback plan retains the requested tier for later questions and saving', async () => {
   const {context, posts} = fixture();
   context.choose(tier, 4);
   assert.equal(context.picks.tier, 4);              // the card the pilot clicked stays selected
-  assert.equal(context.st.max_tier, 3);             // later questions plan with the answer whose plan is shown
-  assert.equal(context.labelOf(tier), 'Up to P3');
+  assert.equal(context.st.max_tier, 4);             // later questions retain permission for P4
+  assert.equal(context.labelOf(tier), 'Up to P4');
   await context.save(tier, 4);
-  assert.equal(posts[0].max_tier, 3);
-  assert.equal(context.saved.max_tier, 3);
+  assert.equal(posts[0].max_tier, 4);
+  assert.equal(context.saved.max_tier, 4);
 });
 
 test('an ordinary card saves its own answer', async () => {
@@ -53,10 +53,10 @@ test('an ordinary card saves its own answer', async () => {
   assert.equal(context.answerOf(tier, 4).patch.max_tier, 4);
 });
 
-test('the card says which answer it keeps', () => {
+test('the card distinguishes the current plan from the requested limit', () => {
   const {context} = fixture();
   const html = context.sameAsHTML(tier, context.results.tier[4]);
-  assert.match(html, /Same plan as Up to P3, which earns more here\. Choosing this keeps Up to P3\./);
+  assert.match(html, /Same plan as Up to P3, which earns more here\. Your Up to P4 choice stays allowed\./);
   assert.equal(context.sameAsHTML(tier, {same_as: 9}), '');
 });
 

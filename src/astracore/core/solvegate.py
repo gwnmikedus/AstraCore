@@ -222,14 +222,43 @@ class SolveGate:
         finally:
             if self._inflight.get(key) is future:
                 del self._inflight[key]
-        self._cache[key] = res
-        while len(self._cache) > self.cache_size:
-            self._cache.popitem(last=False)
+        self.remember(key, res)
         future.set_result(res)
         return res
 
-    def clear(self) -> None:
-        self._cache.clear()
+    def get_cached(self, key: Hashable) -> Any:
+        """Read a completed result with the same supersession and LRU semantics as cached()."""
+        self._check_current()
+        if key not in self._cache:
+            return None
+        self._cache.move_to_end(key)
+        return self._cache[key]
+
+    def remember(self, key: Hashable, result: Any) -> None:
+        """Cache an already-computed server result with the same LRU bound as a solve."""
+        self._cache[key] = result
+        self._cache.move_to_end(key)
+        while len(self._cache) > self.cache_size:
+            self._cache.popitem(last=False)
+
+    def discard(self, key: Hashable) -> None:
+        self._cache.pop(key, None)
+
+    def clear(self, profile_id: Optional[int] = None) -> None:
+        if profile_id is None:
+            self._cache.clear()
+            return
+        for kind in list(self._gen):
+            if kind[0] == profile_id:
+                self._gen[kind] += 1
+        # PI keys use cache_key(data_stamp(profile), settings, kind); other cache entries stay intact.
+        for key in list(self._cache):
+            try:
+                stamp = json.loads(key)[0]
+            except (TypeError, ValueError, KeyError, IndexError):
+                continue
+            if isinstance(stamp, list) and stamp and stamp[0] == profile_id:
+                self._cache.pop(key, None)
 
 
 def cache_key(stamp: Any, settings_json: str, extra: Any = None) -> str:

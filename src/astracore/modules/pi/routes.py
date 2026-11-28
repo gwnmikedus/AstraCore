@@ -72,6 +72,11 @@ def busy_response() -> JSONResponse:
                          "error": "AstraCore is busy, your plan is queued."}, status_code=503)
 
 
+def data_changed_response() -> JSONResponse:
+    return JSONResponse({"error": "Planning data changed while comparing. Retry with the latest data.",
+                         "retryable": True}, status_code=409)
+
+
 def superseded_response() -> JSONResponse:
     return JSONResponse({"superseded": True}, status_code=409)
 
@@ -397,6 +402,8 @@ async def api_suggest(request: Request):
                     or store.plan_settings(s) != store.plan_settings(store.load_settings(pid))):
                 return JSONResponse({"error": "Your planning data or answers changed. Recalculate your plan.",
                                      "stale": True}, status_code=409)
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -454,6 +461,8 @@ async def _advanced_result(request: Request, apply: bool):
             res["preview"] = not apply
             res["baseline"] = store.plan_settings(s) if apply and "error" not in res else baseline
             return JSONResponse(res)
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -493,14 +502,9 @@ def _whatif_settings(base: Settings, opt: dict) -> Settings:
 async def _whatif_card(pid: int, base: Settings, opt: dict, progress=None) -> dict:
     """One answer card. The full plan is cached (shared with the plan result), the card shows its summary."""
     ss = _whatif_settings(base, opt)
-    key = service.plan_key(pid, ss)
-    if key in GATE._cache:
-        res = GATE._cache[key]
-    else:
-        ctx = await service.planning_context(pid, ss, persist_default=False)
-        res = await GATE.cached(service.plan_key(pid, ss), service.run_plan, ctx,
-                                **({"progress": progress} if progress else {}))
-    return {"id": opt.get("id"), **service.whatif_summary(res, ss)}
+    res = await service.solve(pid, ss, progress=progress, gate=GATE)
+    return {"id": opt.get("id"), "_comparison_stamp": res.get("comparison_stamp"),
+            **service.whatif_summary(res, ss)}
 
 
 @router.post("/api/whatif")
@@ -531,12 +535,18 @@ async def api_whatif(request: Request):
     try:
         async with GATE.request(pid, "whatif"):
             rows = list(await asyncio.gather(*[_whatif_card(pid, base, o) for o in options]))
+            fixed = {c["id"]: c for c in service.reconcile_plan_cards(pid, base, options, rows, gate=GATE)}
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
         return superseded_response()
-    fixed = {c["id"]: c for c in service.same_plan_cards(options, rows)}
-    return JSONResponse([fixed.get(r.get("id"), r) for r in rows])
+    return JSONResponse([_public_card(fixed.get(r.get("id"), r)) for r in rows])
+
+
+def _public_card(row: dict) -> dict:
+    return {key: value for key, value in row.items() if not key.startswith("_")}
 
 
 async def _whatif_stream(pid: int, base: Settings, options: list):
@@ -551,16 +561,18 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
             loop.call_soon_threadsafe(events.put_nowait, {"area_progress": {"id": opt.get("id"), **value}})
 
         row = await _whatif_card(pid, base, opt, **({"progress": progress} if base.auto_area else {}))
-        await events.put({"card": row})
+        await events.put({"card": _public_card(row)})
         return row
 
     async def work():
         try:
             async with GATE.request(pid, "whatif"):
                 rows = await asyncio.gather(*[card(o) for o in options])
-            for row in service.same_plan_cards(options, list(rows)):
-                await events.put({"card": row})      # corrections once every card is in
+                for row in service.reconcile_plan_cards(pid, base, options, list(rows), gate=GATE):
+                    await events.put({"card": row})      # corrections once every card is in
             final = {"done": True}
+        except service.PlanningDataChanged:
+            final = {"error": "Planning data changed while comparing. Retry with the latest data.", "retryable": True}
         except Busy:
             final = {"busy": True, "retry_after": 3}
         except Superseded:
@@ -598,14 +610,27 @@ async def _prefetch(pid: int, base: Settings, options: list, generation: int) ->
         for opt in options:
             ss = _whatif_settings(base, opt)
             while GATE.is_current(pid, "prefetch", generation):
-                if service.plan_key(pid, ss) in GATE._cache:
+                key = service.plan_key(pid, ss)
+                if service.cached_plan(GATE, key) is not None:
+                    break
+                fallback = store.plan_fallback(pid, ss, service.fallback_stamp(pid))
+                if fallback is not None:
+                    GATE.remember(key, fallback)
                     break
                 if GATE.idle():
                     ctx = await service.planning_context(pid, ss, persist_default=False)
                     if not GATE.is_current(pid, "prefetch", generation):
                         return
                     try:
-                        await GATE.warm(service.plan_key(pid, ss), service.run_plan, ctx)
+                        key = service.plan_key(pid, ss)
+                        stamp = service.fallback_stamp(pid)
+                        await GATE.warm(key, service.run_plan, ctx)
+                        if not GATE.is_current(pid, "prefetch", generation) or service.fallback_stamp(pid) != stamp:
+                            GATE.discard(key)
+                            return
+                        result = GATE.get_cached(key)
+                        if result is not None:
+                            result["comparison_stamp"] = stamp
                         break
                     except Skipped:
                         pass         # a pilot's request took the slot meanwhile: wait for the next one
@@ -631,6 +656,8 @@ async def api_alternatives(request: Request):
             alts = await GATE.cached(key, optimizer.alternatives, ctx["pi"], ctx["solve_s"], ctx["area"],
                                      ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
                                      ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"))
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -651,6 +678,8 @@ async def api_sensitivity(request: Request):
             rows = await GATE.cached(key, optimizer.yield_sensitivity, ctx["pi"], ctx["solve_s"], ctx["area"],
                                      ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
                                      ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"))
+    except service.PlanningDataChanged:
+        return data_changed_response()
     except Busy:
         return busy_response()
     except Superseded:
@@ -1028,7 +1057,7 @@ def _first_build_md(k: Optional[dict]) -> list:
 async def export_templates(request: Request):
     try:
         res = await _export_plan(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     return Response(dalshooth.zip_pack(res.get("templates_needed", [])), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="astracore-pi-templates.zip"'})
@@ -1038,7 +1067,7 @@ async def export_templates(request: Request):
 async def export_md(request: Request):
     try:
         run = await _export_run(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     res = run["result"]
     if "error" in res:
@@ -1093,7 +1122,7 @@ async def export_md(request: Request):
 async def export_csv(request: Request):
     try:
         res = await _export_plan(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     buf = io.StringIO()
     w = csv.writer(buf)
@@ -1114,7 +1143,7 @@ async def export_shopping(request: Request):
     checklist buys them, then the in-game costs (paid from the wallet, not on the market) as cost rows."""
     try:
         run = await _export_run(request)
-    except (Busy, Superseded):
+    except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
     res = run["result"]
     if "error" in res:

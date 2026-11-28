@@ -592,7 +592,8 @@ async function load(step) {
     ? 'Your earlier answer no longer works with your other choices. Pick another to continue.'
     : 'Click an answer to compare. You can come back and change it later.');
   if (kept && !kept.error) prefetchNext(step);
-  if (step.isArea && st.auto_area && !st.use_self_haul && rows.every(row => row.error)) {
+  if (step.isArea && PLANNABLE > 0 && st.auto_area && !st.use_self_haul &&
+      rows.every(row => row.error) && rows.some(row => row.error_steps?.includes('sell'))) {
     $('advice').innerHTML += `<div class="flash warn"><div><strong>Try a selling method before choosing your area.</strong>
       <p>These previews could not build a productive plan with your current selling choices. You can try hauling to Jita or Amarr yourself. Journey time, fuel and loss risk are not priced. Continue keeps this choice for the next previews; confirm or change it at Selling.</p>
       <button type="button" class="outline" id="preview-area-self-haul">Preview with my own hauling</button></div></div>`;
@@ -903,7 +904,7 @@ async function save(step, target, confirmOptions = false) {
     Object.assign(body, {per_planet: st.per_planet, cross_character: st.cross_character, ship_every_days: st.ship_every_days});
   }
   if (step.isArea) Object.assign(body, {auto_area: !!st.auto_area, selected_constellations: st.selected_constellations, hub_system: st.hub_system || '', extra_area: st.extra_area || ''});
-  if (step.isArea && st.area_self_haul_preview) Object.assign(body, SELL.self);
+  if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(body, SELL.self);
   const result = await AC.post(API + '/save', body);
   if (result.ok) {
     answered.add(step.id);
@@ -912,7 +913,8 @@ async function save(step, target, confirmOptions = false) {
       Object.assign(saved, {per_planet: body.per_planet, cross_character: body.cross_character, ship_every_days: body.ship_every_days});
     }
     Object.assign(saved, o ? o.patch : {}, {hour_isk: body.hour_isk});
-    if (step.isArea && st.area_self_haul_preview) Object.assign(saved, SELL.self);
+    if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
+    if (step.id === 'sell') delete st.area_self_haul_preview;
   }
   return result;
 }

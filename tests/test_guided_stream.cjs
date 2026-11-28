@@ -235,12 +235,13 @@ test('automatic area keeps every selling option available until each is planned'
 
 test('automatic Area with no productive selling route offers an explicit own-haul preview', async () => {
   const {context, steps, release} = wizard([
-    {card: {id: 1, error: 'No productive PI plan fits'}},
-    {card: {id: 3, error: 'No productive PI plan fits'}},
+    {card: {id: 1, error: 'No productive PI plan fits', error_steps: ['area', 'sell']}},
+    {card: {id: 3, error: 'No productive PI plan fits', error_steps: ['area', 'sell']}},
   ]);
   const nodes = {};
   context.$ = id => nodes[id] ||= {innerHTML: '', textContent: ''};
   context.st.auto_area = true;
+  context.PLANNABLE = 1;
   context.SELL = {self: {use_self_haul: true, use_local: false, use_jita: true, use_amarr: true}};
   const area = {...steps[0], id: 'area', isArea: true};
   const loading = context.load(area);
@@ -255,4 +256,20 @@ test('automatic Area with no productive selling route offers an explicit own-hau
   assert.equal(context.st.use_self_haul, true);
   assert.equal(context.st.area_self_haul_preview, true);
   assert.equal(recomputed, true);
+});
+
+
+test('Area never offers hauling as a fix for unusable templates or missing market data', async () => {
+  for (const [plannable, steps] of [[0, ['area', 'sell']], [1, []]]) {
+    const fixture = wizard([1, 3].map(id => ({card: {id, error: 'Not ready', error_steps: steps}})));
+    const {context, release} = fixture;
+    const nodes = {};
+    context.$ = id => nodes[id] ||= {innerHTML: '', textContent: ''};
+    context.st.auto_area = true;
+    context.PLANNABLE = plannable;
+    const loading = context.load({...fixture.steps[0], id: 'area', isArea: true});
+    release();
+    await loading;
+    assert.doesNotMatch(nodes.advice?.innerHTML || '', /Preview with my own hauling/);
+  }
 });

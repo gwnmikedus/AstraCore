@@ -88,3 +88,16 @@ def test_alternatives_and_sensitivity_use_unsaved_preview_base(plan_client, monk
         assert post(client, mode, base={'effort': 100, 'cycle_days': 7}).status_code == 200
     assert all(s.effort == 100 and s.cycle_days == 7 and not persist for s, persist in seen)
     assert store.load_settings(pid).to_json() == original
+
+
+def test_empty_preview_is_allowed_but_cannot_be_applied_as_a_plan(plan_client):
+    client, pid, _, result, _ = plan_client
+    original = store.load_settings(pid).to_json()
+    result["colonies"] = []
+    result["totals"] = {"colonies": 0, "isk_per_day": 0}
+    preview = post(client, 'preview', settings={'effort': 100}).json()
+    assert not preview.get('error') and preview['totals']['colonies'] == 0
+    applied = post(client, 'apply', baseline=preview['baseline'], settings={'effort': 100}).json()
+    assert applied['empty_plan'] and 'result_id' not in applied
+    assert store.load_settings(pid).to_json() == original
+    assert not store.list_plan_runs(pid)

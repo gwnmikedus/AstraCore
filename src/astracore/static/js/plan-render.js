@@ -14,8 +14,20 @@ const TEMPLATE_REPO = PLAN_DATA.template_repo || '';   // DalShooth's template r
 // view previews. onNeverProduce(names) and onRichnessSaved() are defined by each page.
 let NEVER = [];
 
-// While P0 yield is still an estimate, say so in the headline with the 0.5x / 2x range.
+function planUsesExtraction(res) {
+  if (typeof res.totals?.miners === 'number') return res.totals.miners > 0;
+  const colonies = res.colonies || [];
+  return !colonies.length || colonies.some(c => c.kind !== 'factory');
+}
+
+// Extraction guidance applies to miners; factory-only plans depend on their inputs and selling route.
 function yieldHeadline(res) {
+  if (!planUsesExtraction(res)) {
+    const factories = res.totals?.factories || (res.colonies || []).filter(c => c.kind === 'factory').length;
+    return factories ? `<div class="warnbox info">${AC.icon('info')} <b>Factory inputs and restocking</b>
+      Keep inputs stocked. Check input prices and availability, restock timing, working capital,
+      selling markets and transport assumptions.</div>` : '';
+  }
   const y = res.yield || {};
   if (y.calibrated || !y.head_yield) return '';
   return `<div class="warnbox headline">${AC.icon('triangle-alert')} <b>Yield is an estimate</b> (${num(y.head_yield)} P0/h per extractor head)
@@ -221,6 +233,8 @@ function planHTML(res, opts = {}) {
   </div>`;
   const tier = AC.tierHelp(res.tier_need);
   if (tier) h += `<p class="help-line">${AC.helpHTML({text: tier.text, label: tier.question, showLabel: true, more: GLOSSARY + '#higher-tiers'})}</p>`;
+  const choice = res.area_choice;
+  if (choice) h = `<p class="muted">Compared ${choice.compared} nearby area${choice.compared === 1 ? '' : 's'}; chose drop-off ${esc(choice.hub)} for ${isk(t.isk_per_day)} ISK/day and about ${num(choice.minutes_per_week / 60, 1)} h/week of upkeep. This is a shortlist comparison using estimates; confirm access and selling locations before building.</p>` + h;
   if (homeSaleUnverified(res)) h = `<div class="flash warn"><p>${HOME_SALE_CAVEAT}</p></div>` + h;
   h = yieldHeadline(res) + h;
   h += AC.planWarningsHTML(res.warnings, opts);

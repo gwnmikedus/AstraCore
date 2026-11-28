@@ -16,7 +16,12 @@ GLOSSARY_URL = "/pi/glossary"
 # (id, term, text): the order they appear on the glossary page.
 GLOSSARY: List[Dict[str, str]] = [
     {"id": "isk-vs-time", "term": "ISK versus your time",
-     "text": "AstraCore doesn't just chase the biggest ISK number. It subtracts the value of your time: hauling, extra "
+     "text": "Value active PI time using what you could earn doing something else, such as ratting, if you would "
+             "otherwise spend that time on it. Adjust for enjoyment and convenience: this is a preference, not a "
+             "measured earning rate. At 500M ISK/hour, an extra 30 minutes of upkeep per week needs about 250M "
+             "extra ISK per week to offset that time. Offline production hours are not charged. "
+             "AstraCore doesn't just chase the biggest ISK number. It subtracts the value of your time when "
+             "choosing a plan, without deducting it from the income shown: hauling, extra "
              "systems on your pickup round and factory restocks all cost minutes, priced at what an hour is worth to "
              "you. That's why a plan can leave a little ISK on the table: it's the one that saves you time. A wider "
              "area or more processing never shows less ISK than a narrower answer it includes: when its own plan "

@@ -3,53 +3,78 @@ systems with planets and a gate graph, using only ESI."""
 from __future__ import annotations
 
 from collections import Counter, deque
-from typing import Dict, List, Optional
+from time import time
+from typing import Dict, List, Optional, Tuple
 
 from astracore import db
 from astracore.esi import public
-from astracore.esi.client import ESIClient
+from astracore.esi.client import ESIClient, ESIError
 from ..static_data.pi_rules import PLANET_TYPES
 from . import richness
 
 AREA_KEY = "area_v1:"
 
 
-async def _system_ids_for(esi: ESIClient, query: str, force: bool) -> (List[int], List[str]):
-    tokens = [t.strip() for t in query.split(",") if t.strip()]
+async def _alliance_tickers(esi: ESIClient, owner_ids: List[int], force: bool) -> Tuple[dict, bool]:
+    index = db.kv_get("area_alliance_tickers")
+    if not force and index and index["owners"] == owner_ids and time() - index["at"] < 3600:
+        return index["tickers"], False
+
+    async def alliance(aid):
+        try:
+            return aid, await esi.get(f"/alliances/{aid}/", ttl=3600, stale_ok=True)
+        except ESIError:
+            return aid, None
+
+    alliances = await public.many(alliance(aid) for aid in owner_ids)
+    incomplete = any(row is None for _, row in alliances)
+    tickers = {row["ticker"].casefold(): {"id": aid, "name": row["name"]}
+               for aid, row in alliances if row and row.get("ticker")}
+    if not incomplete:
+        db.kv_set("area_alliance_tickers", {"at": time(), "owners": owner_ids, "tickers": tickers})
+    return tickers, incomplete
+
+
+async def _system_ids_for(esi: ESIClient, query: str, force: bool) -> Tuple[List[int], List[str], List[dict]]:
+    tokens = list(dict.fromkeys(t.strip() for t in query.split(",") if t.strip()))
     ids = await public.resolve_names(esi, tokens)
-    system_ids: List[int] = []
-    found: List[str] = []
-    alliances = ids.get("alliances", [])
-    if alliances:
-        sov = await public.sov_systems(esi, force=force)
-        for a in alliances:
-            sys_ids = [system_id for system_id, alliance_id in sov.items() if alliance_id == a["id"]]
-            system_ids += sys_ids
-            found.append(f"alliance {a['name']} ({len(sys_ids)} sov systems)")
-    for r in ids.get("regions", []):
-        reg = await public.region(esi, r["id"])
-        cons = await public.many(public.constellation(esi, c) for c in reg["constellations"])
-        n = 0
-        for c in cons:
-            system_ids += c["systems"]
-            n += len(c["systems"])
-        found.append(f"region {r['name']} ({n} systems)")
-    for c in ids.get("constellations", []):
-        con = await public.constellation(esi, c["id"])
-        system_ids += con["systems"]
-        found.append(f"constellation {c['name']} ({len(con['systems'])} systems)")
-    for s in ids.get("systems", []):
-        system_ids.append(s["id"])
-        found.append(f"system {s['name']}")
-    matched = {x["name"].lower() for v in ids.values() for x in v}
-    missing = [t for t in tokens if t.lower() not in matched]
+    supported = ("alliances", "regions", "constellations", "systems")
+    resolved = {row["name"].casefold(): (kind, row) for kind in supported for row in ids.get(kind, [])}
+    missing = [t for t in tokens if t.casefold() not in resolved]
+    sov = await public.sov_systems(esi, force=force) if missing or ids.get("alliances") else {}
+    incomplete = False
     if missing:
-        found.append("not found: " + ", ".join(missing))
-    return sorted(set(system_ids)), found
+        # Only sov-holding alliances can add systems; cache their ticker index across area searches.
+        tickers, incomplete = await _alliance_tickers(esi, sorted({a for a in sov.values() if a}), force)
+        for token in missing:
+            if token.casefold() in tickers:
+                resolved[token.casefold()] = ("alliances", tickers[token.casefold()])
+    matches = []
+    for token in tokens:
+        match = resolved.get(token.casefold())
+        if match is None:
+            matches.append({"input": token, "kind": "missing", "name": "", "system_ids": [],
+                            **({"incomplete": True} if incomplete else {})})
+            continue
+        kind, row = match
+        if kind == "alliances":
+            systems = [sid for sid, aid in sov.items() if aid == row["id"]]
+        elif kind == "regions":
+            region = await public.region(esi, row["id"])
+            cons = await public.many(public.constellation(esi, cid) for cid in region["constellations"])
+            systems = [sid for con in cons for sid in con["systems"]]
+        elif kind == "constellations":
+            systems = (await public.constellation(esi, row["id"]))["systems"]
+        else:
+            systems = [row["id"]]
+        matches.append({"input": token, "kind": kind, "name": row["name"], "system_ids": sorted(set(systems))})
+    found = [(f"not found: {m['input']}" if m["kind"] == "missing" else
+              f"{m['kind'].rstrip('s')} {m['name']} ({len(m['system_ids'])} systems)") for m in matches]
+    return sorted({sid for match in matches for sid in match["system_ids"]}), found, matches
 
 
 async def resolve(esi: ESIClient, query: str, force: bool = False) -> dict:
-    system_ids, found = await _system_ids_for(esi, query, force)
+    system_ids, found, matches = await _system_ids_for(esi, query, force)
     systems_raw = await public.many(public.system(esi, s) for s in system_ids)
     planet_ids = [p["planet_id"] for s in systems_raw for p in s.get("planets", [])]
     planets_raw = await public.many(public.planet(esi, p) for p in planet_ids)
@@ -99,7 +124,7 @@ async def resolve(esi: ESIClient, query: str, force: bool = False) -> dict:
             "neighbours": sorted(neighbours[s["system_id"]]),
             "exits": len(outside_names[s["system_id"]]),
         }
-    area = {"query": query, "found": found, "systems": systems}
+    area = {"query": query, "found": found, "matches": matches, "systems": systems}
     db.kv_set(AREA_KEY + query.lower(), area)
     return area
 

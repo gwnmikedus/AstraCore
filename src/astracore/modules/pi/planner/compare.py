@@ -79,7 +79,8 @@ def _pct(share: float) -> str:
 
 def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool, held: int,
                 unsellable: int, sell_share: Optional[float] = None, courier_share: Optional[float] = None,
-                held_share: Optional[float] = None, home_sale_unverified: bool = False) -> Dict[str, Any]:
+                held_share: Optional[float] = None, yield_required: bool = True,
+                home_sale_unverified: bool = False) -> Dict[str, Any]:
     """How far the income can drift from the estimate, with the reasons. Not a probability.
 
     Shares are fractions of the income (held: of all product value). `None` means unknown, for example
@@ -112,11 +113,11 @@ def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool
         add("unsellable", f"{unsellable} product{'s' if unsellable != 1 else ''} without an enabled way to sell")
     if home_sale_unverified:
         add("home_buyer_unverified", "Regional home-market estimate: buyer location, order range and access unverified; delivery costs excluded")
-    if yield_measured is False:
+    if yield_required and yield_measured is False:
         add("yield_estimated", "Yield is an estimate until your extractors have run")
-    elif yield_measured is None:
+    elif yield_required and yield_measured is None:
         add("yield_unknown", "This saved plan doesn't record whether yield was measured")
-    score = min(100, round(100 * market) + (YIELD_BASELINE if yield_measured is not True else 0)
+    score = min(100, round(100 * market) + (YIELD_BASELINE if yield_required and yield_measured is not True else 0)
                 + (UNSELLABLE_BASELINE if unsellable else 0)
                 + (HOME_BUYER_BASELINE if home_sale_unverified else 0))
     level, label = "lower", "Lower"
@@ -124,7 +125,8 @@ def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool
         if score >= threshold:
             level, label = code, text
     return {"level": level, "label": label, "score": score, "factors": factors,
-            "reasons": reasons or ["Measured yield and instant sales"]}
+            "reasons": reasons or ["Measured yield and instant sales" if yield_required else
+                                   "Instant sales; no extractor yield assumption"]}
 
 
 def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
@@ -145,6 +147,15 @@ def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
     return {"sell": part(lambda c: c.endswith("_sell")),
             "courier": part(lambda c: c.startswith(("jita", "amarr"))),
             "held": held_value / (total + held_value) if held_value else None}
+
+
+def uses_extraction(res: dict) -> bool:
+    """Keep yield assumptions for legacy plans unless their colony mix proves extraction is unused."""
+    totals = res.get("totals") or {}
+    if isinstance(totals.get("miners"), (int, float)):
+        return totals["miners"] > 0
+    colonies = res.get("colonies") or []
+    return not colonies or any(c.get("kind") != "factory" for c in colonies)
 
 
 def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
@@ -173,11 +184,12 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
         "dropoff": res.get("hub") or res.get("dropoff") or "",
         "sell_net_per_day": selling.get("net_per_day"),
         "yield_measured": yield_measured,
+        "uses_extraction": uses_extraction(res),
         "sell_orders": sell_orders,
         "courier": courier,
         "held_batches": held,
         "uncertainty": uncertainty(yield_measured, sell_orders, courier, held, unsellable,
                                    sell_share=shares["sell"], courier_share=shares["courier"],
-                                   held_share=shares["held"],
+                                   held_share=shares["held"], yield_required=uses_extraction(res),
                                    home_sale_unverified=any(b.get("channel") == "local_buy" for b in batches)),
     }

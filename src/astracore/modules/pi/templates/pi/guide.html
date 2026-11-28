@@ -4,12 +4,12 @@
 {% block head %}
 <link rel="stylesheet" href="{{ asset('css/money-slider.css') }}">
 <link rel="stylesheet" href="{{ asset('css/plan.css') }}">
-<script src="{{ asset('js/money-slider.js') }}"></script>
-<script src="{{ asset('js/plan-compare.js') }}"></script>
-<script src="{{ asset('js/plan-warnings.js') }}"></script>
-<script src="{{ asset('js/print-checklist.js') }}"></script>
-<script src="{{ asset('js/help.js') }}"></script>
-<script src="{{ asset('js/plan-help.js') }}"></script>
+<script src="{{ asset('js/money-slider.js') }}" defer></script>
+<script src="{{ asset('js/plan-compare.js') }}" defer></script>
+<script src="{{ asset('js/plan-warnings.js') }}" defer></script>
+<script src="{{ asset('js/print-checklist.js') }}" defer></script>
+<script src="{{ asset('js/help.js') }}" defer></script>
+<script src="{{ asset('js/plan-help.js') }}" defer></script>
 {% endblock %}
 {% block content %}
 <div class="g-head context-header">
@@ -46,7 +46,8 @@
   'help_answers': help_answers or {}, 'glossary_url': glossary_url or '/pi/glossary',
   'richness_labels': richness_labels or [], 'template_repo': template_repo,
 }|tojson }}</script>
-<script src="{{ asset('js/plan-render.js') }}"></script>
-<script src="{{ asset('js/guide-flow.js') }}"></script>
-<script src="{{ asset('js/guide.js') }}"></script>
+<script src="{{ asset('js/eve-images.js') }}" defer></script>
+<script src="{{ asset('js/plan-render.js') }}" defer></script>
+<script src="{{ asset('js/guide-flow.js') }}" defer></script>
+<script src="{{ asset('js/guide.js') }}" defer></script>
 {% endblock %}

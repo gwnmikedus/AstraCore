@@ -64,8 +64,8 @@ def test_guided_setup_has_the_help_toggles_and_no_time_paragraph(browser, eve, m
     sso_login(c, eve, new_id(), "Guided")
     _guide_context(monkeypatch)
     html = c.get("/pi/plan").text
-    assert re.search(r'<script src="/static/js/help\.js\?v=[^"]+"></script>', html)
-    assert re.search(r'<script src="/static/js/plan-help\.js\?v=[^"]+"></script>', html)
+    assert re.search(r'<script src="/static/js/help\.js\?v=[^"]+" defer></script>', html)
+    assert re.search(r'<script src="/static/js/plan-help\.js\?v=[^"]+" defer></script>', html)
     # the server-rendered "?" next to the yield estimate
     assert ('<button type="button" class="help-btn" aria-expanded="false" aria-controls="help-yield-head" '
             'aria-label="Why is yield an estimate?"') in html

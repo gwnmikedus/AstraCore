@@ -479,7 +479,7 @@
 </section>
 {% endblock %}
 {% block scripts %}
-<script src="{{ asset('js/freshness.js') }}"></script>
+<script src="{{ asset('js/freshness.js') }}" defer></script>
 <script nonce="{{ nonce }}">
 // a link to a folded section (Next up → First build checklist) opens it
 const openFolded = hash => { const t = hash && document.getElementById(hash.slice(1)); if (t && t.tagName === 'DETAILS') t.open = true; };

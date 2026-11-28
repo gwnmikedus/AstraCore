@@ -143,7 +143,7 @@ button, [role="button"], input[type="submit"], input[type="button"] {
   min-height: var(--control-h); padding: 0 var(--space-4); margin: 0; border: 0; border-radius: 0; cursor: pointer;
   font-family: var(--font-display); font-size: var(--fs-base); font-weight: 600; line-height: 1; letter-spacing: .08em; text-transform: uppercase;
   text-decoration: none; white-space: nowrap; background: var(--signal); color: var(--on-signal);
-  transition: background-color .12s linear, color .12s linear, box-shadow .12s linear; }
+  transition: background-color .12s linear, color .12s linear; }   /* the hairline (box-shadow) changes at once: animating it repaints every frame */
 button:hover, [role="button"]:hover { background: var(--signal-strong); color: var(--on-signal); }
 button.outline, [role="button"].outline { background: transparent; color: var(--ink); box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong); }
 button.outline:hover, [role="button"].outline:hover { background: var(--hull-raised); color: var(--ink); box-shadow: inset 0 0 0 var(--stroke-hair) var(--ink); }
@@ -160,7 +160,7 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="
 select, textarea {
   display: block; width: 100%; min-height: var(--control-h); margin: var(--space-1) 0 0; padding: 0 var(--space-3);
   border: 0; border-radius: 0; background: var(--void); color: var(--ink); font: inherit;
-  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong); transition: box-shadow .12s linear; }
+  box-shadow: inset 0 0 0 var(--stroke-hair) var(--line-strong); }
 textarea { padding: var(--space-2) var(--space-3); min-height: 96px; font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 18px; resize: vertical; }
 select { appearance: none; -webkit-appearance: none; padding-right: 32px; background-image: var(--chevron);
          background-repeat: no-repeat; background-position: right 10px center; background-size: 14px; cursor: pointer; }
@@ -777,8 +777,10 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .tour-factory-system { margin-top: 48px; padding-bottom: 32px; }
 .tour-factory-system .tour-system-label { justify-content: flex-end; }
 .tour-factories { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
-.tour-factories .tour-colony { animation: tour-refining 10s linear infinite; }
-.tour-factories [data-node="robotics"] { animation-name: tour-assembling; }
+/* A factory "lights up" through a signal frame that fades in and out (opacity), not an animated border colour. */
+.tour-factories .tour-colony::after { content: ""; position: absolute; inset: -1px; border: 1px solid var(--signal); opacity: 0; pointer-events: none;
+  animation: tour-refining 10s linear infinite; }
+.tour-factories [data-node="robotics"]::after { animation-name: tour-assembling; }
 .tour-factories [data-node="robotics"] .tour-port-top { left: -3px; top: calc(50% - 3px); }
 .tour-template-note { display: flex; gap: 12px; align-items: center; padding: 12px; background: var(--hull); border: 1px solid var(--line); font-size: var(--fs-sm); line-height: 20px; }
 .tour-template-note > .ic { color: var(--signal); flex-shrink: 0; }
@@ -827,12 +829,12 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .hero-copy-slides .is-leaving { animation: hero-copy-out .3s ease-in both; pointer-events: none; }
 .hero-visual-scene.is-entering { animation: hero-art-in .55s ease-out both; }
 .hero-visual-scene.is-leaving { animation: hero-art-out .3s ease-in both; pointer-events: none; }
-.hero-copy-slides .is-entering, .hero-copy-slides .is-leaving { mask-image: linear-gradient(to bottom, #000 0%, #000 55%, transparent 100%); mask-size: 100% 180%; }
-@keyframes hero-copy-in { from { opacity: 0; filter: blur(4px); transform: translateY(10px); mask-position: 0 100%; } to { opacity: 1; filter: blur(0); transform: none; mask-position: 0 0; } }
-@keyframes hero-copy-out { from { opacity: 1; filter: blur(0); mask-position: 0 0; } to { opacity: 0; filter: blur(3px); mask-position: 0 100%; } }
+/* transform and opacity only: blur and mask-position repainted the whole copy block on every frame (#319) */
+@keyframes hero-copy-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@keyframes hero-copy-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px); } }
 @keyframes hero-art-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 @keyframes hero-art-out { from { opacity: 1; } to { opacity: 0; } }
-.hero-tour[data-motion-paused] .tour-packet, .hero-tour[data-motion-paused] .tour-colony { animation-play-state: paused; }
+.hero-tour[data-motion-paused] .tour-packet, .hero-tour[data-motion-paused] .tour-colony::after { animation-play-state: paused; }
 .tour-packet-scope { stroke: var(--scan); animation-name: tour-scope; }
 .tour-packet-supply { animation-name: tour-supply; }
 .tour-packet-refine { animation-name: tour-refine; }
@@ -841,9 +843,9 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .tour-packet-local { animation-name: tour-scope; }
 @keyframes tour-scope { 0% { opacity: 0; stroke-dashoffset: 4; } 5% { opacity: 1; stroke-dashoffset: 4; } 85% { opacity: 1; stroke-dashoffset: -100; } 90%, 100% { opacity: 0; stroke-dashoffset: -100; } }
 @keyframes tour-supply { 0% { opacity: 0; stroke-dashoffset: 4; } 2% { opacity: 1; stroke-dashoffset: 4; } 28% { opacity: 1; stroke-dashoffset: -100; } 30%, 100% { opacity: 0; stroke-dashoffset: -100; } }
-@keyframes tour-refining { 0%, 30%, 44%, 100% { border-color: var(--line); } 32%, 42% { border-color: var(--signal); } }
+@keyframes tour-refining { 0%, 30%, 44%, 100% { opacity: 0; } 32%, 42% { opacity: 1; } }
 @keyframes tour-refine { 0%, 44% { opacity: 0; stroke-dashoffset: 4; } 46% { opacity: 1; stroke-dashoffset: 4; } 66% { opacity: 1; stroke-dashoffset: -100; } 68%, 100% { opacity: 0; stroke-dashoffset: -100; } }
-@keyframes tour-assembling { 0%, 68%, 92%, 100% { border-color: var(--line); } 70%, 90% { border-color: var(--signal); } }
+@keyframes tour-assembling { 0%, 68%, 92%, 100% { opacity: 0; } 70%, 90% { opacity: 1; } }
 @keyframes tour-first-leg { 0% { opacity: 0; stroke-dashoffset: 4; } 2% { opacity: 1; stroke-dashoffset: 4; } 43% { opacity: 1; stroke-dashoffset: -100; } 45%, 100% { opacity: 0; stroke-dashoffset: -100; } }
 @keyframes tour-last-leg { 0%, 50% { opacity: 0; stroke-dashoffset: 4; } 52% { opacity: 1; stroke-dashoffset: 4; } 90% { opacity: 1; stroke-dashoffset: -100; } 92%, 100% { opacity: 0; stroke-dashoffset: -100; } }
 @media (max-width: 1100px) {
@@ -1259,6 +1261,24 @@ html[data-theme-changing] body *,
 html[data-theme-changing] body *::before,
 html[data-theme-changing] body *::after { transition: none !important; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .35s; animation-timing-function: ease-out; }
+/* Page transitions (#319): moving between AstraCore pages cross-fades instead of cutting. The header keeps its own
+   name, so it stays put while the page under it fades. Off under reduced motion; browsers without it simply cut. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; types: page; }
+}
+.site-header { view-transition-name: site-header; }
+:root:active-view-transition-type(page)::view-transition-old(root),
+:root:active-view-transition-type(page)::view-transition-new(root) { animation-duration: .18s; }
+/* Disclosure panels open and close by height where the browser can animate to auto (interpolate-size);
+   elsewhere they snap open as before. Scoped to the page body: the site menu has its own motion. */
+@media (prefers-reduced-motion: no-preference) {
+  @supports (interpolate-size: allow-keywords) {
+    :root { interpolate-size: allow-keywords; }
+    #main-content details::details-content { block-size: 0; overflow: clip;
+      transition: block-size .2s ease-out, content-visibility .2s allow-discrete; }
+    #main-content details[open]::details-content { block-size: auto; }
+  }
+}
 .page-title { font-size: clamp(34px, 4vw, 48px); line-height: 1.08; max-width: 1000px; margin-bottom: 20px; }
 #main-content > .eyebrow, .prose > .eyebrow, hgroup > .eyebrow { color: var(--ink-muted); margin-bottom: 16px; }
 .footer-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }

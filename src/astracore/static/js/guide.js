@@ -111,7 +111,7 @@ const OPTIONAL_IDS = new Set(['share', 'chain', 'batch']);
 const MAIN = STEPS.map((step, i) => OPTIONAL_IDS.has(step.id) ? -1 : i).filter(i => i >= 0);
 const RESULT = STEPS.length - 1;
 const QUESTIONS = MAIN.length - 1;
-STEPS.find(s => s.id === 'share').intro += ` <a href="/pi/settings?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
+STEPS.find(s => s.id === 'share').intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
 const routineOnly = step => step.isGoal || (step.id === 'cycle' && !st.selected_constellations?.length);
 STEPS.find(s => s.id === 'sell').intro = 'Each product goes to whichever enabled option pays most after the courier’s fees and your taxes' +
   (SELLER.name ? ` (${esc(SELLER.name)} sells: ${AC.pct(SELLER.sales_tax_pct, 2)} sales tax, ${AC.pct(SELLER.broker_fee_pct, 2)} broker fee).` : '.');
@@ -802,7 +802,7 @@ async function wireArea(step) {
       <label>Drop-off (where you collect products and ship them from)
         <select id="area-hub"><option value="">Auto: nearest courier pickup within 3 jumps of the best spot, otherwise the best PI system</option>
         ${(a.systems || []).map(n => `<option ${n === (st.hub_system || '') ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></label>
-      <p class="muted">Also on the <a href="/pi/area">Area page</a>, with every system listed.</p>`;
+      <p class="muted">Also on the <a href="/pi/plan/area">Area page</a>, with every system listed.</p>`;
     const apply = async () => {
       const ids = [...det.querySelectorAll('input[type=checkbox]:checked')].map(x => +x.value);
       areaSeq++;

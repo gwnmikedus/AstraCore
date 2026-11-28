@@ -20,6 +20,7 @@ function fixture(noArea = false) {
     $, cur: 1, QUESTIONS: 8, st: {home_system: 'Fictional Home', selected_constellations: noArea ? [] : [1]}, saving: false, results: {}, picks: {},
     SELL_COVERAGE: {local: true, courier: true, trade_hub: false}, saved: {},
     answered: new Set(), STEP_CONTEXT: {cycle: 'Pick a rhythm'}, esc: String,
+    FLOW: require('../src/astracore/static/js/guide-flow.js'), HOME_MARKET: 'Fictional Region', complete: {},
     AC: {icon: () => ''}, hourPicker: () => '', blockedNote: () => '', stepHelp: () => '', wireHour() {}, navigate() {}, commit() {}, go() {},
     choose: (step, id) => chosen.push(id), paint() {}, load() {},
     optOf: (step, id) => (step.options || []).find(o => o.id === id),
@@ -164,4 +165,36 @@ test('a saved answer the drop-off no longer offers is not pre-selected, so Conti
   context.showQuestion({id: 'sell', q: 'Selling?', match: () => 'nohaul', options: [
     {id: 'nohaul', label: 'Home'}, {id: 'self', label: 'Own trip'}]});
   assert.equal(context.picks.sell, undefined);
+});
+
+test('Products starts with market access, and explains why no tier changes a home-market-only plan (#377)', () => {
+  const {context, $} = fixture();
+  context.SELL_COVERAGE = {local: true, buyback: false, courier: false, trade_hub: false};
+  const options = [1, 2, 3, 4].map(id => ({id, label: 'Up to P' + id, patch: {max_tier: id}}));
+  const step = {id: 'tier', q: 'Products?', match: () => 1, options};
+  context.showQuestion(step);
+  assert.match($('q').innerHTML, /<p class="market-access limited" id="market-access"><span>Market access from Fictional Home: home market \(Fictional Region\) only\.<\/span><\/p>/);
+
+  Object.assign(context, {value: (s, r) => r.isk, HOME_SALE_NOTE: 'Regional estimate.',
+    byEffort: (s, res) => s.options.filter(o => res[o.id] && !res[o.id].error)});
+  context.AC.aboutSame = (a, b) => Math.abs(a - b) < 0.5e6;
+  const card = isk => ({isk, mix: 'P1', totals: {capital_isk: 0}, home_sale_unverified: true});
+  const res = {1: card(33e6), 2: card(33.2e6), 3: card(33e6), 4: card(33.1e6)};
+  assert.equal(context.cannotChangeHTML(step, res), '');          // not all cards are in yet
+  context.complete.tier = true;
+  const html = context.cannotChangeHTML(step, res);
+  assert.match(html, /None of these answers changes your plan\./);
+  assert.match(html, /No courier or trade hub is reachable from Fictional Home, so every product is valued at your home market \(Fictional Region\) only: P3 and P4 have few or no buyers there/);
+  assert.match(html, /Regional estimate\./);                       // the home-sale caveat isn't lost
+
+  res[2] = {...card(40e6), mix: 'P2'};                              // P2 pays, P3 and P4 add nothing
+  res[3] = {...card(40e6), mix: 'P2'}; res[4] = {...card(40.1e6), mix: 'P2'};
+  assert.match(context.cannotChangeHTML(step, res), /Higher answers here don’t change your plan\./);
+
+  context.SELL_COVERAGE = {local: true, courier: true, trade_hub: false};   // a courier: the cards really compare
+  assert.equal(context.cannotChangeHTML(step, res), '');
+  context.showQuestion(step);
+  assert.match($('q').innerHTML, /<p class="market-access" id="market-access"><span>Market access from Fictional Home: home market \(Fictional Region\) and courier to Jita \/ Amarr\.<\/span><\/p>/);
+  context.showQuestion({...step, id: 'share'});                    // other steps: no summary
+  assert.doesNotMatch($('q').innerHTML, /market-access/);
 });

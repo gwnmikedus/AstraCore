@@ -59,7 +59,46 @@
     return Math.max(0, Math.min(+settings.guide_step || 0, steps.length - 1));
   }
 
-  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, PLAN_STAGES};
+  // Market access from the drop-off (#377), shown at the start of Products and Buying: those cards are
+  // valued with these markets, and Selling comes later. coverage = the server's selling_coverage
+  // ({local, buyback, courier, trade_hub}); selfHaul = the cards assume the pilot's own trip to Jita/Amarr.
+  // Returns {limited, summary, why}: limited = no courier, trade hub or own trip reaches Jita or Amarr,
+  // so only the home market (and a buyback) values products and sells inputs. `why` explains, in plain words,
+  // why Products and Buying answers can't change the plan then; '' when they can.
+  function marketAccess(coverage, {home = '', homeMarket = '', selfHaul = false} = {}) {
+    const c = coverage || {};
+    const from = home ? ` from ${home}` : '';
+    const market = homeMarket ? `your home market (${homeMarket})` : 'your home market';
+    const channels = [];
+    if (c.local) channels.push(homeMarket ? `home market (${homeMarket})` : 'home market');
+    if (c.buyback) channels.push('corp buyback');
+    if (c.trade_hub) channels.push('trade hub');
+    else if (c.courier) channels.push('courier to Jita / Amarr');
+    else if (selfHaul) channels.push('your own trip to Jita / Amarr');
+    const reaches = !!(c.courier || c.trade_hub || selfHaul);
+    const joined = channels.length > 1 ? `${channels.slice(0, -1).join(', ')} and ${channels[channels.length - 1]}` : channels[0];
+    if (!channels.length) return {limited: false, summary: '', why: ''};
+    if (reaches) return {limited: false, summary: `Market access${from}: ${joined}.`, why: ''};
+    const sale = c.buyback
+      ? `products are valued at ${market} and the corp buyback only, and inputs can only be bought from what’s for sale at home`
+      : `every product is valued at ${market} only: P3 and P4 have few or no buyers there, and inputs can only be bought from what’s for sale there`;
+    return {limited: true, summary: `Market access${from}: ${joined} only.`,
+      why: `No courier or trade hub is reachable${from}, so ${sale}. ` +
+           'You choose how to sell at the Selling step, where you can also haul to Jita or Amarr yourself.'};
+  }
+
+  // Do answers that allow more (a higher tier, a bigger buy budget) leave the plan as it is? rows: one per
+  // answer in order, {value, mix, capital} or null for a card without a plan; same(a, b): ISK about the same.
+  // 'all' = every answer gives the same plan, 'some' = at least one gives the same plan as the answer before it.
+  function alikeAnswers(rows, same) {
+    const ok = (rows || []).filter(Boolean);
+    if (ok.length < 2 || ok.length < rows.length) return '';
+    const alike = (a, b) => a.mix === b.mix && Math.round(a.capital || 0) === Math.round(b.capital || 0) && same(a.value, b.value);
+    if (ok.every(r => alike(ok[0], r))) return 'all';
+    return ok.some((r, i) => i > 0 && alike(ok[i - 1], r)) ? 'some' : '';
+  }
+
+  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, alikeAnswers, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

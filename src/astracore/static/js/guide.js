@@ -428,6 +428,32 @@ function ownTripNoteHTML(step) {
     ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. Journey time, fuel and loss risk are not priced.</p></div></div>'
     : '<p class="muted own-trip-note" id="own-trip-note">No courier serves this drop-off, so these estimates assume you haul to Jita or Amarr yourself. You choose how to sell at the Selling step.</p>';
 }
+// Products and Buying are scored before Selling (#377): their start says which markets value the cards,
+// and when no courier or trade hub is reachable, why higher tiers or bigger budgets can't change the plan.
+const MARKET_STEPS = new Set(['tier', 'buy']);
+function marketAccess() {
+  return FLOW.marketAccess(SELL_COVERAGE, {home: st.home_system || st.hub_system || '', homeMarket: HOME_MARKET,
+    selfHaul: !!compareBase().use_self_haul});
+}
+function marketAccessHTML(step) {
+  if (!MARKET_STEPS.has(step.id) || !st.selected_constellations?.length) return '';
+  const access = marketAccess();
+  if (!access.summary) return '';
+  return `<p class="market-access${access.limited ? ' limited' : ''}" id="market-access">${AC.icon(access.limited ? 'store' : 'truck')}<span>${esc(access.summary)}</span></p>`;
+}
+// The answers here leave the plan as it is because nothing outside the home market is reachable: say why.
+function cannotChangeHTML(step, res) {
+  if (!MARKET_STEPS.has(step.id) || !complete[step.id]) return '';
+  const access = marketAccess();
+  if (!access.limited) return '';
+  const rows = step.options.map(o => res[o.id] && !res[o.id].error
+    ? {value: value(step, res[o.id]), mix: res[o.id].mix, capital: res[o.id].totals.capital_isk} : null);
+  const alike = FLOW.alikeAnswers(rows, AC.aboutSame);
+  if (!alike) return '';
+  const lead = alike === 'all' ? 'None of these answers changes your plan.' : 'Higher answers here don’t change your plan.';
+  const home = byEffort(step, res).some(o => res[o.id].home_sale_unverified) ? `<p>${HOME_SALE_NOTE}</p>` : '';
+  return `<div class="advice" id="market-limit"><h6>${AC.icon('store')} ${lead}</h6><p>${esc(access.why)}</p>${home}</div>`;
+}
 // The answers a question shows with the current answers `st`: the selling routes this drop-off has, and
 // "your current setting" when it matches none of the usual answers.
 function stepOptions(step) {
@@ -537,6 +563,7 @@ function showQuestion(step) {
     <p class="intro">${step.id === 'batch' && st.use_self_haul ? 'Balance quicker payouts against fewer trips and more cargo.' : STEP_CONTEXT[step.id]}</p>
     ${routineOnly(step) ? '' : '<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.</p>'}
     ${ownTripNoteHTML(step)}
+    ${marketAccessHTML(step)}
     ${step.id === 'chain' && autoTeamwork(st) ? '<p class="muted">This is on right now because you chose Up to P3 or P4: those chains rarely fit one character’s slots. Pick an answer to decide yourself.</p>' : ''}
     ${cur <= 1 ? blockedNote() : ''}
     <details class="question-explainer"><summary>How this affects your plan</summary><p>${step.id === 'batch' && st.use_self_haul ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move. Journey time, fuel and loss risk are not priced.' : step.intro}</p></details>
@@ -647,6 +674,7 @@ async function load(step) {
   if (!st.auto_area && coverage && JSON.stringify(coverage) !== JSON.stringify(SELL_COVERAGE)) {
     SELL_COVERAGE = coverage;
     if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
+    if ($('market-access')) $('market-access').outerHTML = marketAccessHTML(step);
   }
   results[step.id] = Object.fromEntries(rows.map(x => [x.id, x]));
   complete[step.id] = true;
@@ -811,6 +839,8 @@ function samePlanHTML(step, o, r, res) {
 
 function advice(step, rec, pick) {
   const res = results[step.id]; if (!res) return '';
+  const limit = cannotChangeHTML(step, res);
+  if (limit) return limit;
   if ((pick != null && res[pick]?.home_sale_unverified) ||
       (rec == null && byEffort(step, res).some(o => res[o.id].home_sale_unverified)))
     return `<div class="advice"><p>${HOME_SALE_NOTE}</p></div>`;

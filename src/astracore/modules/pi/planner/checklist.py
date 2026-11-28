@@ -4,8 +4,8 @@ Three kinds of things go into a new colony, and the checklist keeps them apart:
   * bought on the market  - one command center per planet (of that planet's type), plus an optional
                             starter stock of factory inputs. AstraCore only produces a list to paste
                             into EVE's Multibuy window; it never buys anything or places market orders.
-                            Each item is bought where its landed cost (price + courier to the drop-off)
-                            is lowest; the courier fee is shown separately, and home-market offers name the seller.
+                            Recorded factory inputs keep the plan’s source mix and unit quotes. Other
+                            startup items use current quotes under the saved delivery settings.
   * upgraded in game      - the command center level, paid from the wallet in the planetary interface
                             and capped by the Command Center Upgrades skill.
   * built in game         - the template's structures, also paid from the wallet when you submit.
@@ -55,7 +55,7 @@ DST_M3 = 60_000                    # a Deep Space Transport's cargo, for the fly
 COURIER_HUBS = {"jita": carrier.JITA, "amarr": carrier.AMARR}
 
 
-def hauling_routes(dropoff: str, area: Optional[dict], routes: Optional[List[dict]] = None) -> Dict[str, dict]:
+def hauling_routes(dropoff: str, area: Optional[dict], routes: Optional[List[dict]] = None, self_haul: bool = False) -> Dict[str, dict]:
     """How a purchase gets from each trade hub to the drop-off, per hub key:
       free      the drop-off is that hub;
       courier   a courier from the hub's station to the courier pickup nearest the drop-off. A tariff may
@@ -66,6 +66,9 @@ def hauling_routes(dropoff: str, area: Optional[dict], routes: Optional[List[dic
     for key, label in HUBS:
         if dropoff and dropoff == selling.HUB_SYSTEMS[key]:
             out[key] = {"status": "free"}
+            continue
+        if self_haul:
+            out[key] = {"status": "unpriced"}
             continue
         r = carrier.route(COURIER_HUBS[key], origin, routes) if origin else None
         approx = False
@@ -218,13 +221,32 @@ def own_trip(jumps: Optional[int], m3: float, hour_isk: float) -> Optional[dict]
     return {"jumps": jumps, "minutes": round(minutes, 1), "isk": round(minutes / 60 * max(0.0, hour_isk))}
 
 
+def _whole_shares(total: int, weights: List[float]) -> List[int]:
+    """Allocate whole units or ISK without losing the rounding remainder."""
+    if not weights:
+        return []
+    weight_sum = sum(weights)
+    exact = [total * weight / weight_sum for weight in weights] if weight_sum else [total / len(weights)] * len(weights)
+    shares = [math.floor(value) for value in exact]
+    order = sorted(range(len(weights)), key=lambda i: exact[i] - shares[i], reverse=True)
+    for index in order[:total - sum(shares)]:
+        shares[index] += 1
+    return shares
+
+
 def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float],
               books: Dict[int, dict], local: bool, dropoff: str, area: Optional[dict],
-              routes: Optional[List[dict]] = None, hour_isk: float = DEFAULT_HOUR_ISK) -> dict:
+              routes: Optional[List[dict]] = None, hour_isk: float = DEFAULT_HOUR_ISK,
+              settings: Optional[dict] = None) -> dict:
     """What to buy where, at the lowest landed cost. The command centers are priced first; the
     optional starter stock then only adds what it costs on top of the same courier contracts.
     A home-market seller is compared including your own trip there, valued at `hour_isk`."""
-    hauls = hauling_routes(dropoff, area, routes)
+    if settings is not None:
+        enabled = {m for m, flag in (("jita", "use_jita"), ("amarr", "use_amarr"), ("home", "use_local"))
+                   if settings.get(flag, True)}
+        books = {tid: {k: v for k, v in book.items() if k.split("_", 1)[0] in enabled}
+                 for tid, book in books.items()}
+    hauls = hauling_routes(dropoff, area, routes, self_haul=settings is not None and settings.get("use_self_haul") is not False)
     dist: dict = {}
     cc_lines = []
     for ptype, qty in sorted(cc_count.items()):
@@ -247,6 +269,15 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
     st_choice, st_contracts = allocate(st_lines, hauls, base)
 
     def rows(lines, choice, contracts):
+        freight = {}
+        for market, contract in contracts.items():
+            items = [line for line in lines if line["key"] in contract["lines"]]
+            weights = [_variable(hauls[market], line["qty"] * line["vol"],
+                                 line["qty"] * line["offers"][market]["unit"]) for line in items]
+            if not sum(weights):
+                weights = [line["qty"] * line["offers"][market]["unit"] for line in items]
+            amounts = _whole_shares(round(contract["fee"]), weights)
+            freight.update({line["key"]: amount for line, amount in zip(items, amounts)})
         out = []
         for ln in lines:
             m = choice.get(ln["key"])
@@ -256,14 +287,12 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
             haul, haul_note = 0.0, None
             h = hauls.get(m) if m else None
             if h and h["status"] == "courier":
-                c = contracts[m]
-                # the contract's fee, shared by each line's part of the variable cost
-                weights = {x["key"]: _variable(h, x["qty"] * x["vol"], x["qty"] * x["offers"][m]["unit"])
-                           for x in lines if x["key"] in c["lines"]}
-                haul = c["fee"] * weights[ln["key"]] / (sum(weights.values()) or 1.0)
+                haul = freight[ln["key"]]
                 haul_note = "courier" + (", tariff assumed from the reverse route" if h["approx"] else "")
             elif h and h["status"] == "unpriced":
-                haul_note = "haul it yourself (not priced)"
+                haul_note = ("Delivery not recorded; transport costs unknown."
+                             if settings is not None and "use_self_haul" not in settings else
+                             "haul it yourself (not priced)")
             elif h and h["status"] == "free":
                 haul_note = "no hauling: your drop-off is here"
             pickup = ln.get("pickup") if m == "home" else None
@@ -298,6 +327,57 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
     return {"hauls": hauls, "cc": rows(cc_lines, cc_choice, cc_contracts),
             "stock": rows(st_lines, st_choice, st_contracts),
             "contracts": summary(cc_contracts, "command_centers") + summary(st_contracts, "starter_stock")}
+
+
+def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], dropoff: str) -> Tuple[List[dict], List[str]]:
+    """Scale recorded source quantities, not courier contracts, to a restock or starter-stock list.
+
+    Saved unit costs are historical planning assumptions. Older courier quotes lack a goods/freight split;
+    keep that combined amount rather than inventing components or repricing the saved plan.
+    """
+    rows, unresolved = [], []
+    for item, total in need.items():
+        planned = next((r for r in bought if r.get("item") == item), {})
+        sources = [src for src in planned.get("sources") or [] if src.get("units_per_day", 0) > 0]
+        if (not sources or any(src.get("channel") not in selling.BUY_LABELS or
+                               src.get("isk_per_unit") is None for src in sources)):
+            unresolved.append(item)
+            continue
+        quantities = _whole_shares(math.ceil(total), [src["units_per_day"] for src in sources])
+        for src, qty in zip(sources, quantities):
+            if not qty:
+                continue
+            channel = src["channel"]
+            market = "home" if channel.startswith("local") else channel.split("_", 1)[0]
+            own = channel.endswith("_self")
+            free = market == "home" or dropoff == selling.HUB_SYSTEMS.get(market)
+            unit = float(src["isk_per_unit"])
+            goods_unit = src.get("goods_isk_per_unit")
+            if goods_unit is None and (own or free):
+                goods_unit = unit
+            freight_unit = None if goods_unit is None else max(0.0, unit - goods_unit)
+            total_isk = round(unit * qty)
+            goods = None if goods_unit is None else round(goods_unit * qty)
+            freight = None if freight_unit is None else total_isk - goods
+            if own:
+                note = "Own hauling; journey time, fuel and loss risk are not priced."
+            elif market == "home":
+                note = "Home-market pickup; confirm seller location and access."
+            elif free:
+                note = "No transport: the drop-off is this trade hub."
+            else:
+                note = ("Courier delivery assumed; saved unit allowance, not a current contract quote. "
+                        "Confirm minimum fees and cargo limits before contracting.")
+            if freight is None:
+                note += " Goods and freight are combined in this older quote."
+            rows.append({"key": item, "qty": qty, "market": market, "channel": channel,
+                         "where": LABELS[market] + (" · buy order" if "_order" in channel else ""),
+                         "unit_isk": round(unit, 2), "isk": goods if goods is not None else total_isk,
+                         "goods_isk": goods, "haul_isk": freight or 0, "landed_isk": total_isk,
+                         "haul_note": note, "combined_quote": goods is None, "plan_quote": True,
+                         "pickup": None, "trip": None, "estimated": False, "short": 0,
+                         "m3": qty * pi.volume(planned.get("type_id") or pi.by_name.get(item.lower()))})
+    return rows, unresolved
 
 
 def _compat(col: dict, tpl: Optional[dict], skill: int) -> dict:
@@ -443,8 +523,14 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
     # what to buy and where: lowest landed cost (price + courier to the drop-off)
     dropoff = plan.get("hub") or ""
     hour = float(settings.get("hour_isk", -1) if settings.get("hour_isk") is not None else -1)
-    buy = purchases(pi, cc_count, supply_need, books, local, dropoff, area, courier_routes,
-                    hour if hour >= 0 else DEFAULT_HOUR_ISK)
+    planned_need = {item: qty for item, qty in supply_need.items()
+                    if any(r.get("item") == item for r in plan.get("bought") or [])}
+    planned_rows, unresolved = plan_input_rows(pi, planned_need, plan.get("bought") or [], dropoff)
+    recorded = set(planned_need) - set(unresolved)
+    current_need = {item: qty for item, qty in supply_need.items() if item not in recorded}
+    buy = purchases(pi, cc_count, current_need, books, local, dropoff, area, courier_routes,
+                    hour if hour >= 0 else DEFAULT_HOUR_ISK, settings=settings)
+    buy["stock"] += planned_rows
     command_centers, estimated = [], False
     for r in buy["cc"]:
         ptype = r["key"][:-len(" Command Center")]
@@ -460,10 +546,21 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
     cc_isk = sum(c["isk"] for c in command_centers)
     supply_isk = sum(x["isk"] for x in supplies)
     cc_haul = sum(c["fee"] for c in buy["contracts"] if c["section"] == "command_centers")
-    st_haul = sum(c["fee"] for c in buy["contracts"] if c["section"] == "starter_stock")
-    used = {x["market"] for x in command_centers + supplies if x["market"]}
-    self_haul = sorted(LABELS[m] for m in used if buy["hauls"].get(m, {}).get("status") == "unpriced")
+    st_haul = sum(r["haul_isk"] for r in buy["stock"])
+    self_markets = set()
+    for row in command_centers + supplies:
+        if row.get("plan_quote"):
+            own_delivery = (row.get("channel") or "").endswith("_self")
+        else:
+            own_delivery = (settings.get("use_self_haul") is not None and
+                            buy["hauls"].get(row.get("market"), {}).get("status") == "unpriced")
+        if own_delivery and row.get("market"):
+            self_markets.add(row["market"])
+    self_haul = sorted(LABELS[m] for m in self_markets)
 
+    supply_totals: Dict[str, int] = defaultdict(int)
+    for row in supplies:
+        supply_totals[row["item"]] += row["qty"]
     cc_qty = sum(cc_count.values())
     return {
         "todo": len(todo), "new": sum(1 for c in todo if c["action"] == "new"),
@@ -473,10 +570,16 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
         "cc_local": any(c["where"] == LOCAL_MARKET for c in command_centers),
         "multibuy": carrier.paste_list({c["name"]: c["qty"] for c in command_centers}),
         "supplies": supplies, "supply_days": cycle_days,
-        "supplies_multibuy": carrier.paste_list({s["item"]: s["qty"] for s in supplies}),
+        "supplies_multibuy": carrier.paste_list(supply_totals),
         "unpriced": unpriced,
+        "purchase_note": ("Recorded bought inputs use the saved plan’s source mix and unit quotes; optional quantities are scaled. "
+                          "Other startup items use current cached quotes. Customs are separate. "
+                          "Own-trip time, fuel and loss risk are not priced."
+                          + (" Delivery is not recorded for this older plan; confirm transport before buying."
+                             if "use_self_haul" not in settings else "")),
         "costs": {"command_centers": round(cc_isk), "upgrades": upgrades_isk, "structures": structures_isk,
-                  "supplies": round(supply_isk), "estimated_cc": estimated,
+                  "supplies": round(supply_isk), "supplies_landed": round(sum(r["landed_isk"] for r in supplies)),
+                  "estimated_cc": estimated,
                   "hauling": round(cc_haul), "supplies_hauling": round(st_haul),
                   "total": round(cc_isk + cc_haul + upgrades_isk + structures_isk)},   # starter stock is optional
         "hauling": {"contracts": buy["contracts"], "self_haul": self_haul, "dropoff": dropoff,

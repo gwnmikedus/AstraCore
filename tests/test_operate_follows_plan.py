@@ -66,7 +66,8 @@ def test_home_next_up_uses_operates_area(browser, eve, monkeypatch, pi):
     named = [item["where"] for item in with_area[:3] if "Test-Sys" in item["where"]]
     assert named
     for where in named:
-        assert where in html and where in home
+        assert where in html
+    assert 'class="next-up-list"' not in home     # Home only counts them and hands off to Operate (#313)
 
 
 def test_operate_advises_with_the_active_plans_answers(browser, eve, pi):

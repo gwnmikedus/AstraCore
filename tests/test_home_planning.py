@@ -52,6 +52,10 @@ def test_invalid_home_and_oversized_ranges_do_not_fall_back(monkeypatch):
         return {'regions': [{'id': 1, 'name': 'Fictional Region'}]}
     monkeypatch.setattr(space.public, 'resolve_names', names)
     assert 'not found' in asyncio.run(space.load_home(None, 'Fictional Region', 0))['home_error']
+    async def missing(*args):
+        raise space.ESIError('fictional unknown name', 404)
+    monkeypatch.setattr(space.public, 'resolve_names', missing)
+    assert 'not found' in asyncio.run(space.load_home(None, 'Unknown Home', 0))['home_error']
     assert '0 and 6' in asyncio.run(space.load_home(None, 'HUB', 20))['home_error']
     monkeypatch.setattr(space, 'HOME_MAX_SYSTEMS', 0)
     async def home(*args):

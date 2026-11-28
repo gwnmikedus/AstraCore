@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 from astracore import db
 from astracore.esi import public
-from astracore.esi.client import ESIClient
+from astracore.esi.client import ESIClient, ESIError
 from . import area as area_mod
 
 SPACE_KEY_PREFIX = "space:"
@@ -133,7 +133,12 @@ async def load_home(esi: ESIClient, name: str, max_jumps: int, force: bool = Fal
     cached = area_mod.cached(query) if query else None
     if cached is not None:
         return cached
-    resolved = await public.resolve_names(esi, [name.strip()])
+    try:
+        resolved = await public.resolve_names(esi, [name.strip()])
+    except ESIError as error:
+        if error.status != 404:
+            raise
+        resolved = {}
     home = next((row for row in resolved.get("systems", [])
                  if row["name"].casefold() == name.strip().casefold()), None)
     if home is None:

@@ -87,7 +87,7 @@ terms again).
 
 ## Red Frog Freight and Black Frog Logistics: review
 
-Both are priced from one public calculator and API at red-frog.org (the old Black Frog domains no longer resolve). The maintainer confirmed that public information may be used with every source credited; he is informing the owners (AstraCore is in beta).
+Both are priced from one public calculator and API at red-frog.org (the old Black Frog domains no longer resolve). The maintainer confirmed that public information may be used with every source credited; the maintainer is informing the owners (AstraCore is in beta).
 
 | | |
 |---|---|

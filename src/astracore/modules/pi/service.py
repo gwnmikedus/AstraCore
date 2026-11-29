@@ -12,6 +12,7 @@ import time
 from typing import Dict, List, Optional
 
 from astracore import db
+from astracore.core import fmt
 from astracore.core.solvegate import GATE, Skipped, Superseded, cache_key
 from astracore.esi import errors as esi_errors
 from astracore.esi.client import ESIClient

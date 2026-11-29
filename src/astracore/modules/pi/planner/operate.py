@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Dict, List, Optional
 
 from ..settings import Settings
-from astracore.esi.character import locations, unknown_location
+from astracore.esi.character import location_access, locations, unknown_location
 from ..static_data import carrier
 from ..static_data.sde_loader import PIData
 from . import selling, skills
@@ -101,8 +101,15 @@ def colonies_status(pi: PIData, characters: List[dict], area: Optional[dict]) ->
 
 
 STRUCTURE_ID_MIN = 1_000_000_000_000   # player structures; lower ids are NPC stations and other locations
-NO_ACCESS_NOTE = ("You can't dock in this structure any more, so nothing here can be hauled or sold. "
-                  "Regain docking access, or use asset safety from the Assets window to move it to a station.")
+# Only for a structure ESI confirmed this character can't read (403). Asset safety has rules (where it
+# applies, a fee, a delay), so the note points at confirming the location and CCP's article first.
+NO_ACCESS_NOTE = ("EVE says this character has no docking access to this structure, so nothing here can be "
+                  "hauled or sold. First check in EVE's Assets window where it is. Then regain docking access, or, "
+                  "outside wormhole space, use asset safety to move it to an NPC station: that costs a fee and "
+                  "takes days, see CCP's Asset Safety article for the current rules.")
+UNRESOLVED_NOTE = ("EVE didn't answer when AstraCore looked this location up, so where it is isn't known yet. "
+                   "It's left out of sale totals and Next up until a later refresh finds it. "
+                   "This doesn't mean you lost access.")
 
 
 def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: List[dict],
@@ -124,12 +131,20 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
     out = []
     for (who, lid), stock in groups.items():
         loc = private_locations.get((who, lid)) or locs.get(lid) or unknown_location(lid)
+        access = location_access(loc)
+        if access != "ok":
+            loc = {**loc, "name": unknown_location(lid, access)["name"]}   # older records said "no access" for any failure
         here = loc.get("system", "")
-        no_access = bool(loc.get("unknown")) and lid > STRUCTURE_ID_MIN
+        no_access = access == "denied" and lid > STRUCTURE_ID_MIN
+        unresolved = access != "ok" and not no_access
         if no_access:
-            # A structure you can't dock in: nothing can be hauled, contracted or sold from it.
+            # A structure ESI says you can't dock in: nothing can be hauled, contracted or sold from it.
             plan = {"batches": [], "net_per_cycle": 0, "unsellable": [], "no_access": True,
                     "note": NO_ACCESS_NOTE}
+        elif unresolved:
+            # Where it is isn't known: no sale plan, and nothing counted until a refresh resolves it.
+            plan = {"batches": [], "net_per_cycle": 0, "unsellable": [], "unresolved": True,
+                    "note": UNRESOLVED_NOTE}
         else:
             origin, jumps = selling.courier_origin(here, area)
             plan = selling.sell_plan(pi, skills.for_character(s, by_name[who]), books, here,
@@ -144,6 +159,7 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
             plan["own_tax_pct"] = own["sales_tax_pct"]
         out.append({"character": who, "location": loc["name"], "system": here, "location_id": lid,
                     "unknown_location": bool(loc.get("unknown")), "no_access": no_access,
+                    "unresolved": unresolved, "actionable": not (no_access or unresolved),
                     "items": {pi.name(t): int(q) for t, q in stock.items()},
                     "m3": round(sum(q * pi.volume(t) for t, q in stock.items()), 1),
                     "jita_value": round(sum(q * books.get(t, {}).get("jita_buy", 0) for t, q in stock.items())),
@@ -168,16 +184,20 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
     seller = next((g.get("seller") for g in stock if g.get("seller")), None)
     total_m3 = sum(g["m3"] for g in stock)
     total_value = sum(g["jita_value"] for g in stock)
+    actionable_value = sum(g["jita_value"] for g in stock if g.get("actionable", True))
     net = sum(b["net"] for g in stock for b in g["plan"]["batches"] if not b.get("hold"))
     gain = sum(g["plan"].get("seller_gain", 0) for g in stock)
     handover = sorted({g["character"] for g in stock if g["plan"].get("seller_gain")})
     advice: Dict[str, dict] = {}
     for g in stock:
         where = g["location"] + (f" ({g['system']})" if g["system"] else "")
-        if g["plan"].get("no_access"):
-            a = advice.setdefault("no_access", {"label": "Regain access or use asset safety", "channel": "no_access",
-                                                "m3": 0.0, "net": 0.0, "where": [], "hold": True,
-                                                "note": g["plan"].get("note")})
+        blocked = "no_access" if g["plan"].get("no_access") else "unresolved" if g["plan"].get("unresolved") else None
+        if blocked:
+            label = ("Regain access, or check asset safety rules" if blocked == "no_access"
+                     else "Location not resolved yet")
+            a = advice.setdefault(blocked, {"label": label, "channel": blocked,
+                                            "m3": 0.0, "net": 0.0, "where": [], "hold": True,
+                                            "note": g["plan"].get("note")})
             a["m3"] += g["m3"]
             if where not in a["where"]:
                 a["where"].append(where)
@@ -200,7 +220,8 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
         if sum(b["m3"] for b in hauled) >= BIG_STACK_M3:
             reality.append(_reality(g, hauled, area))
     self_haul = any(b["channel"].endswith("_self") and not b.get("hold") for g in stock for b in g["plan"]["batches"])
-    return {"total_m3": round(total_m3, 1), "total_value": round(total_value), "net": round(net),
+    return {"total_m3": round(total_m3, 1), "total_value": round(total_value),
+            "actionable_value": round(actionable_value), "net": round(net),
             "seller": seller, "seller_gain": round(gain), "handover": handover, "self_haul": self_haul,
             "home_sale_unverified": any(a["channel"] == "local_buy" for a in advice.values()),
             "advice": sorted(advice.values(), key=lambda a: -a["net"]), "unsellable": unsellable,

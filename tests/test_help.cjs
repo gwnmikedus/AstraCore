@@ -163,3 +163,21 @@ test('no tier note when the plan uses every tier it may, or without numbers', ()
   const t = AC.tierHelp({allowed: 3, used: 2, miners: 5, factory_miners: {}});
   assert.match(t.text, /^Higher-tier factories need their complete input chain and suitable planets\./);
 });
+
+test('the tier help says where each higher tier dropped out (#410)', () => {
+  const {AC} = page();
+  const need = {allowed: 4, used: 1, miners: 1, factory_miners: {}, buying: true, teamwork: false,
+    dropouts: {
+      4: [{product: 'Sterile Conduits', code: 'storage', util: 0.36, text: 'Its launchpad holds one 3-day restock only at 36% of full speed.'},
+          {product: 'Nano-Factory', code: 'input_quote', util: 0.36, text: 'No seller quote for Industrial Explosives, so that input needs colonies of your own.'},
+          {product: 'Broadcast Node', code: 'template', util: null, text: 'No DalShooth template builds Broadcast Node.'}],
+      2: [{product: 'Polyaramids', code: 'margin', util: 1, text: 'One colony would net about 1.2M ISK/day.'}],
+      3: [{product: 'Robotics', code: 'skill', util: null, text: 'Its DalShooth template needs Command Center Upgrades 3; your best character has 2.'}],
+    }};
+  const t = AC.tierHelp(need);
+  assert.equal(t.question, 'Why no P2 factories?');
+  assert.match(t.text, /Where P2 dropped out: Polyaramids: One colony would net about 1\.2M ISK\/day\. Where P3 dropped out: Robotics: Its DalShooth template needs/);
+  assert.match(t.text, /Where P4 dropped out: Sterile Conduits: Its launchpad holds .* Nano-Factory: No seller quote for Industrial Explosives/);
+  assert.doesNotMatch(t.text, /Broadcast Node/);   // a gated candidate is named only when nothing in its tier passes
+  assert.equal(AC.dropoutLines({}).length, 0);       // plans saved before #410
+});

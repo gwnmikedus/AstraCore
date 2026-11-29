@@ -22,7 +22,7 @@ from .intel import area as area_mod
 from .intel import richness as rich
 from .intel import space as space_mod
 from .module import PI_REQUIRED
-from .planner import areas, checklist, compare, demand, haul, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
+from .planner import areas, checklist, compare, demand, dropouts, haul, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
 from .planner import courier_reach as courier_reach_mod
 from .planner import hub_reach
 from .planner import skills as skills_mod
@@ -750,6 +750,8 @@ def _run_plan(ctx) -> dict:
             "voc_origin", f"No courier picks up in {ctx['dropoff']}: courier values assume you move the goods to "
             f"{ctx['origin']} ({notices.plural(ctx['origin_jumps'], 'jump')}) first.", steps=("area",), level="info"))
     res["income_check"] = income_check(res)
+    if (res.get("tier_need") or {}).get("dropouts"):   # #410: a higher tier whose buyers can't take a shipment
+        dropouts.thin_bids(ctx["pi"], ctx["s"], ctx["books"], ctx.get("sell_channels"), res["tier_need"]["dropouts"])
     richness_sources(res["colonies"], ctx["manual_overrides"], ctx["measured"])
     n_measured = len([p for p in ctx["measured"] if p not in ctx["manual_overrides"]])
     if n_measured:

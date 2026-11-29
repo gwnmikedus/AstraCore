@@ -99,6 +99,21 @@ def test_an_input_the_plan_really_buys_is_kept():
     assert optimizer.without_top_ups(instances, {GRIT: 2000.0, FIBRE: 1.0}) == {GRIT: 2000.0}
 
 
+def test_factories_on_bought_inputs_stay_in_one_system_per_character():
+    # Eight factories with every input bought (no feeders), four planets in each of two systems, two characters
+    # with four slots: each character takes one system rather than the factories being dealt out in turn.
+    planets = {pid: {"planet_id": pid, "system_id": sid, "system": f"Fictional system {sid}"}
+               for sid in (1, 2) for pid in range(100 * sid + 1, 100 * sid + 5)}
+    instances = [{"planet_id": pid, "setup": _factory(), "util": 1.0, "share": 0} for pid in sorted(planets)]
+    pool = {FIBRE: 8 * 4000.0, GRIT: 8 * 4000.0}
+    owner, links = optimizer._assign_teamwork(FakePI(), instances, _chars(2, 4), planets, pool)
+    assert len(owner) == 8
+    stops = {cid: {planets[instances[i]["planet_id"]]["system_id"] for i, c in owner.items() if c == cid}
+             for cid in set(owner.values())}
+    assert all(len(s) == 1 for s in stops.values()) and len(stops) == 2
+    assert all(lk[0] == optimizer.MARKET for lk in links)
+
+
 def test_teamwork_p4_plan_has_no_swaps_and_few_transfers():
     pi, s, area, systems, chars, target, templates = p4_scenario()
     res = optimizer.plan(pi, s, area, systems, chars, {target: 1e9}, templates, head_yield=3000)

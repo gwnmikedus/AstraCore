@@ -681,6 +681,15 @@ def _run_plan(ctx) -> dict:
         if trip["inputs_dominate"]:
             res["warnings"].append(notices.note("self_haul_inputs", haul.inputs_text(trip),
                                                  steps=("buy", "sell"), level="warn"))
+    sent = haul.courier(res, ctx["s"])
+    if sent:   # #390: the same checks for couriers, each leg against its route's max m³ per contract
+        res["courier_haul"] = sent
+        if sent["over_capacity"]:
+            res["warnings"].append(notices.note("courier_volume", haul.courier_volume_text(sent),
+                                                 steps=("sell", "buy", "batch"), level="warn"))
+        if sent["inputs_dominate"] and not (trip and trip["inputs_dominate"]):
+            res["warnings"].append(notices.note("courier_inputs", haul.inputs_text(sent),
+                                                 steps=("buy", "sell"), level="warn"))
     if res.get("self_haul"):
         estimate = (f" Your own trips are estimated at about {trip['minutes_per_week']:g} minutes a week "
                     f"({trip['trips']} round trip{'s' if trip['trips'] != 1 else ''} of about {trip['minutes_per_trip']} "
@@ -811,6 +820,7 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
             "channels": sorted({b["label"] for b in sp.get("batches", []) if not b.get("hold")}),
             "warnings": len(res.get("warnings", [])), "facts": compare.plan_facts(res, s),
             "self_haul_trip": res.get("self_haul_trip"),
+            "courier_haul": res.get("courier_haul"),
             "area_choice": res.get("area_choice"),
             "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto"))}
 

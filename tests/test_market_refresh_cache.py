@@ -148,16 +148,16 @@ OPTIONS = [{'id': d, 'patch': {'cycle_days': d}} for d in (1, 2)]
 def test_the_comparison_stream_sends_stale_cards_then_ready_then_current_ones(market):
     events = stream(market, OPTIONS)
     assert not any('ready' in e for e in events)                      # nothing stale: as before
-    assert [e['card']['totals']['isk_per_day'] for e in events if 'card' in e] == [100, 200]
+    assert sorted(e['card']['totals']['isk_per_day'] for e in events if 'card' in e) == [100, 200]   # cards arrive as solved
     market.refresh(120)
     events = stream(market, OPTIONS)
     kinds = [next(iter(k for k in e if k in ('card', 'ready', 'done', 'queue'))) for e in events]
     assert kinds.index('ready') == 2 and kinds[-1] == 'done'
     first = [e['card'] for e in events[:kinds.index('ready')] if 'card' in e]
-    assert [(c['totals']['isk_per_day'], c['stale'], c['refreshing']) for c in first] == [(100, True, True), (200, True, True)]
+    assert sorted((c['totals']['isk_per_day'], c['stale'], c['refreshing']) for c in first) == [(100, True, True), (200, True, True)]
     assert all(c['priced_at'] < market.m['books'] for c in first)
     after = [e['card'] for e in events[kinds.index('ready'):] if 'card' in e]
-    assert [(c['id'], c['totals']['isk_per_day']) for c in after] == [(1, 120), (2, 240)]
+    assert sorted((c['id'], c['totals']['isk_per_day']) for c in after) == [(1, 120), (2, 240)]
     assert not any(c.get('stale') for c in after)
     assert stream(market, OPTIONS)[-1] == {'done': True}
     assert len(market.calls) == 4

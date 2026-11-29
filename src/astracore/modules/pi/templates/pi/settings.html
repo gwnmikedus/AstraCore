@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_artwork.html" import artwork %}
-{% from "pi/_fields.html" import num, check %}
+{% from "pi/_fields.html" import num, check, text %}
 {% from "pi/_own_couriers.html" import courier_fields, courier_summary %}
 {% block content %}
 <header class="ac-page-header context-header">
@@ -12,7 +12,7 @@
 {% set yield_live = s.auto_calibrate and calibrated %}
 <article>
   <header><strong>Selling &amp; taxes</strong></header>
-  <p class="muted">Buyback terms and courier fees are shared site assumptions. See <a href="/couriers">Couriers</a> for the credited tariff reference.</p>
+  <p class="muted">Courier fees are shared site assumptions. See <a href="/couriers">Couriers</a> for the credited tariff reference.</p>
   <p>{% if s.taxes_from_skills %}Sales tax and broker fee come from your characters’ skills and standings.
     {% else %}You entered sales tax {{ s.sales_tax_pct|pct }} and broker fee {{ s.broker_fee_pct|pct }} yourself
     (<a href="/pi/plan/assumptions?expert=1#expert-taxes">Expert</a>).{% endif %}</p>
@@ -74,6 +74,41 @@
 
 <form method="post" action="/pi/plan/assumptions">
 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+<article id="buyback">
+  <header><strong>Your buyback</strong></header>
+  <p>Many alliances and corps buy their members’ PI at a share of the Jita buy price. Enter yours and the Selling step offers it;
+    the plan, batches and Operate then name it and where to contract it. AstraCore can’t check that you may use it or what it accepts: confirm that with your buyback.</p>
+  {% if buyback %}<p class="ok"><small>Plans sell to <strong>{{ buyback.name }}</strong>: {{ buyback.rates() }}{% if buyback.location %}, at {{ buyback.location }}{% endif %}.</small></p>
+  {% else %}<p class="muted"><small>No buyback yet: plans don’t offer one.</small></p>{% endif %}
+  {% if built_in_buybacks %}
+  <label>Sell to
+    <select name="buyback_id">
+      <option value="" {{ 'selected' if not s.buyback_id }}>Your own buyback when entered, otherwise {{ built_in_buybacks[0].name }}</option>
+      <option value="own" {{ 'selected' if s.buyback_id == 'own' }}>Your own buyback (below)</option>
+      {% for b in built_in_buybacks %}<option value="{{ b.id }}" {{ 'selected' if s.buyback_id == b.id }}>{{ b.name }}: {{ b.rates() }}</option>{% endfor %}
+    </select>
+  </label>
+  {% endif %}
+  <div class="grid">
+    {{ text(s, 'buyback_name', 'Name', 'For example “Alliance buyback”. Leave empty to have no buyback of your own.', 60) }}
+    {{ text(s, 'buyback_location', 'Station or system', 'Where you contract it. Empty = your drop-off.', 100) }}
+  </div>
+  <div class="grid">
+    {{ num(s, 'buyback_pct_p1', 'P1: % of Jita buy') }}
+    {{ num(s, 'buyback_pct', 'P2–P4: % of Jita buy') }}
+  </div>
+  <fieldset>
+    <legend>Tiers it refuses</legend>
+    <input type="hidden" name="buyback_refused" value="">
+    {% for t in (1, 2, 3, 4) %}<label class="inline-check"><input type="checkbox" name="buyback_refused" value="{{ t }}" {{ 'checked' if t in s.buyback_refused }}> P{{ t }}</label>{% endfor %}
+  </fieldset>
+  <div class="grid">
+    {{ text(s, 'buyback_contract_to', 'Contract to', 'The character or corporation the Item Exchange contract goes to. Empty = the name above.', 100) }}
+    {{ text(s, 'buyback_site', 'Appraisal or terms page (optional)', 'An https:// link, shown with the batches.', 300, 'url') }}
+  </div>
+  <button name="section" value="buyback">Save</button>
+</article>
+
 {# One collapsed home for the planner's expert assumptions (issue #105). The guided setup never asks these. #}
 <details class="box expert" id="expert" {{ 'open' if expert_open }}>
   <summary><strong>Expert</strong> <span class="muted">planner assumptions most pilots never need to change</span></summary>

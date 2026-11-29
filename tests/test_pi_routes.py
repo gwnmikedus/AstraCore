@@ -36,7 +36,7 @@ def test_wizard_save_changes_only_what_was_sent(browser, eve):
     assert r.status_code == 200
     s = store.load_settings(pid)
     assert (s.cycle_days, s.effort, s.max_tier, s.guide_step, s.answered) == (7, 10, 4, 2, ["goal", "cycle"])
-    assert s.buyback_pct == 90.0                                       # admin-only value can't be set by a profile
+    assert s.buyback_pct == 90.0                                       # the buyback is saved through /api/buyback only
 
 
 def test_plan_header_distinguishes_connected_and_eligible_characters(browser, eve, monkeypatch):
@@ -66,12 +66,12 @@ def test_plan_header_distinguishes_connected_and_eligible_characters(browser, ev
 
 def test_admin_values_override_profile_settings():
     pid = db.create_profile("Admin test")
-    store.save_admin_settings({"buyback_pct": "85"})
+    store.save_admin_settings({"solver_time_limit": "30"})
     try:
-        assert store.load_settings(pid).buyback_pct == 85.0
-        assert "buyback_pct" not in (db.module_settings(pid, "pi") or {})
+        assert store.load_settings(pid).solver_time_limit == 30
+        assert "solver_time_limit" not in (db.module_settings(pid, "pi") or {})
     finally:
-        store.save_admin_settings({"buyback_pct": "90"})
+        store.save_admin_settings({"solver_time_limit": "6"})
         db.delete_profile(pid)
 
 

@@ -18,12 +18,12 @@ def _hub_label(station: str) -> str:
     return carrier.MARKET_HUBS.get(station, {}).get("label", station)
 
 
-def reach(home: str, area: Optional[dict]) -> dict:
+def reach(home: str, area: Optional[dict], settings: Optional[Settings] = None) -> dict:
     """The markets a home reaches: the regional home market, the nearest courier pickup and the trade hubs.
 
     Courier distance comes from `selling.courier_origin`, so the panel and the plans agree on it."""
     origin, jumps = selling.courier_origin(home, area)
-    coverage = selling.coverage(home, area)
+    coverage = selling.coverage(home, area, settings)
     hubs = [_hub_label(dest) for dest in carrier.HUB_STATIONS if origin and carrier.route(origin, dest)]
     at_hub = home in selling.HUB_SYSTEMS.values()
     return {
@@ -89,7 +89,8 @@ def access(system: Optional[dict], home: Optional[dict]) -> dict:
 
 
 def _option(oid: str, system: str, area: Optional[dict], home_row: Optional[dict], dist: dict,
-            max_jumps: int, max_systems: int, jumps: Optional[int] = None, **extra) -> dict:
+            max_jumps: int, max_systems: int, jumps: Optional[int] = None, settings: Optional[Settings] = None,
+            **extra) -> dict:
     """One option. `jumps` from home is only used when the system lies outside the loaded area."""
     row = area_mod.system_by_name(area, system) if area else None
     if row:
@@ -98,7 +99,7 @@ def _option(oid: str, system: str, area: Optional[dict], home_row: Optional[dict
             "max_jumps": max_jumps, "max_systems": max_systems,
             "patch": {"home_system": system, "hub_system": system, "auto_area": False,
                       "max_jumps": max_jumps, "max_systems": max_systems},
-            "reach": reach(system, area), "access": access(row, home_row), **extra}
+            "reach": reach(system, area, settings), "access": access(row, home_row), **extra}
 
 
 def decision(home: str, area: Optional[dict], settings: Settings, overrides: Optional[dict] = None) -> dict:
@@ -115,7 +116,7 @@ def decision(home: str, area: Optional[dict], settings: Settings, overrides: Opt
     max_systems = max(0, int(settings.max_systems or 0))
     home_row = area_mod.system_by_name(area, home) if area else None
     dist = area_mod.jumps_from(area, home_row["system_id"]) if home_row else {}
-    options = [_option("stay", home, area, home_row, dist, max_jumps, max_systems)]
+    options = [_option("stay", home, area, home_row, dist, max_jumps, max_systems, settings=settings)]
     notes = []
 
     pickup, pickup_jumps = selling.courier_origin(home, area)
@@ -131,10 +132,10 @@ def decision(home: str, area: Optional[dict], settings: Settings, overrides: Opt
         best = None
     best_is_pickup = bool(best and pickup and best["name"].casefold() == pickup.casefold())
     if best and not best_is_pickup:
-        options.append(_option("best_area", best["name"], area, home_row, dist, max_jumps, max_systems))
+        options.append(_option("best_area", best["name"], area, home_row, dist, max_jumps, max_systems, settings=settings))
     if pickup:
-        options.append(_option("courier", pickup, area, home_row, dist, max_jumps, max_systems,
+        options.append(_option("courier", pickup, area, home_row, dist, max_jumps, max_systems, settings=settings,
                                jumps=pickup_jumps, provider=carrier.pickup_name(pickup), best_area=best_is_pickup))
     if max_jumps < WIDER_JUMPS or max_systems:
-        options.append(_option("wider", home, area, home_row, dist, WIDER_JUMPS, 0))
+        options.append(_option("wider", home, area, home_row, dist, WIDER_JUMPS, 0, settings=settings))
     return {"options": options, "notes": notes, "poco_tax_pct": settings.poco_tax_pct}

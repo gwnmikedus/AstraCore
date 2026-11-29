@@ -56,7 +56,7 @@ const STEPS = [
    intro: '',
    options: [
      {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
-     {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
+     {id: 'buyback', icon: 'handshake', label: 'Sell to your buyback', patch: SELL.buyback, blurb: 'Your alliance or corp buyback only. Confirm eligibility, accepted products and current terms with it.'},
      {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
      {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. The trip is estimated for your ship (under Fine-tune); loss risk is not priced.'},
      {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
@@ -147,7 +147,7 @@ const extrasOf = step => allExtrasOf(step).filter(x => !x.when || x.when(st));
 const hostOf = id => EXTRAS[id] ? STEPS.find(s => (s.extras || []).includes(id)) : STEPS.find(s => s.id === id);
 EXTRAS.share.intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
 const routineOnly = step => step.isGoal || (step.id === 'cycle' && (!st.home_system || !st.selected_constellations?.length));
-STEPS.find(s => s.id === 'sell').intro = 'The plan uses only your chosen selling route, after transport fees and your taxes. Local prices remain conditional until you verify an actual buyer. Corp buyback uses the site’s configured terms; it does not discover private corp arrangements' +
+STEPS.find(s => s.id === 'sell').intro = 'The plan uses only your chosen selling route, after transport fees and your taxes. Local prices remain conditional until you verify an actual buyer. A buyback is valued with the terms you enter under “Your alliance or corp buyback”; AstraCore doesn’t know private arrangements' +
   (SELLER.name ? ` (${esc(SELLER.name)} sells: ${AC.pct(SELLER.sales_tax_pct, 2)} sales tax, ${AC.pct(SELLER.broker_fee_pct, 2)} broker fee).` : '.');
 
 // ---- state ----------------------------------------------------------------------------------
@@ -429,6 +429,67 @@ function wireFineTune(step) {
   });
 }
 
+// ---- your buyback (#430): entered on the Selling step, saved at once, then the answers are compared again ----
+let BUYBACK_FORM = Object.fromEntries(Object.entries(S).filter(([k]) => k.startsWith('buyback_')));
+let buybackOpen = false;
+function buybackHTML(step) {
+  if (step.id !== 'sell' || routineOnly(step)) return '';
+  const f = BUYBACK_FORM, own = !!String(f.buyback_name || '').trim();
+  const refused = new Set((f.buyback_refused || []).map(Number));
+  const field = (name, label, attrs = '') =>
+    `<label>${label}<input name="${name}" value="${esc(f[name] ?? '')}" autocomplete="off" ${attrs}></label>`;
+  return `<details class="question-explainer buyback-setup" id="buyback-setup" ${buybackOpen ? 'open' : ''}>
+    <summary>Your alliance or corp buyback <span class="muted">· ${esc(FLOW.buybackSummary(SELL_COVERAGE.buyback))}</span></summary>
+    <form id="buyback-form" class="buyback-form">
+      <p>Sell to a buyback instead of hauling? Enter its terms and the answers above include it. AstraCore can’t check that you may use it or what it accepts.</p>
+      <div class="grid">
+        ${field('buyback_name', 'Name', 'maxlength="60" required placeholder="Alliance buyback"')}
+        ${field('buyback_location', 'Station or system <small class="muted">(empty = your drop-off)</small>', 'maxlength="100"')}
+      </div>
+      <div class="grid">
+        ${field('buyback_pct_p1', 'P1: % of Jita buy', 'inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"')}
+        ${field('buyback_pct', 'P2–P4: % of Jita buy', 'inputmode="decimal" pattern="[0-9]+([.,][0-9]+)?"')}
+      </div>
+      <fieldset class="buyback-refused"><legend>Tiers it refuses</legend>${[1, 2, 3, 4].map(t =>
+        `<label><input type="checkbox" name="buyback_refused" value="${t}" ${refused.has(t) ? 'checked' : ''}> P${t}</label>`).join('')}</fieldset>
+      <div class="grid">
+        ${field('buyback_contract_to', 'Contract to <small class="muted">(empty = its name)</small>', 'maxlength="100"')}
+        ${field('buyback_site', 'Appraisal or terms page <small class="muted">(optional)</small>', 'type="url" maxlength="300" placeholder="https://"')}
+      </div>
+      <div class="buyback-actions"><button type="submit">Save buyback</button>${own ? '<button type="button" class="outline secondary" id="buyback-clear">Remove</button>' : ''}
+        <span class="muted" id="buyback-status" role="status" aria-live="polite"></span></div>
+    </form>
+  </details>`;
+}
+function wireBuyback(step) {
+  const box = $('buyback-setup');
+  if (!box || !box.addEventListener) return;
+  box.addEventListener('toggle', () => { buybackOpen = box.open; });
+  const status = text => { if ($('buyback-status')) $('buyback-status').textContent = text; };
+  const send = async body => {
+    if (saving) return;
+    status('Saving…');
+    const r = await AC.post(API + '/buyback', body);
+    if (r.superseded) return;
+    if (r.error) { status(r.error); return; }
+    BUYBACK_FORM = r.settings;
+    Object.assign(st, r.settings);
+    Object.assign(saved, r.settings);
+    SELL_COVERAGE = {...SELL_COVERAGE, buyback: r.buyback && (!r.buyback.home_only || SELL_COVERAGE.local) ? r.buyback : false};
+    if (!SELL_COVERAGE.buyback && picks[step.id] === 'buyback') delete picks[step.id];
+    buybackOpen = true;
+    showQuestion(step);   // the buyback answer appears, changes or goes, and every answer is compared again
+    status(body.clear ? 'Removed.' : 'Saved.');
+  };
+  $('buyback-form').onsubmit = event => {
+    event.preventDefault();
+    const d = new FormData($('buyback-form'));
+    send({...Object.fromEntries(['buyback_name', 'buyback_location', 'buyback_pct_p1', 'buyback_pct', 'buyback_contract_to', 'buyback_site']
+      .map(k => [k, String(d.get(k) ?? '').trim()])), buyback_refused: d.getAll('buyback_refused')});
+  };
+  if ($('buyback-clear')) $('buyback-clear').onclick = () => send({clear: true});
+}
+
 // ---- tracker --------------------------------------------------------------------------------
 function drawTrack() {
   const mainSteps = MAIN.map(i => STEPS[i]);
@@ -616,6 +677,8 @@ function stepOptions(step) {
     step.allOptions ||= [...options];
     options = step.allOptions.filter(o => o.id === 'self' ||
       (o.id === 'nohaul' ? SELL_COVERAGE.local : o.id === 'buyback' ? SELL_COVERAGE.buyback : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
+    const bb = FLOW.buybackOption(SELL_COVERAGE.buyback);   // named after the pilot's buyback (#430)
+    if (bb) options = options.map(o => o.id === 'buyback' ? {...o, ...bb} : o);
     if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier)
       options = options.map(o => o.id === 'courier' ? {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'} : o);
     const stage = stageText(SELL_COVERAGE.stage);
@@ -1038,6 +1101,7 @@ function showQuestion(step) {
       </div>`).join('')}</div>
     ${step.isArea ? areaAdvanced() : ''}
     ${fineTuneHTML(step)}
+    ${buybackHTML(step)}
     <div id="advice"></div>
     <div id="compare"></div>
     ${step.isGoal ? hourPicker() : `<details class="question-explainer time-settings"><summary>Change the value of your time</summary>${hourPicker()}</details>`}
@@ -1051,6 +1115,7 @@ function showQuestion(step) {
   if (see) see.onclick = () => { $('characters-panel').open = true; };
   $('back').onclick = () => navigate(backIndex());
   wireFineTune(step);
+  wireBuyback(step);
   $('next').onclick = async () => {
     // Not ready: say why (the reason is also shown next to the button), never a silent dead button.
     if ($('next').getAttribute('aria-disabled') === 'true') { setHint($('next-reason').textContent || 'Pick an answer to continue'); return; }

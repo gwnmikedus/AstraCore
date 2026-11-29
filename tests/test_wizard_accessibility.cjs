@@ -16,7 +16,7 @@ function fixture(noArea = false) {
     getAttribute() { return this.failed ? 'true' : 'false'; }, focus() { context.focused = id; }}));
   const chosen = [];
   const context = {questionPosition: () => 2, RESULT: 7,
-    fineTuneHTML: () => '', wireFineTune() {}, backIndex: () => 0, nextIndex: () => 2,
+    fineTuneHTML: () => '', wireFineTune() {}, buybackHTML: () => '', wireBuyback() {}, backIndex: () => 0, nextIndex: () => 2,
     $, cur: 1, QUESTIONS: 8, st: {home_system: 'Fictional Home', selected_constellations: noArea ? [] : [1]}, saving: false, results: {}, picks: {},
     SELL_COVERAGE: {local: true, courier: true, trade_hub: false}, saved: {},
     resultBasis: {}, answered: new Set(), STEP_CONTEXT: {cycle: 'Pick a rhythm'}, esc: String,

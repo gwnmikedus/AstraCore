@@ -114,15 +114,15 @@ Both are priced from one public calculator and API at red-frog.org (the old Blac
 
 ## VOC Hauling: inactive
 
-VOC stopped in November 2026. It stays in the provider list (`carrier.VOC`, inactive) so older contracts keep counting and it can be switched back on with `ASTRACORE_COURIERS=humpback,voc`.
+VOC stopped in November 2026. It stays in the courier list (`carrier.VOC`, inactive) so older contracts keep counting and it can be switched back on with `ASTRACORE_COURIERS=humpback,voc`. Its buyback is a built-in buyback (`buyback.VOC`, inactive), switched on with `ASTRACORE_BUYBACKS=voc`.
 
 
 | | |
 |---|---|
 | Owner / contact | United East-Indian Compagnie, vochauling.com |
 | URLs | `https://vochauling.com/` (published courier tariff), `https://buyback.vochauling.com/` (link only) |
-| Basis | Published service information, read from the public tariff page; buyback terms are admin settings. Their names and published service details remain theirs (THIRD_PARTY_NOTICES.md) |
-| What we use | Courier routes, minimum fees and rates to price couriers; the buyback percentage for P2+ |
+| Basis | Published service information, read from the public tariff page; buyback terms as published on the buyback appraisal (recorded 10 October 2026). Their names and published service details remain theirs (THIRD_PARTY_NOTICES.md) |
+| What we use | Courier routes, minimum fees and rates to price couriers; the buyback terms (90% of Jita buy for P2–P4, P1 refused) |
 | Refresh | Tariff page is re-read periodically (`voc.refresh_routes`); quotes show the tariff's date |
 | Attribution | Named wherever a VOC route, quote or buyback is shown; a quote is not a booking or a guarantee |
 | Open points | Confirm VOC is happy with the tariff being read automatically; make other couriers possible (#73) |
@@ -130,6 +130,18 @@ VOC stopped in November 2026. It stays in the provider list (`carrier.VOC`, inac
 ## A pilot's own couriers: not a third party
 
 Pilots can add their own courier rates (#428: name, pickup, destination, fees, limits, optional price per jump and corporation). They are the pilot's own data: kept in their profile's PI settings, priced only in their plans (`carrier.use_own` binds them per request), never shown to other pilots or on the Couriers page. AstraCore reads nothing from the courier itself; it only asks ESI for the corporation's id (`/universe/ids/`, for contract recognition) and, when the pilot leaves the jump count empty, the shortest gate route (`/route/`).
+
+## Buybacks (#430)
+
+Buybacks are their own list (`modules/pi/static_data/buyback.py`), apart from couriers. Most null-sec pilots sell to their own alliance or corp buyback: they enter its name, station or system, % of Jita buy for P1 and P2–P4, refused tiers, who the contract goes to and an optional link for their own profile. AstraCore stores what the pilot typed, reads nothing from that buyback and only links to the page they entered (http or https only).
+
+Built-in buybacks are public services with published terms, each credited here with its source:
+
+| Buyback | Source | Terms used | Status |
+|---|---|---|---|
+| VOC buyback (United East-Indian Compagnie) | `https://buyback.vochauling.com/` (appraisal at 7G-QIG, recorded 10 October 2026) | 90% of Jita buy for P2–P4, P1 refused | Inactive since November 2026 |
+
+Looked at for #430 and not added (29 November 2026): alliance programmes such as [Brave Collective's buybacks](https://wiki.bravecollective.com/public/alliance/industry/buyback) and [EVE University's buyback](https://wiki.eveuniversity.org/Buyback) publish their rates but serve their own members only, which is what a pilot's own buyback is for; [JitaRun](https://forums.eveonline.com/t/jitarun-the-intelligent-buyback-serving-high-low-null-pochven-zarzakh-thera-instant-asset-liquidation-highest-paying-guaranteed/497674) quotes from its own appraisal rather than a share of Jita buy, so it can't be valued the same way. Add a public buyback only from its own published terms, credited in this table.
 
 ## GitHub: ok
 

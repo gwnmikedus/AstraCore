@@ -1,8 +1,8 @@
 """AstracorePI preferences: everything the planner can be tuned with.
 
 Stored per profile in `module_settings` (module "pi"). A few instance-wide values
-(buyback terms, solver time limit) are admin settings: the admin edits them and
-they override whatever a profile has stored.
+(the solver time limit) are admin settings: the admin edits them and they override
+whatever a profile has stored. A profile's own buyback (issue #430) is stored per profile.
 """
 from __future__ import annotations
 
@@ -11,21 +11,28 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import List, Optional
 
 # Instance-wide values: only the admin profile may change them (kept in the `admin_settings` kv).
-ADMIN_FIELDS = ("buyback_pct", "buyback_pct_p1", "solver_time_limit")
+ADMIN_FIELDS = ("solver_time_limit",)
 # Wizard bookkeeping: saved with the settings, but no plan depends on it.
 UI_FIELDS = ("guide_step", "answered")
+# The buyback a profile sells to (static_data/buyback.py): which one, and the one it entered itself. Before #430
+# buyback_pct / buyback_pct_p1 were instance-wide admin values for a courier's buyback; they are now the own buyback's
+# terms, and a buyback only exists once it has a name, so values left from then create none.
+BUYBACK_FIELDS = ("buyback_id", "buyback_name", "buyback_location", "buyback_pct", "buyback_pct_p1",
+                  "buyback_refused", "buyback_contract_to", "buyback_site")
 # What stays live when Operate follows the active plan (issue #242): the settings page's economics (taxes,
 # customs, yields) describe the game and your skills today, not a choice the plan made. Everything else
 # (area, sliders, selling channels, shipping rhythm, buying, the hour value) is a wizard answer: Operate
-# uses the one saved with the active plan, so exploring the wizard doesn't change advice for that plan.
-LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + ("poco_tax_pct", "taxes_from_skills", "sales_tax_pct", "broker_fee_pct",
-                                          "stack_yield_pct", "head_yield_per_hour", "auto_calibrate",
-                                          "own_couriers")
+# uses the one saved with the active plan, so exploring the wizard doesn't change advice for that plan. Which buyback
+# you sell to and its terms are a fact about your alliance today, like taxes: live too (whether to use it is an answer).
+LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + BUYBACK_FIELDS + ("poco_tax_pct", "taxes_from_skills", "sales_tax_pct",
+                                                           "broker_fee_pct", "stack_yield_pct", "head_yield_per_hour",
+                                                           "auto_calibrate", "own_couriers")
 # Edited only through their own form (store.save_own_courier), never by a settings body or form.
 OWN_FIELDS = ("own_couriers",)
 # Server-side limits for free text a profile can store (issue #92): generous for real use, small enough
 # that a crafted request can't fill the database. Longer values are cut, extra list entries dropped.
-TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100, "self_haul_ship": 20}
+TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100, "self_haul_ship": 20, "buyback_name": 60,
+               "buyback_location": 100, "buyback_contract_to": 100, "buyback_site": 300, "buyback_id": 30}
 TEXT_MAX = 200          # any other text field
 LEGACY_BUY_STEP = 4     # Buying position before Home was added; only for pre-Buying saved setups
 LIST_MAX = 200          # entries in a list setting (constellations, excluded products, answered questions)
@@ -55,7 +62,7 @@ class Settings:
     product_blacklist: List[str] = field(default_factory=list)
 
     # --- Turning products into ISK (live) ------------------------------------------
-    use_buyback: bool = True         # a buyback, only offered when the courier has one
+    use_buyback: bool = True         # sell to the buyback, when one is configured (below)
     use_jita: bool = True            # courier to Jita
     use_amarr: bool = True           # courier to Amarr
     use_local: bool = True           # home-market buy orders
@@ -76,9 +83,17 @@ class Settings:
     guide_step: int = 0             # where the plan wizard was left
     answered: List[str] = field(default_factory=list)   # wizard questions the user has answered
 
+    # --- Buyback (static_data/buyback.py, #430) -----------------------------------
+    buyback_id: str = ""             # "" = your own if entered, else the first active built-in; "own" or a built-in id
+    buyback_name: str = ""           # your alliance / corp buyback; empty = you haven't entered one
+    buyback_location: str = ""       # station or system where you contract it ("" = your drop-off)
+    buyback_pct: float = 90.0        # your buyback, % of Jita buy for P2-P4
+    buyback_pct_p1: float = 90.0     # your buyback, % of Jita buy for P1
+    buyback_refused: List[int] = field(default_factory=list)   # tiers your buyback doesn't take
+    buyback_contract_to: str = ""    # who the Item Exchange contract goes to ("" = the buyback's name)
+    buyback_site: str = ""           # its appraisal or terms page (http/https only)
+
     # --- Economics (settings page) ---------------------------------------------
-    buyback_pct: float = 90.0        # buyback, % of Jita buy for P2-P4 (unused without a buyback)
-    buyback_pct_p1: float = 0.0      # buyback, % of Jita buy for P1
     poco_tax_pct: float = 10.0       # fallback where your customs offices can't be read from ESI
     taxes_from_skills: bool = True   # sales tax / broker fee from the selling character's skills
     sales_tax_pct: float = 4.5       # used when taxes_from_skills is off
@@ -164,6 +179,9 @@ class Settings:
             val = list(val)[:LIST_MAX]
             if name == "selected_constellations":
                 val = [int(x) for x in val]
+            elif name == "buyback_refused":
+                from .static_data.buyback import refused_tiers
+                val = list(refused_tiers(val))
             else:
                 val = [str(x)[:LIST_ITEM_MAX] for x in val]
             setattr(self, name, val)
@@ -172,7 +190,11 @@ class Settings:
         elif isinstance(cur, float):
             setattr(self, name, float(str(val or 0).replace(",", ".")))
         else:
-            setattr(self, name, str(val)[:TEXT_LIMITS.get(name, TEXT_MAX)])
+            val = str(val)[:TEXT_LIMITS.get(name, TEXT_MAX)]
+            if name == "buyback_site":
+                from .static_data.buyback import safe_url
+                val = safe_url(val)
+            setattr(self, name, val)
 
 
 # What an hour of your time is worth when you haven't set it yourself, per goal (the guided setup's

@@ -37,7 +37,8 @@ def test_saving_expert_values_returns_to_the_open_panel(browser, eve):
     assert r.status_code == 303 and r.headers["location"].startswith("/pi/plan/assumptions?expert=1")
     assert r.headers["location"].endswith("#expert")
     s = store.load_settings(me(c))
-    assert (s.taxes_from_skills, s.sales_tax_pct, s.stack_yield_pct, s.buyback_pct) == (False, 3.6, 60.0, 90.0)
+    # Since #430 the buyback % is the profile's own buyback's, saved with Plan assumptions.
+    assert (s.taxes_from_skills, s.sales_tax_pct, s.stack_yield_pct, s.buyback_pct) == (False, 3.6, 60.0, 1.0)
     html = c.get("/pi/settings").text
     assert "You entered sales tax 3.6% and broker fee 3% yourself" in html
 

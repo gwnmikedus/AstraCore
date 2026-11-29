@@ -117,3 +117,18 @@ def offline_courier_reach(monkeypatch):
 
 
 from astracore.modules.pi.planner.courier_reach import ensure as REAL_COURIER_REACH  # noqa: E402,F401
+
+
+@pytest.fixture(autouse=True)
+def offline_universe(monkeypatch):
+    """The solar-system list for the Home autocomplete is never downloaded in tests: every request fails, so
+    only a list a test stores itself is used. Tests of the refresh install their own mock transport."""
+    import httpx
+
+    from astracore.modules.pi.static_data import universe
+
+    def unreachable(request):
+        raise httpx.ConnectError("tests never reach Fuzzwork", request=request)
+
+    monkeypatch.setattr(universe, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(unreachable)))
+    monkeypatch.setattr(universe, "_memo", None)

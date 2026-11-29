@@ -44,6 +44,10 @@
 .page-guide #planres .note-links { white-space: normal; }
 .page-guide .todo code { overflow-wrap: anywhere; }   /* the templates folder path never widens a phone screen */
 .rich-toggle { display: block; width: auto; min-height: 28px; margin: 4px 0 0; padding: 2px 8px; font: 400 var(--fs-xs)/18px var(--font-sans); text-transform: none; letter-spacing: 0; }
+/* A character named inside a line (feeds, transfers): the card's portrait, small, before the name. The two never
+   part at a line break (a character name is at most 37 characters). */
+.pilot { white-space: nowrap; }
+.pilot-face, .who img.pilot-face { width: 16px; height: 16px; vertical-align: -3px; margin-right: 3px; }
 
 /* ---- phones: the first question starts on the first screen ---------------------------------------------- */
 @media (max-width: 760px) {

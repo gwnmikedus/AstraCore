@@ -23,8 +23,25 @@ test('a feeder says which factory it supplies and never shows a bare 0', () => {
   const html = colonyValueHTML({value_per_day: 0, value_at_factory: true,
     feeds: [{character: 'Pilot B', product: 'Polyaramids', item: 'Industrial Fibers', units: 120}]});
   assert.match(html, /value counted at the factory/);
-  assert.match(html, /→ feeds Pilot B’s Polyaramids factory/);
+  assert.match(html, /→ feeds <span class="pilot"><span class="eve-name">Pilot B<\/span>’s<\/span> Polyaramids factory/);
   assert.doesNotMatch(html, /0 ISK/);
+});
+
+test('a character named in a feeds or transfer line wears the portrait of their card', () => {
+  const {colonyValueHTML, transfersHTML, pilotIds} = load();
+  const ids = pilotIds({characters: [{name: 'Pilot0ne', character_id: 91}, {name: 'PilotOne', character_id: 92}]});
+  const feed = colonyValueHTML({value_per_day: 5, feeds: [{character: 'PilotOne', product: 'Coolant', item: 'Water', units: 1}]}, ids);
+  assert.match(feed, /feeds <span class="pilot"><img class="pilot-face" src="https:\/\/images\.evetech\.net\/characters\/92\/portrait\?size=32" width="16" height="16" alt="" loading="lazy"><span class="eve-name">PilotOne<\/span>’s<\/span> Coolant factory/);
+  const moves = transfersHTML([{from: 'Pilot0ne', to: 'PilotOne', item: 'Water', units_per_day: 3},
+                               {from: 'Someone <b>', to: 'PilotOne', item: 'Water', units_per_day: 1}], ids);
+  assert.match(moves, /<li><b><span class="pilot"><img class="pilot-face" src="[^"]+\/characters\/92\/portrait[^"]*"/);
+  assert.match(moves, /from <span class="pilot"><img class="pilot-face" src="[^"]+\/characters\/91\/portrait/);
+  // a name the plan doesn't list (an older saved plan) keeps its text, escaped, without a broken image
+  assert.match(moves, /from <span class="pilot"><span class="eve-name">Someone &lt;b><\/span><\/span>/);
+  assert.equal(transfersHTML([], ids), '');
+  // the portrait never ends one line with its name on the next (narrow cells, 375 px)
+  const css = readFileSync(path.join(__dirname, '../src/astracore/static/css/plan.css'), 'utf8');
+  assert.match(css, /^\.pilot \{ white-space: nowrap; \}$/m);
 });
 
 test('colony notes combine upkeep and planning notes in one closed disclosure with escaped text', () => {
@@ -49,7 +66,7 @@ test('old plans and colonies without notes have no empty disclosure', () => {
 test('a priced feeder keeps its value; old saved plans without feeds still render', () => {
   const {colonyValueHTML} = load();
   assert.match(colonyValueHTML({value_per_day: 5000, value_at_factory: false,
-    feeds: [{character: 'A', product: 'Coolant', item: 'Water', units: 10}]}), /^5000 ISK<br>.*feeds A’s Coolant factory/);
+    feeds: [{character: 'A', product: 'Coolant', item: 'Water', units: 10}]}), /^5000 ISK<br>.*feeds <span class="pilot"><span class="eve-name">A<\/span>’s<\/span> Coolant factory/);
   assert.equal(colonyValueHTML({value_per_day: 0}), '0 ISK');
   assert.equal(colonyValueHTML({value_per_day: 0, value_at_factory: true, feeds: []}), '0 ISK');
 });
@@ -61,7 +78,9 @@ test('transfers are grouped per receiving character', () => {
     {from: 'B', to: 'C', item: 'Biofuels', units_per_day: 20},
     {from: 'C', to: 'A', item: 'Coolant', units_per_day: 5}]);
   assert.equal((html.match(/<li>/g) || []).length, 2);
-  assert.match(html, /<b>C<\/b> receives .*10 Water\/day from A.*20 Biofuels\/day from B/);
+  const who = n => `<span class="pilot"><span class="eve-name">${n}</span></span>`;
+  assert.ok(html.includes(`<b>${who('C')}</b> receives `) && html.includes(`10 Water/day from ${who('A')}`) &&
+    html.includes(`20 Biofuels/day from ${who('B')}`));
   assert.equal(transfersHTML([]), '');
   assert.equal(transfersHTML(undefined), '');
 });
@@ -108,16 +127,16 @@ test('each plan row offers what an in-game scan showed, and says where its richn
   const estimate = richnessHTML({planet_id: 4001, planet: 'Gas <I>', richness: 1.2}, LABELS);
   assert.match(estimate, /data-richness-planet="4001"/);
   assert.match(estimate, /aria-label="Richness of Gas &lt;I> as scanned in game"/);
-  assert.match(estimate, /<option value="" selected>Not scanned: 1.2×<\/option><optgroup label="Scanned in game">/);
+  assert.match(estimate, /<option value="" selected>Richness 1.2× \(estimate\)<\/option><optgroup label="Scanned in game">/);
   assert.match(estimate, /<option value="1.5">Scanned: rich \(1.5×\)<\/option>/);
   assert.equal((estimate.match(/ selected/g) || []).length, 1);
 
   const measured = richnessHTML({planet_id: 1, planet: 'X', richness: 0.9, richness_source: 'extractors'}, LABELS);
-  assert.match(measured, /<option value="" selected>Your extractors: 0.9×/);
+  assert.match(measured, /<option value="" selected>Richness 0.9× \(your extractors\)/);
 
   const scanned = richnessHTML({planet_id: 1, planet: 'X', richness: 1.25, richness_source: 'scan'}, LABELS);
   assert.match(scanned, /<option value="1.25" selected>Scanned: good/);
-  assert.match(scanned, /<option value="">Not scanned \(estimate\)/);
+  assert.match(scanned, /<option value="">Back to the estimate/);
 
   const typed = richnessHTML({planet_id: 1, planet: 'X', richness: 1.3, richness_source: 'scan'}, LABELS);
   assert.match(typed, /<option value="1.3" selected>Scanned: 1.3×<\/option><\/optgroup>/);   // an older custom value stays
@@ -210,12 +229,13 @@ test('richness on the result is one short button until opened, labelled like the
   const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];
   const html = richnessToggleHTML({planet_id: 4001, planet: 'Gas <I>', richness: 1.22}, LABELS);
   assert.match(html, /<button type="button" class="rich-toggle[^"]*" data-richness-open="4001"/);
-  assert.match(html, />Not scanned: 1\.22×<\/button>$/);
-  assert.match(html, /aria-label="Richness of Gas &lt;I>: Not scanned: 1\.22×\. Set what the in-game scan showed"/);
+  assert.match(html, />Richness 1\.22× \(estimate\)<\/button>$/);
+  assert.match(html, /aria-label="Gas &lt;I>: Richness 1\.22× \(estimate\)\. Set what the in-game scan showed"/);
+  assert.doesNotMatch(html, /Not scanned/);
   assert.doesNotMatch(html, /<option|<select/);
-  assert.equal(richnessLabel({richness: 1.25, richness_source: 'scan'}, LABELS), 'Scanned: good (1.25×)');
-  assert.equal(richnessLabel({richness: 1.3, richness_source: 'scan'}, LABELS), 'Scanned: 1.3×');
-  assert.equal(richnessLabel({richness: 0.9, richness_source: 'extractors'}, LABELS), 'Your extractors: 0.9×');
+  assert.equal(richnessLabel({richness: 1.25, richness_source: 'scan'}, LABELS), 'Richness good, 1.25× (scanned)');
+  assert.equal(richnessLabel({richness: 1.3, richness_source: 'scan'}, LABELS), 'Richness 1.3× (scanned)');
+  assert.equal(richnessLabel({richness: 0.9, richness_source: 'extractors'}, LABELS), 'Richness 0.9× (your extractors)');
   assert.equal(richnessToggleHTML({planet: 'old plan without ids', richness: 1}, LABELS), '');
 });
 
@@ -303,7 +323,7 @@ test('a character whose colonies share one upkeep rhythm says it once', () => {
   assert.equal(context.sharedUpkeep([]), null);
   // restarts work from anywhere; collecting the products is what needs a visit (#481)
   assert.equal(context.upkeepLine(miner(20)), 'restart every 3 days · collect at least every 20 days: 100 m³ storage');
-  assert.equal(context.upkeepLine({kind: 'factory', upkeep: {visit_every_days: 2, capacity_m3: 100}}),
+  assert.equal(context.upkeepLine({kind: 'factory', upkeep: {visit_every_days: 2, restart_every_days: null, capacity_m3: 100}}),
     'restock every 2 days: 100 m³ storage');
   // a plan saved before keeps its old line
   assert.equal(context.upkeepLine({kind: 'miner', upkeep: {visit_every_days: 2, capacity_m3: 100}}),
@@ -345,4 +365,58 @@ test('a factory row below full speed names the cap that binds, not always inputs
   // a storage-bound pace (#406) keeps its own explanation
   assert.match(paceHTML({utilisation: 0.34, limit: 'storage', upkeep: {pace: {storage_bound: true, text: 'runs at 34% of full speed'}}}),
     /runs at 34% of full speed/);
+});
+
+// Every character card has the same layout: a card whose colonies are all miners keeps the "Needs / day" column
+// and the per-row visit lines of the others, instead of moving its upkeep into its header.
+function renderPlan(res) {
+  const listeners = {addEventListener() {}};
+  const data = {richness_labels: [['good', 1.25]], help_answers: {upkeep: {label: 'Upkeep?', text: 'u', more: 'restock'},
+    richness: {label: 'Richness?', text: 'r', more: 'richness'}}};
+  const context = {
+    document: {...listeners, getElementById: () => ({textContent: JSON.stringify(data)})},
+    window: listeners, EXPORT: '/x', EXPORT_Q: '', WAYPOINT_CHARS: [],
+    esc: s => String(s).replace(/</g, '&lt;'), isk: v => `${v} ISK`, num: String, m3: v => `${v} m³`, count: String,
+    AC: {eveImg: () => '', planetImg: () => '', structureImg: () => '', icon: () => '', helpFor: () => '',
+      externalLink: (u, t) => t, planWarningsHTML: () => '', tierHelp: () => null,
+      helpPartsFor: a => (a ? {button: `<button data-help="${a.more}">?</button>`, answer: `<span data-answer="${a.more}"></span>`}
+        : {button: '', answer: ''})},
+  };
+  vm.createContext(context);
+  vm.runInContext(render + ';this.planHTML = planHTML;', context);
+  return context.planHTML(res);
+}
+
+test('all character cards share one layout, also a card of miners only', () => {
+  const upkeep = (days, m3) => ({visit_every_days: days, capacity_m3: m3});
+  const miner = (id, n) => ({character_id: id, planet: `M${n}`, planet_id: n, planet_type: 'Gas', security: -0.5, richness: 1.2,
+    kind: 'miner', tier: 1, p0: ['Noble Gas'], template: 't', out_per_day: {Oxygen: 10}, in_per_day: {}, value_per_day: 1,
+    upkeep: upkeep(3, 22000), action: 'new'});
+  const factory = {character_id: 1, planet: 'F1', planet_id: 9, planet_type: 'Barren', security: -0.5, richness: 1.2, kind: 'factory',
+    tier: 2, p0: [], template: 'f', out_per_day: {Coolant: 5}, in_per_day: {Water: 40}, value_per_day: 2, upkeep: upkeep(3.7, 10000),
+    action: 'new', utilisation: 1};
+  const res = {totals: {}, hub: 'H', templates_needed: [], removals: [], transfers: [], channels: [],
+    characters: [{character_id: 1, name: 'Mixed', used: 2, slots: 6}, {character_id: 2, name: 'MinersOnly', used: 2, slots: 6}],
+    colonies: [miner(1, 1), factory, miner(2, 2), miner(2, 3)]};
+  const cards = renderPlan(res).split('<div class="who">').slice(1);
+  assert.equal(cards.length, 2);
+  for (const card of cards) {
+    assert.match(card, /<th>Needs \/ day<\/th>/);
+    assert.doesNotMatch(card.slice(0, card.indexOf('</div>')), /visit every/);       // never in a header
+    assert.equal((card.match(/visit every 3 days · 22000 m³ buffer/g) || []).length,
+                 (card.match(/data-richness-open/g) || []).length);                // one line per miner row
+    assert.match(card, /<th>Planet<button data-help="richness">\?<\/button><\/th>/);   // the richness "?" once per table
+  }
+  assert.match(cards[0], /restock every 3.7 days · 10000 m³ buffer/);
+  assert.equal((cards[0].match(/data-richness-open/g) || []).length, 1);           // the factory has no richness to set
+  // when every colony of the plan shares its upkeep, each header says it once, on every card alike
+  const same = renderPlan({...res, colonies: [miner(1, 1), miner(2, 2)]}).split('<div class="who">').slice(1);
+  for (const card of same) {
+    assert.match(card.slice(0, card.indexOf('</div>')), /visit every 3 days · 22000 m³ buffer/);
+    assert.doesNotMatch(card, /Needs \/ day/);
+  }
+  // plans since #481 tell restarts (from anywhere) from the visits to collect: the same shared header, new line
+  const fresh = (id, n) => ({...miner(id, n), upkeep: {visit_every_days: 30, restart_every_days: 3, capacity_m3: 22000}});
+  for (const card of renderPlan({...res, colonies: [fresh(1, 1), fresh(2, 2)]}).split('<div class="who">').slice(1))
+    assert.match(card.slice(0, card.indexOf('</div>')), /restart every 3 days · collect at least every 30 days: 22000 m³ storage/);
 });

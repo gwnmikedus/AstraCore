@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
+from .intel import richness as rich
 from .planner import compare, haul
 from .static_data import dalshooth
 
@@ -51,6 +52,14 @@ GLOSSARY: List[Dict[str, str]] = [
      "text": "Yield is how much P0 an extractor head pulls per hour. Until your extractors have run, AstraCore uses an "
              "estimate, scaled by planet richness and how long your extraction program runs. Once your colonies have "
              "run a while, it measures the real rate from ESI (calibration) and plans with that instead."},
+    {"id": "richness", "term": "Planet richness",
+     "text": f"How much a planet's deposits yield compared with an average planet: 1.0× is average, 1.25× a quarter "
+             f"more. ESI can't show it; only a scan in game does. Until you scan, AstraCore estimates it from the "
+             f"system's security (high-sec {rich.sec_multiplier(0.5):g}×, low-sec {rich.sec_multiplier(0.3):g}×, "
+             f"null-sec {rich.sec_multiplier(0.0):g}× to {rich.sec_multiplier(-1.0):g}×, richer the lower the "
+             "security), or measures it from your own extractors once they have run there. On a plan row, press the "
+             "richness of a planet and pick what your scan showed (poor, average, good or rich): the plan is worked "
+             "out again with it. Factory planets extract nothing, so they have no richness to set."},
     {"id": "shared-deposits", "term": "Shared deposits",
      "text": "Several of your characters can each have a colony on the same planet. When they extract the same "
              "resource, they share its deposits, so each extra colony is counted at a lower yield (by default the "
@@ -176,6 +185,11 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
                         "the ISK tied up within your budget. Operate lists what to buy each restock."},
         "yield": {"label": "Why is yield an estimate?" if not calibrated else "How is yield measured?",
                   "more": "yield", "text": yield_text},
+        "richness": {"label": "What does the richness on a planet mean?", "more": "richness",
+                     "text": "How much the planet's deposits yield against an average planet (1.0×). ESI can't "
+                             "show it, so until you scan the planet in game it's an estimate from the system's "
+                             "security, or measured from your own extractors there. Press the richness button on a "
+                             "planet's row to set what your scan showed."},
         "share": {"label": "What do shared colonies yield?", "more": "shared-deposits",
                   "text": f"Your colonies extracting the same resource on one planet share its deposits: the second "
                           f"one is counted at {second}% of the first, the third at {third}%. Put their extractor "

@@ -325,17 +325,21 @@ async def api_home_systems(request: Request, q: str = ""):
 
 @router.get("/api/home/bases")
 async def api_home_bases(request: Request, name: str):
-    """The Home step's "From <home>" panel: markets this home reaches and the bases "Compare bases" plans.
+    """The Home step's "From <home>" panel and its "Where should I run PI?" options (#378, #393).
 
-    Read-only: nothing is saved. The comparison itself runs through /api/whatif with a home patch per base."""
+    Read-only: nothing is saved. The space around home is loaded out to the widest guided travel range, so
+    the best-scoring base and the wider option see all of it; the options keep the pilot's own range. Each
+    option is planned through /api/whatif with its `patch`."""
     pid = _pid(request)
     s = store.load_settings(pid)
     s.home_system = name.strip()[:TEXT_LIMITS["home_system"]]
     s.max_jumps = max(0, min(space_mod.HOME_MAX_JUMPS, s.max_jumps))
     if not s.home_system:
         return JSONResponse({"error": "Enter your home system."}, status_code=400)
+    space = copy.deepcopy(s)
+    space.max_jumps = bases.WIDER_JUMPS
     try:
-        area = await service.load_space(service.planning_characters(pid), s)
+        area = await service.load_space(service.planning_characters(pid), space)
     except Exception as error:  # noqa: BLE001 - the panel is optional; Continue still works
         if not esi_errors.is_outage(error):
             raise
@@ -345,9 +349,15 @@ async def api_home_bases(request: Request, name: str):
         return JSONResponse({"error": area["home_error"]}, status_code=400)
     home = area_mod.system_by_name(area, s.home_system) or next(iter(area["systems"].values()))
     await service.courier_reach(home["name"], area)   # a pickup beyond the loaded area, as api_home does
-    return JSONResponse({"home_system": home["name"], "max_jumps": s.max_jumps,
-                         "reach": bases.reach(home["name"], area),
-                         "bases": bases.candidates(home["name"], area, s, store.planet_overrides(pid))})
+    overrides = store.planet_overrides(pid)
+    decision = bases.decision(home["name"], area, s, overrides)
+    others = {o["system"] for o in decision["options"]} - {home["name"]}
+    if others:   # each option's own courier distance, so its markets line matches its plan
+        for name in sorted(others):
+            await service.courier_reach(name, area)
+        decision = bases.decision(home["name"], area, s, overrides)
+    return JSONResponse({"home_system": home["name"], "max_jumps": s.max_jumps, "max_systems": s.max_systems,
+                         "reach": bases.reach(home["name"], area), **decision})
 
 
 @router.get("/api/area")

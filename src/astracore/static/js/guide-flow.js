@@ -114,7 +114,37 @@
     return ok.some((r, i) => i > 0 && alike(ok[i - 1], r)) ? 'some' : '';
   }
 
-  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, PLAN_STAGES};
+  // "Where should I run PI?" (#393): which option to recommend once every option's plan is in, and why.
+  // options: [{id: 'stay'|'best_area'|'courier'|'wider', system, moves, jumps_from_home}] (planner/bases.py
+  // decision); cards: {id: whatif card}; hourIsk: the pilot's value of an hour. Plans are compared by ISK/day
+  // minus the value of the time they take (the same yardstick as every other question). A move also costs
+  // things no plan counts (clones, assets, a jump clone), so it is only recommended when it earns clearly
+  // more than staying: at least MOVE_MARGIN of staying's ISK. Returns null until there is a plan to stay with.
+  const MOVE_MARGIN = 0.1;
+  function whereToRun(options, cards, {hourIsk = 0} = {}) {
+    const ok = (options || []).filter(o => cards[o.id] && !cards[o.id].error && cards[o.id].totals);
+    const stay = ok.find(o => o.id === 'stay');
+    if (!stay) return null;
+    const isk = o => +cards[o.id].totals.isk_per_day || 0;
+    const minutes = o => +((cards[o.id].facts || {}).minutes_per_week) || 0;
+    const net = o => isk(o) - minutes(o) / 60 / 7 * hourIsk;
+    const worth = o => !o.moves || isk(o) - isk(stay) >= MOVE_MARGIN * Math.max(isk(stay), 0);
+    const better = ok.filter(o => o.id !== 'stay' && net(o) > net(stay));
+    const best = better.filter(worth).sort((a, b) => net(b) - net(a))[0];
+    const delta = o => ({isk: isk(o) - isk(stay), minutes: minutes(o) - minutes(stay)});
+    if (!best) {
+      const close = better.sort((a, b) => net(b) - net(a))[0];
+      return {id: 'stay', system: stay.system, delta: close ? delta(close) : null, other: close ? close.id : null,
+        why: close ? 'small_gain' : 'best'};
+    }
+    let why = best.id;
+    const stayStage = +((cards.stay.facts || {}).stage_jumps) || 0;
+    const bestStage = +((cards[best.id].facts || {}).stage_jumps) || 0;
+    if (best.id === 'courier' && stayStage > bestStage) why = 'courier_stage';
+    return {id: best.id, system: best.system, delta: delta(best), stage_jumps: stayStage, why};
+  }
+
+  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -577,7 +577,12 @@ function showHome(step) {
     </form>`;
   $('back').onclick = () => { if (!saving) go(backIndex()); };
   let reachFor = null;
-  const reach = name => { if (name !== reachFor) { reachFor = name; loadHomeReach(name); } };
+  pendingBase = null;
+  const reach = name => {
+    // Typing or choosing another system drops a "Where should I run PI?" pick for a different one.
+    if (pendingBase && pendingBase.home_system.toLowerCase() !== name.toLowerCase()) pendingBase = null;
+    if (name !== reachFor) { reachFor = name; loadHomeReach(name); }
+  };
   $('home-system').onchange = () => reach($('home-system').value.trim());
   if (st.home_system) reach(st.home_system);
   if (AC.systemPicker && $('home-system').addEventListener) {
@@ -604,11 +609,17 @@ function showHome(step) {
       if (visit !== seq) return;
       if (!response.ok || data.error) throw new Error(data.error || 'Could not check your home system. Try again.');
       const changed = data.home_system !== saved.home_system;
+      // A "Where should I run PI?" pick brings its travel range; Travel range then asks to confirm it.
+      const picked = pendingBase && pendingBase.home_system.toLowerCase() === data.home_system.toLowerCase();
+      const range = picked ? {max_jumps: pendingBase.max_jumps, max_systems: pendingBase.max_systems}
+        : {max_jumps: Math.min(6, +st.max_jumps)};
+      const rangeChanged = picked && (range.max_jumps !== +saved.max_jumps || range.max_systems !== +saved.max_systems);
       const nextAnswered = new Set(answered);
       nextAnswered.add('home');
       if (changed) { nextAnswered.delete('area'); nextAnswered.delete('sell'); }
+      if (rangeChanged) nextAnswered.delete('area');
       const patch = {home_system: data.home_system, hub_system: data.home_system, auto_area: false,
-        selected_constellations: data.selected_constellations, max_jumps: Math.min(6, +st.max_jumps),
+        selected_constellations: data.selected_constellations, ...range,
         answered: [...nextAnswered], guide_step: nextIndex()};
       const result = await AC.post(API + '/save', patch);
       if (result.error || !result.ok) throw new Error(result.error || 'Could not save your home. Try again.');
@@ -619,6 +630,11 @@ function showHome(step) {
       Object.keys(results).forEach(id => delete results[id]);
       Object.keys(complete).forEach(id => delete complete[id]);
       Object.keys(picks).forEach(id => delete picks[id]);
+      if (picked) {   // Travel range opens with the picked option's range selected; its Continue confirms it
+        const area = STEPS.find(s => s.id === 'area'), range = area.match(st);
+        if (optOf(area, range)) picks.area = range;
+        pendingBase = null;
+      }
       saving = false;
       saveStatus('Saved', {fade: true});
       go(nextIndex());
@@ -641,12 +657,19 @@ function ownControl(card, target) {
   return !!control && control !== card && (!card.contains || card.contains(control));
 }
 
-// ---- Home: markets from here and an optional base comparison (#378) ----------------------------
-// The panel only informs: "Use as home" fills the field, and Continue still saves the pilot's choice.
-let homeReachSeq = 0, basesRequest = null;
-const BASE_KIND = {home: 'Your home', courier: 'Courier pickup', area: 'Nearby system'};
+// ---- Home: markets from here and "Where should I run PI?" (#378, #393) ---------------------------
+// The panel only informs: "Use this" fills the home field and the travel range, and Continue still saves
+// the pilot's choice. Each option is a real plan with the answers so far (planner/bases.py decision).
+let homeReachSeq = 0, basesRequest = null, pendingBase = null;
 const jumpsText = n => `${n} jump${n === 1 ? '' : 's'}`;
 const hoursText = m => m == null ? '–' : `${(m / 60).toFixed(m < 600 ? 1 : 0)} h`;
+const WHERE_TITLE = {stay: o => `Stay at ${o.system}`, best_area: () => 'Best area in your space',
+  courier: o => o.best_area ? 'Courier pickup, also the best area' : 'Next to the courier pickup',
+  wider: o => `Best within ${jumpsText(o.max_jumps)} of home`};
+const rangeText = o => o.max_jumps ? `colonies up to ${jumpsText(o.max_jumps)} out${o.max_systems ? `, at most ${o.max_systems} systems` : ''}`
+  : 'colonies in that system only';
+const signedIsk = v => `${v >= 0 ? '+' : '−'}${isk(Math.abs(v))}/day`;
+const minutesDiff = m => Math.abs(m) < 5 ? 'about the same time' : `about ${Math.round(Math.abs(m))} min a week ${m > 0 ? 'more' : 'less'}`;
 
 function homeReachHTML(data) {
   const r = data.reach, c = r.courier, market = r.home_market;
@@ -659,39 +682,101 @@ function homeReachHTML(data) {
   const hubText = r.trade_hub.at_hub ? `You are at ${esc(r.trade_hub.name)}.`
     : r.trade_hub.by_courier ? `Jita / Amarr buy orders, by courier from ${esc(c.system)}.`
     : 'Jita / Amarr only if you haul yourself.';
-  const others = data.bases.length - 1;
+  const others = (data.options || []).length - 1;
   return `<h3>From ${esc(data.home_system)}</h3>
     <dl class="home-reach-list">
       <div><dt>Home market</dt><dd>${marketText}</dd></div>
       <div><dt>Courier pickup</dt><dd>${courierText}</dd></div>
       <div><dt>Trade hub</dt><dd>${hubText}</dd></div>
     </dl>
-    ${others ? `<p class="muted">Would another base pay more? Plan your answers so far from ${esc(data.home_system)} and ${others} other base${others === 1 ? '' : 's'}: courier pickups and the best-scoring systems near you. Your home only changes if you pick one and press Continue.</p>
-    <button type="button" class="outline" id="compare-bases">Compare bases</button>` : ''}
+    ${others ? `<h3 class="where-title">Where should I run PI?</h3>
+    <p class="muted">Staying has trade-offs, and so has moving. Plan your answers so far for ${others + 1} options side by side: staying at ${esc(data.home_system)}, ${whereList(data)}. Nothing changes unless you pick one and press Continue.</p>
+    <button type="button" class="outline" id="compare-bases">Compare where to run PI</button>` : ''}
     <div id="bases-result"></div>`;
 }
 
-function basesTableHTML(data, cards, done) {
-  const values = data.bases.map(b => cards[b.system]).filter(c => c && !c.error).map(c => c.totals.isk_per_day);
-  const best = values.length && done ? Math.max(...values) : null;
-  const rows = data.bases.map(b => {
-    const card = cards[b.system];
-    const away = b.jumps ? ` · ${jumpsText(b.jumps)} from home` : '';
-    const where = b.kind === 'courier' ? ` · ${esc(b.provider)}${away}` : away;
-    const isHome = b.kind === 'home';
-    let figures;
-    if (!card) figures = `<td colspan="2" class="muted" data-label="Plan">${done ? 'Not planned' : 'Planning…'}</td>`;
-    else if (card.error) figures = `<td colspan="2" class="muted" data-label="Plan">${esc(card.error)}</td>`;
-    else figures = `<td class="num" data-label="Income">${isk(card.totals.isk_per_day)}/day${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}</td>
-      <td class="num" data-label="Your time / week">${hoursText(card.facts?.minutes_per_week)}</td>`;
-    return `<tr${isHome ? ' class="current"' : ''}><th scope="row">${esc(b.system)}<small>${BASE_KIND[b.kind]}${where}</small></th>${figures}
-      <td>${isHome ? '' : `<button type="button" class="outline" data-use-base="${esc(b.system)}">Use as home</button>`}</td></tr>`;
-  }).join('');
-  return `<div class="scroll bases-scroll"><table class="bases-table">
-    <caption>Plans with your answers so far, within ${jumpsText(data.max_jumps)} of each base. Check that you can live and fly there.</caption>
-    <thead><tr><th scope="col">Base</th><th scope="col">Income</th><th scope="col">Your time / week</th><th scope="col"><span class="sr-only">Choose</span></th></tr></thead>
-    <tbody>${rows}</tbody></table></div>`;
+function whereList(data) {
+  const names = data.options.slice(1).map(o => o.id === 'best_area' ? `the best-scoring base in your space (${esc(o.system)})`
+    : o.id === 'courier' ? `next to the courier pickup (${esc(o.system)})` : `colonies up to ${jumpsText(o.max_jumps)} from home`);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : names[0];
 }
+
+function marketsText(o) {
+  const c = o.reach.courier, parts = [];
+  if (o.reach.trade_hub.at_hub) parts.push(`trade hub ${esc(o.reach.trade_hub.name)}`);
+  else if (c) parts.push(c.jumps ? `${esc(c.provider)} pickup ${jumpsText(c.jumps)} away (${esc(c.system)})` : `${esc(c.provider)} picks up here`);
+  else parts.push('no courier: haul to Jita / Amarr yourself');
+  if (o.reach.home_market.local) parts.push(`${esc(o.reach.home_market.label)} buy orders (estimate)`);
+  return parts.join('; ');
+}
+
+function fromHomeText(o) {
+  if (!o.moves) return o.id === 'wider' ? 'Same home; longer pickup rounds' : 'No move';
+  const away = o.jumps_from_home == null ? 'outside the space checked from home' : jumpsText(o.jumps_from_home);
+  return `${away}: a move (clones, assets, jump clone)`;
+}
+
+function whereAdviceHTML(data, cards) {
+  const rec = FLOW.whereToRun(data.options, cards, {hourIsk: iskPerHour()});
+  if (!rec) return '';
+  const opt = data.options.find(o => o.id === rec.id);
+  let text;
+  if (rec.id === 'stay' && rec.why === 'best') text = `Stay at ${esc(rec.system)}. None of the other options earns more for the time it takes.`;
+  else if (rec.id === 'stay') {
+    const other = data.options.find(o => o.id === rec.other);
+    text = `Stay at ${esc(rec.system)}. ${esc(WHERE_TITLE[other.id](other))} (${esc(other.system)}) earns only ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}: not enough to pay for moving clones and assets.`;
+  } else if (rec.id === 'wider') text = `Keep ${esc(data.home_system)} and travel up to ${jumpsText(opt.max_jumps)}: about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, from colonies further out.`;
+  else {
+    const because = rec.why === 'courier_stage' ? `the courier picks up there, so there’s no ${rec.stage_jumps}-jump staging trip`
+      : rec.why === 'courier' ? 'the courier picks up there' : 'the planets within reach of it score best in your space';
+    text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
+  }
+  return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
+    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). You decide: nothing changes until you pick an option and press Continue.</p></div>`;
+}
+
+function basesTableHTML(data, cards, done) {
+  const stay = cards.stay && !cards.stay.error ? cards.stay : null;
+  const values = data.options.map(o => cards[o.id]).filter(c => c && !c.error).map(c => c.totals.isk_per_day);
+  const best = values.length && done ? Math.max(...values) : null;
+  const items = data.options.map(o => {
+    const card = cards[o.id], picked = pendingBase && pendingBase.id === o.id;
+    const vsStay = (v, f) => stay && o.id !== 'stay' ? ` <small>${f(v)}</small>` : '';
+    let figures;
+    if (!card) figures = `<p class="muted">${done ? 'Not planned' : 'Planning…'}</p>`;
+    else if (card.error) figures = `<p class="muted">${esc(card.error)}</p>`;
+    else {
+      const f = card.facts || {}, mins = f.minutes_per_week;
+      const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
+      figures = `<dl class="where-figures">
+        <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day)}/day${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
+        <div><dt>Your time</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_per_week || 0), minutesDiff)}</dd></div>
+        <div><dt>Haul</dt><dd>${m3(card.totals.m3_per_week)} a week</dd></div>
+        <div><dt>How sure</dt><dd>${esc(f.uncertainty?.label || '–')}</dd></div>
+      </dl>`;
+    }
+    return `<article class="where-option${o.id === 'stay' ? ' current' : ''}${picked ? ' picked' : ''}" data-option="${esc(o.id)}">
+      <h4>${esc(WHERE_TITLE[o.id](o))}</h4>
+      <p class="where-sub">${esc(o.system)} · ${rangeText(o)}</p>
+      ${figures}
+      <dl class="where-figures where-facts">
+        <div><dt>From home</dt><dd>${fromHomeText(o)}</dd></div>
+        <div><dt>Markets</dt><dd>${marketsText(o)}</dd></div>
+        <div><dt>Customs offices</dt><dd>${esc(o.access.text)}</dd></div>
+      </dl>
+      ${picked ? '<p class="where-picked" role="status">Picked. Press Continue to save it.</p>'
+        : `<button type="button" class="outline" data-use-option="${esc(o.id)}">${o.id === 'stay' ? 'Keep this' : 'Use this'}</button>`}
+    </article>`;
+  }).join('');
+  const notes = [];
+  if ((data.notes || []).includes('home_scores_best')) notes.push(`${esc(data.home_system)} already scores best in the space within ${jumpsText(WIDER_JUMPS)}.`);
+  if ((data.notes || []).includes('home_is_pickup')) notes.push(`A courier picks up at ${esc(data.home_system)}.`);
+  notes.push(`Customs-office tax is assumed at ${num(data.poco_tax_pct)}% where AstraCore can’t read it. Check that you can live and fly there.`);
+  return `${done ? whereAdviceHTML(data, cards) : ''}
+    <div class="where-options">${items}</div>
+    <p class="muted">${notes.join(' ')}</p>`;
+}
+const WIDER_JUMPS = 6;   // planner/bases.py WIDER_JUMPS
 
 async function loadHomeReach(name) {
   const panel = $('home-reach');
@@ -714,27 +799,34 @@ async function loadHomeReach(name) {
   if ($('compare-bases')) $('compare-bases').onclick = () => compareBases(data, my);
 }
 
+// Picking fills the home field and remembers the option's travel range for Continue (showHome's submit).
+function pickBase(option) {
+  pendingBase = {id: option.id, home_system: option.system, max_jumps: option.max_jumps, max_systems: option.max_systems};
+  $('home-system').value = option.system;
+}
+
 async function compareBases(data, my) {
   basesRequest?.abort();
   basesRequest = new AbortController();
   const cards = {}, out = $('bases-result'), button = $('compare-bases');
+  let finished = false;
   const draw = done => {
     if (my !== homeReachSeq || !out.isConnected) return;
     out.innerHTML = basesTableHTML(data, cards, done);
-    out.querySelectorAll('[data-use-base]').forEach(b => b.onclick = () => {
-      $('home-system').value = b.dataset.useBase;
-      $('home-system').focus();
-      loadHomeReach(b.dataset.useBase);
+    out.querySelectorAll('[data-use-option]').forEach(b => b.onclick = () => {
+      pickBase(data.options.find(o => o.id === b.dataset.useOption));
+      draw(finished);
+      $('home-next').focus();
     });
   };
   button.disabled = true;
   draw(false);
-  const options = data.bases.map(b => ({id: b.system,
-    patch: {home_system: b.system, hub_system: b.system, auto_area: false, max_jumps: data.max_jumps}}));
+  const options = data.options.map(o => ({id: o.id, patch: o.patch}));
   const end = await AC.postStream(API + '/whatif', {base: compareBase(), options},
     {signal: basesRequest.signal,
      onEvent: event => { if (event.card) { cards[event.card.id] = event.card; draw(false); } }});
   if (my !== homeReachSeq || end.superseded) return;
+  finished = true;
   draw(true);
   button.disabled = false;
   if (end.error || end.busy) out.insertAdjacentHTML('beforeend', `<p class="muted">${esc(end.error || 'AstraCore is busy. Try again in a moment.')}</p>`);

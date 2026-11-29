@@ -33,8 +33,8 @@ def test_dashboard_action_follows_setup_and_colony_progress(browser, eve, monkey
     assert response.status_code == 200
     assert f'class="primary-link" href="{href}"' in response.text
     assert ('class="console-label">Build in progress' in response.text) == (built < planned)
-    if planned:   # one plan line: forecast/day · built X/Y · earned 7d · in hangars (#109)
-        assert (f"Forecast <b>7.3M</b> ISK/day · Built <b>{built} / {planned}</b> · Earned 7d <b>8.2M</b>"
+    if planned:   # one plan line: forecast/week · built X/Y · earned 7d · in hangars (#109)
+        assert (f"Forecast <b>51.1M</b> ISK/week · Built <b>{built} / {planned}</b> · Earned 7d <b>8.2M</b>"
                 " · In hangars <b>650.8M</b>") in response.text
     else:
         assert 'class="plan-line"' not in response.text

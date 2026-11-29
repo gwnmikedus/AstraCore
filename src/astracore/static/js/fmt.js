@@ -33,6 +33,9 @@
     const m = Math.round(Math.max(0, +v));
     return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')} min`;
   };
+  // ISK for each hour of your time: a week's income over the week's minutes. Null when either is unknown.
+  const hourlyIsk = (week, minutes) =>
+    week == null || !(+minutes > 0) || !Number.isFinite(+minutes) ? null : week / (minutes / 60);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-  window.AC = Object.assign(window.AC || {}, {num, isk, m3, count, pct, ago, duration, esc});
+  window.AC = Object.assign(window.AC || {}, {num, isk, m3, count, pct, ago, duration, hourlyIsk, esc});
 })();

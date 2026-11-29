@@ -50,7 +50,7 @@
       <a class="primary-link" href="{{ '/pi/operate#plan-status' if incomplete else t.href }}">{{ 'Review build progress' if incomplete else t.cta }} {{ icon('arrow-right') }}</a>
     </div>
     {% set parts = [] %}
-    {% if t.plan_isk_per_day is defined and t.plan_isk_per_day is not none %}{% set _ = parts.append('Forecast <b>' ~ (t.plan_isk_per_day|isk) ~ '</b> ISK/day') %}{% endif %}
+    {% if t.plan_isk_per_day is defined and t.plan_isk_per_day is not none %}{% set _ = parts.append('Forecast <b>' ~ ((t.plan_isk_per_day * 7)|isk) ~ '</b> ISK/week') %}{% endif %}
     {% if t.planned|default(0) %}{% set _ = parts.append('Built <b>' ~ t.built ~ ' / ' ~ t.planned ~ '</b>') %}{% endif %}
     {% if t.has_colonies and t.earned_7d is defined %}{% set _ = parts.append('Earned 7d <b>' ~ (t.earned_7d|isk) ~ '</b>') %}{% endif %}
     {% if t.in_hangars|default(0) %}{% set _ = parts.append('In hangars <b>' ~ (t.in_hangars|isk) ~ '</b>') %}{% endif %}

@@ -293,7 +293,8 @@ function diffs(step, a, b) {          // what answer b means compared with answe
   out.matters = !!(out.isk || out.parts.length);
   return out;
 }
-const iskText = d => d.isk ? `${d.isk > 0 ? '+' : '−'}${isk(Math.abs(d.isk))}/day` : 'about the same ISK';
+// Differences are weighed per day (value()) but said per week, like the time and hauling next to them.
+const iskText = d => d.isk ? `${d.isk > 0 ? '+' : '−'}${isk(Math.abs(d.isk) * 7)} a week` : 'about the same ISK';
 const sentence = d => iskText(d) + (d.parts.length ? ` for ${d.parts.join(', ')}` : '');
 
 // ---- question route -------------------------------------------------------------------------
@@ -853,7 +854,7 @@ const WHERE_TITLE = {stay: o => `Stay at ${o.system}`, best_area: () => 'Best ar
   wider: o => `Best within ${jumpsText(o.max_jumps)} of home`};
 const rangeText = o => o.max_jumps ? `colonies up to ${jumpsText(o.max_jumps)} out${o.max_systems ? `, at most ${o.max_systems} systems` : ''}`
   : 'colonies in that system only';
-const signedIsk = v => `${v >= 0 ? '+' : '−'}${isk(Math.abs(v))}/day`;
+const signedIsk = v => `${v >= 0 ? '+' : '−'}${isk(Math.abs(v) * 7)} a week`;   // v: ISK/day, said per week
 const minutesDiff = m => Math.abs(m) < 5 ? 'about the same time' : `about ${Math.round(Math.abs(m))} min a week ${m > 0 ? 'more' : 'less'}`;
 
 function homeReachHTML(data) {
@@ -924,7 +925,7 @@ function whereAdviceHTML(data, cards) {
     text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
   }
   return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
-    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK/day than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
+    <p class="muted">Compared by ISK a week minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
 }
 
 function basesTableHTML(data, cards, done) {
@@ -947,7 +948,7 @@ function basesTableHTML(data, cards, done) {
       const f = card.facts || {}, mins = f.minutes_per_week;
       const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
       figures = `<dl class="where-figures">
-        <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day)}/day${card.stale ? ' <small>older prices, updating</small>' : ''}${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
+        <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day * 7)} a week${card.stale ? ' <small>older prices, updating</small>' : ''}${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
         <div><dt>Your time</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_per_week || 0), minutesDiff)}</dd></div>
         <div><dt>Haul</dt><dd>${m3(card.totals.m3_per_week)} a week</dd></div>
         <div><dt>How sure</dt><dd>${esc(f.uncertainty?.label || '–')}</dd></div>
@@ -1267,7 +1268,7 @@ function compareHTML(step, rec, pick) {
            res[o.id].same_as != null && optOf(step, res[o.id].same_as) ? `same plan as ${optOf(step, res[o.id].same_as).label}` : '',
            res[o.id].stale ? 'older prices' : '']
       .filter(Boolean).join(' · '),
-    income: value(step, res[o.id]), incomeUnit: res[o.id].home_sale_unverified ? 'ISK/day · regional estimate' : sell ? 'ISK/day paid out' : 'ISK/day',
+    income: value(step, res[o.id]), incomeNote: res[o.id].home_sale_unverified ? 'regional estimate' : sell ? 'paid out' : '',
   }));
   if (rows.length < 2) return '';
   return `<details class="compare-box" id="compare-details" ${compareOpen ? 'open' : ''}>
@@ -1343,8 +1344,8 @@ function paint(step) {
     const {v, primary, rows, iskHelp, timeHelp, notes} = cards.get(id);
     const detailsKey = JSON.stringify([step.id, id]);
     const parts = {
-      figures: `<div class="isk"><span class="isk-v">${isk(v)}</span><span class="isk-u"><small>${[
-          'ISK/day', step.metric === 'sell' && !r.home_sale_unverified ? 'paid out' : '', r.stale ? 'older prices' : '']
+      figures: `<div class="isk"><span class="isk-v">${isk(v * 7)}</span><span class="isk-u"><small>${[
+          'ISK/week', step.metric === 'sell' && !r.home_sale_unverified ? 'paid out' : '', r.stale ? 'older prices' : '']
           .filter(Boolean).join(' · ')}</small>${iskHelp.button}</span></div>
         <div class="bar"><i></i></div>
         ${metricsHTML(primary)}`,
@@ -1375,6 +1376,7 @@ function cardFigures(step, o, r, res, rec) {
   // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
   const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
   // Short labels; whether the trip is in the time is said once, in the card's note below the figures.
+  // One period for every figure on the card (#454): income per week, like your time, hauling, restarts and logins.
   const primary = [
     ['clock', r.self_haul && !r.self_haul_trip ? 'Upkeep / week' : 'Time / week', '≈' + shortDuration(minutesPerWeek(o, r)), timeHelp.button],
   ];
@@ -1391,8 +1393,11 @@ function cardFigures(step, o, r, res, rec) {
   if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
     ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
   else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
+  // ISK for each hour of your time, the yardstick of ratting and the hour value above. Not when the time leaves out the trip.
+  const perHour = r.self_haul && !r.self_haul_trip ? null : AC.hourlyIsk(v * 7, minutesPerWeek(o, r));
+  if (perHour != null) rows.unshift(['timer', 'ISK / hour', '≈' + isk(perHour)]);
   if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
-  if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / day', isk(t.buy_isk_per_day)]);
+  if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
     r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
@@ -1534,10 +1539,10 @@ function hubRow(trip) {
   const h = {minutes_per_trip: trip.minutes_per_trip, ...((trip.hubs || []).find(x => x.hub === trip.hub) || {}), jumps: trip.jumps};
   return ['map-pin', 'Trip to hub', figureParts(esc(trip.hub), hubRoute(trip, h, '</span> <span class="nw">'))];
 }
-// A jump freighter's isotopes per day, when they are charged (#427).
+// A jump freighter's isotopes per week, when they are charged (#427).
 function fuelRow(trip) {
   if (trip.ship !== 'jump' || !trip.fuel_charged || !trip.fuel_isk_per_day) return null;
-  return ['coins', 'Isotopes / day', figureParts(`≈ ${isk(trip.fuel_isk_per_day)}`, '<small>taken off</small>')];
+  return ['coins', 'Isotopes / week', figureParts(`≈ ${isk(trip.fuel_isk_per_day * 7)}`, '<small>taken off</small>')];
 }
 // Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
 // below counts one leg's contracts, so each number says which it covers (#411).
@@ -1921,7 +1926,7 @@ async function planBar(resultId) {
     return;
   }
   $('planbar').innerHTML = `<div class="planbar">
-      <span class="muted">Your active plan is <b>${esc(active.label)}</b> (${isk(active.totals.isk_per_day)}/day).</span>
+      <span class="muted">Your active plan is <b>${esc(active.label)}</b> (${isk(active.totals.isk_per_day * 7)}/week).</span>
       <input id="plan-label" placeholder="Name, e.g. Max ISK with P4" maxlength="80" aria-label="Plan name">
       <button class="outline" id="plan-save">Save as new plan</button>
       <button id="plan-active">Save and set as active plan</button></div>`;

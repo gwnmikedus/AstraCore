@@ -130,7 +130,7 @@ def test_replan_lists_kept_and_dropped_products_separately(pi):  # noqa: F811
     msg = service.replan_summary(d, 14_172_551.4)
     assert msg.startswith("We adjusted the plan to what buyers can really take: 1 product counted at a lower "
                           "price, Biofuels dropped.")
-    assert "14.2M ISK/day" in msg and "0.00" not in msg
+    assert "99.2M ISK a week" in msg and "0.00" not in msg
 
 
 def test_sell_plan_counts_replanned_products_at_their_real_value():

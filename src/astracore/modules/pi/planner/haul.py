@@ -396,18 +396,18 @@ def priced_text(t: dict) -> str:
     cargo = cargo_text(t)
     lead = f"{lead} {cargo}" if cargo else lead
     if t.get("anyway"):
-        fuel = (f" Its isotopes are still charged: about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day, taken off "
+        fuel = (f" Its isotopes are still charged: about {fmt.isk(t.get('fuel_isk_per_day', 0) * 7)} ISK a week, taken off "
                 f"the ISK figures." if t.get("ship") == "jump" and t.get("fuel_charged") else "")
         charged = "time is" if fuel else "time and fuel are"
         return (f"{lead} You fly there anyway, so the trip's {charged} not charged; "
                 f"the cargo still has to fit.{fuel} Loss risk is yours.")
     time = (f" Estimated at about {_minutes(float(t.get('minutes_per_week') or 0))} a week of your time"
-            + (f" ({fmt.isk(t['isk_per_day'])} ISK a day at your hour value)" if t.get("isk_per_day") else "")
+            + (f" ({fmt.isk(t['isk_per_day'] * 7)} ISK a week at your hour value)" if t.get("isk_per_day") else "")
             + ", counted in the time estimate.")
     if t.get("ship") == "jump":
         if t.get("fuel_priced", True):
             fuel = (f" Isotopes ({t['fuel']}, {t['fuel_per_ly']:,.0f} per LY) at the Jita sell price come to "
-                    f"about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day, taken off the ISK figures like a "
+                    f"about {fmt.isk(t.get('fuel_isk_per_day', 0) * 7)} ISK a week, taken off the ISK figures like a "
                     f"courier fee.")
         else:
             fuel = f" The {t['fuel']} price isn't loaded yet, so the isotopes aren't charged."

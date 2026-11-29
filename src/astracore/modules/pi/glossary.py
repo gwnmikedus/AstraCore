@@ -25,7 +25,7 @@ GLOSSARY: List[Dict[str, str]] = [
              "systems on your pickup round and factory restocks all cost minutes, priced at what an hour is worth to "
              "you. That's why a plan can leave a little ISK on the table: it's the one that saves you time. A wider "
              "area or more processing never shows less ISK than a narrower answer it includes: when its own plan "
-             "comes out lower, it shows that answer's plan. Differences under about 1% or 0.5M ISK a day count as "
+             "comes out lower, it shows that answer's plan. Differences under about 1% or 3.5M ISK a week count as "
              "about the same."},
     {"id": "time-estimate", "term": "Your time per week",
      "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It adds up extractor "
@@ -159,7 +159,7 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
                 "text": "The plan weighs ISK against your time: hauling, extra systems and factory restocks cost "
                         "time, valued at what an hour is worth to you, so a plan can leave a bit of ISK on the table "
                         "to save time. A wider or deeper answer never shows less than a narrower one it "
-                        "includes: then it shows that answer's plan. Differences under about 1% or 0.5M/day are "
+                        "includes: then it shows that answer's plan. Differences under about 1% or 3.5M ISK a week are "
                         "about the same."},
         "time": {"label": "How is your time estimated?", "more": "time-estimate", "text": time_note()},
         "tier": {"label": "Why does a higher tier often give the same plan?", "more": "higher-tiers",

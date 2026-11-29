@@ -1,4 +1,5 @@
-{# Saved plans side by side. Mirrors AC.compareTableHTML (static/js/plan-compare.js): same columns and units. #}
+{# Saved plans side by side. Mirrors AC.compareTableHTML (static/js/plan-compare.js): same columns and units:
+   income and your time both per week, plus ISK for each hour of that time. #}
 {% macro plan_compare_table(plans, csrf_token, caption='Saved plans compared') -%}
 {#- Uncertainty reasons every plan gives word for word: listed last and muted, like sharedReasons() in the JS. #}
 {%- set ns = namespace(lists=[], shared=[]) %}
@@ -26,8 +27,10 @@
         <button class="outline secondary" aria-label="Delete {{ p.label }}">Delete</button>
       </form>
       {% endif %}</th>
-    <td data-label="Income">{{ t.isk_per_day|isk }} ISK/day<small>{{ t.isk_per_week|isk }} ISK/week</small>{% if t.needs_recalculation %}<small>Character removed · recalculate income</small>{% endif %}</td>
-    <td data-label="Your time">{% if f.minutes_per_week is number %}≈ {{ f.minutes_per_week|duration }} / week{% else %}–{% endif %}</td>
+    <td data-label="Income">{{ t.isk_per_week|isk }} ISK/week{% if t.needs_recalculation %}<small>Character removed · recalculate income</small>{% endif %}</td>
+    <td data-label="Your time">{% if f.minutes_per_week is number %}≈ {{ f.minutes_per_week|duration }} / week
+      {%- if f.minutes_per_week > 0 and t.isk_per_week is number %}<small>≈ {{ (t.isk_per_week / (f.minutes_per_week / 60))|isk }} ISK an hour</small>{% endif %}
+      {%- else %}–{% endif %}</td>
     <td data-label="Colonies">{{ t.colonies|count }} of {{ t.slots_total|count }} slots{% if t.factories %}<small>{{ t.factories|count }} factory planet{{ 's' if t.factories != 1 }}</small>{% endif %}</td>
     <td data-label="Characters">{% if f.characters_total %}{{ f.characters_used|count }} of {{ f.characters_total|count }}{% else %}{{ f.characters_used|count }}{% endif %}</td>
     <td data-label="Systems">{{ t.systems|count }}

@@ -1,7 +1,7 @@
 // Plan comparisons and guided-setup navigation (browser side). Needs fmt.js.
 // The table mirrors pi/_plan_compare.html: same columns, same units, stacked rows on phones.
 (function () {
-  const {isk, m3, count, duration, esc} = window.AC;
+  const {isk, m3, count, duration, hourlyIsk, esc} = window.AC;
   const SYSTEM_NAMES_SHOWN = 4;
 
   const COLUMNS = ['Income', 'Your time', 'Colonies', 'Characters', 'Systems', 'Restarts', 'Haul', 'Uncertainty'];
@@ -32,16 +32,17 @@
       + (same.length ? `<small class="uncert-shared">Same for every option: ${same.map(esc).join('; ')}</small>` : '');
   }
 
-  // One row. r = {label, note, totals, facts, income, incomeUnit, week, actions, current}
+  // One row. r = {label, note, totals, facts, income, incomeNote, actions, current}
+  // Income and time share one period (a week), like the other figures; `income` is ISK/day, as the planner gives it.
   // `actions` is trusted HTML built by the caller; everything else is escaped here.
   function rowHTML(r, shared = new Set()) {
     const t = r.totals || {}, f = r.facts || {};
     const income = r.income ?? t.isk_per_day;
-    const week = r.week ?? (income == null ? null : income * 7);
-    const unit = esc(r.incomeUnit || 'ISK/day');
+    const week = income == null ? null : income * 7;
+    const perHour = hourlyIsk(week, f.minutes_per_week);
     const cells = [
-      `${isk(income)} ${unit}<small>${isk(week)} ISK/week</small>${t.needs_recalculation ? '<small>Character removed · recalculate income</small>' : ''}`,
-      f.minutes_per_week == null ? '–' : `≈ ${duration(f.minutes_per_week)} / week`,
+      `${isk(week)} ISK/week${r.incomeNote ? `<small>${esc(r.incomeNote)}</small>` : ''}${t.needs_recalculation ? '<small>Character removed · recalculate income</small>' : ''}`,
+      f.minutes_per_week == null ? '–' : `≈ ${duration(f.minutes_per_week)} / week${perHour == null ? '' : `<small>≈ ${isk(perHour)} ISK an hour</small>`}`,
       `${count(t.colonies)} of ${count(t.slots_total)} slots${t.factories ? `<small>${count(t.factories)} factory planet${t.factories === 1 ? '' : 's'}</small>` : ''}`,
       f.characters_total ? `${count(f.characters_used)} of ${count(f.characters_total)}` : count(f.characters_used),
       systemsCell(t, f),

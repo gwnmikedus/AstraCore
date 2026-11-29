@@ -9,7 +9,7 @@
     if (!res || res.error || !Array.isArray(res.characters)) return '';
     const colonies = res.colonies || [];
     const t = res.totals || {};
-    const facts = [t.isk_per_day != null ? `${isk(t.isk_per_day)} ISK/day` : '',
+    const facts = [t.isk_per_day != null ? `${isk(t.isk_per_week ?? t.isk_per_day * 7)} ISK/week` : '',
       t.colonies != null ? `${t.colonies} colon${t.colonies === 1 ? 'y' : 'ies'}` : '',
       res.hub ? `drop-off ${esc(res.hub)}` : '', date.toISOString().slice(0, 10)].filter(Boolean);
     let h = `<h1>Build checklist</h1><p class="checklist-facts">${facts.join(' · ')}</p>`;

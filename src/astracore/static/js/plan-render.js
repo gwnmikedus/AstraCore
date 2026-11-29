@@ -10,6 +10,8 @@ const HELP = PLAN_DATA.help_answers || {};   // glossary.answers(): {key: {label
 const GLOSSARY = PLAN_DATA.glossary_url || '/pi/glossary';
 const RICHNESS = PLAN_DATA.richness_labels || [];   // routes.RICHNESS_LABELS: [[scan label, multiplier], ...]
 const TEMPLATE_REPO = PLAN_DATA.template_repo || '';   // DalShooth's template repository
+// What holds a factory row below full speed: its `limit` (planner/dropouts.py row_limit, #410).
+const LIMITED_BY = {storage: 'launchpad space', thin_book: 'what the market sells', budget: 'your input budget', inputs: 'inputs'};
 // The page decides what a change on the result means: the guided setup saves and replans, the Advanced
 // view previews. onNeverProduce(names) and onRichnessSaved() are defined by each page.
 let NEVER = [];
@@ -256,7 +258,7 @@ function paceHTML(c) {
   if (!(c.utilisation < 0.99)) return '';
   const pace = c.upkeep && c.upkeep.pace;
   if (pace && pace.storage_bound) return `<br><span class="muted">${esc(pace.text)}</span>`;
-  return `<br><span class="muted">runs at ${Math.round(c.utilisation * 100)}% (limited by inputs)</span>`;
+  return `<br><span class="muted">runs at ${Math.round(c.utilisation * 100)}% (limited by ${esc(LIMITED_BY[c.limit] || 'inputs')})</span>`;
 }
 
 // opts.steps (guided setup): step id -> answer name, for "Change <answer>" links on warnings.

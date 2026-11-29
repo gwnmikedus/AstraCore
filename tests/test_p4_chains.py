@@ -42,3 +42,36 @@ def test_self_supplied_p4_chain_fits_within_thirty_slots():
     assert result['totals']['max_tier_used'] == 4
     assert {2, 3, 4} <= {c['tier'] for c in result['colonies']}
     assert sum(c['kind'] == 'factory' for c in result['colonies']) > 6
+
+
+def test_factories_counted_per_system_land_on_allowed_planets():
+    """Factories are solved as counts per system and then given planets: never more of your colonies on a planet
+    than `per_planet`, and every P4 factory on a high-tech planet."""
+    from astracore.modules.pi.static_data.pi_rules import HIGH_TECH_PLANETS
+    pi, settings, area, systems, chars, target, templates = scenario()
+    result = optimizer.plan(pi, settings, area, systems, chars, {target: 1e9}, templates, head_yield=3000)
+    assert 'error' not in result
+    planet_type = {p['planet_id']: p['type'] for sys in systems.values() for p in sys['planets']}
+    per_planet = {}
+    for c in result['colonies']:
+        per_planet[c['planet_id']] = per_planet.get(c['planet_id'], 0) + 1
+        if c['kind'] == 'factory' and c['tier'] == 4:
+            assert planet_type[c['planet_id']] in HIGH_TECH_PLANETS
+    assert max(per_planet.values()) <= settings.per_planet
+
+
+def test_place_factories_fills_high_tech_room_with_p4_first():
+    class FakePI:
+        def tier(self, product):
+            return product
+
+    class Setup:
+        def __init__(self, product):
+            self.product = product
+
+    instances = [{'planet_id': 1, 'setup': Setup(1)},                        # a miner on high-tech planet 1
+                 {'planet_id': None, 'setup': Setup(3), '_site': (9, [1, 2, 3])},
+                 {'planet_id': None, 'setup': Setup(4), '_site': (9, [1, 2])}]
+    optimizer._place_factories(instances, 1, FakePI())
+    assert [x['planet_id'] for x in instances] == [1, 3, 2]
+    assert all('_site' not in x for x in instances)

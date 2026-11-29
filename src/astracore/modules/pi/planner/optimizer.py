@@ -43,6 +43,7 @@ BUFFER_HEADROOM = 0.99  # factories are planned to fill at most 99% of their spa
 # Search steps per solve (see _solve); the time limit only guards against a stuck solver.
 SOLVER_MAX_NODES = 1000
 SOLVER_SAFETY_SECONDS = 30
+SOLVER_GAP = 0.002   # stop once the plan is proven within 0.2% of the best possible
 MARKET = -1  # producer index of inputs bought on the market, in the feeder links
 BuyCosts = Dict[int, Dict[str, float]]   # item -> {buy channel (selling.buy_channels): ISK per unit at the drop-off}
 BuyCaps = Dict[int, Dict[str, float]]    # item -> {market (jita, amarr, home): units/day it can supply}
@@ -127,39 +128,61 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     stack = max(0.0, min(1.0, s.stack_yield_pct / 100.0))
     poco = skills.customs_rates(characters)
     planets: Dict[int, dict] = {}
-    cands: List[Tuple[int, setups.Setup, int]] = []
+    # A miner is a (planet, template) pair: its output depends on that planet's richness. A factory uses no
+    # planet resources, so it is the same candidate on every planet of a system that may host it: one
+    # variable per (system, template) counts its copies there, and `_place_factories` puts them on planets
+    # after the solve. `sites[j]` = (system, planets the factory may use); miners have a planet id in cands.
+    cands: List[Tuple[Optional[int], setups.Setup, int]] = []
+    sites: Dict[int, Tuple[int, List[int]]] = {}
+    fac_sites: Dict[int, Dict[str, List[int]]] = {}    # system -> {"all": factory planets, "ht": high-tech ones}
     cache: Dict[Tuple, List[Tuple[setups.Setup, int]]] = {}
+    fac_cache: Dict[Tuple[bool, bool], List[setups.Setup]] = {}
     for sid, sys in scope.items():
         fac_ok = _factory_planets(sys, s.max_tier)
         for p in sys["planets"]:
             r = rich.richness(p["planet_id"], sys["security"], overrides)
             planets[p["planet_id"]] = {**p, "system_id": sid, "system": sys["name"],
                                        "security": sys["security"], "richness": r}
-            ok = p["planet_id"] in fac_ok
-            key = (p["type"], round(r, 2), ok, sys["security"] < 0)
+            key = (p["type"], round(r, 2), sys["security"] < 0)
             if key not in cache:
                 rate = setups.head_rate(head_yield, r, s.cycle_days)
                 base = setups.for_planet(pi, p["type"], rate, templates, sys["security"],
-                                         s.max_tier, ok, black)
+                                         s.max_tier, False, black)
                 # More of your colonies extracting the same P0 on one planet share its deposits:
                 # copy k of a miner yields stack^k of the first.
                 opts = []
                 for st in base:
-                    copies = per_planet_cap if st.kind == "miner" else 1
-                    for k in range(copies):
+                    for k in range(per_planet_cap):
                         opts.append((setups.with_yield(pi, st, rate * stack ** k) if k else st, k))
                 cache[key] = opts
             cands += [(p["planet_id"], st, k) for st, k in cache[key]]
+        fac_planets = sorted(pid for pid in fac_ok if planets.get(pid, {}).get("type") not in ("Shattered", "Unknown", None))
+        ht_planets = [pid for pid in fac_planets if planets[pid]["type"] in HIGH_TECH_PLANETS]
+        if not fac_planets or s.max_tier < 2:
+            continue
+        fac_sites[sid] = {"all": fac_planets, "ht": ht_planets}
+        # Factory setups depend only on whether a high-tech planet (P4) is available.
+        fkey = (bool(ht_planets), bool(set(fac_planets) - set(ht_planets)))
+        if fkey not in fac_cache:
+            ptype = planets[ht_planets[0]]["type"] if ht_planets else planets[fac_planets[0]]["type"]
+            fac_cache[fkey] = [st for st in setups.factories(pi, ptype, templates, s.max_tier)
+                               if pi.name(st.product).lower() not in black]
+        for st in fac_cache[fkey]:
+            j = len(cands)
+            cands.append((None, st, 0))
+            sites[j] = (sid, ht_planets if pi.tier(st.product) == 4 else fac_planets)
     if not cands:
         return None, planets, scope, {}, NO_FIT
 
     w = time_weights(s)
     per_planet = per_planet_cap
     prob = pulp.LpProblem("pi", pulp.LpMaximize)
-    n = {j: pulp.LpVariable(f"n{j}", lowBound=0, upBound=1 if st.kind == "miner" else per_planet, cat="Integer")
+    cap_j = {j: 1 if st.kind == "miner" else per_planet * len(sites[j][1]) for j, (_, st, _) in enumerate(cands)}
+    n = {j: pulp.LpVariable(f"n{j}", lowBound=0, upBound=cap_j[j], cat="Integer")
          for j, (_, st, _) in enumerate(cands)}
-    z = {j: pulp.LpVariable(f"z{j}", lowBound=0, upBound=per_planet)
+    z = {j: pulp.LpVariable(f"z{j}", lowBound=0, upBound=cap_j[j])
          for j, (_, st, _) in enumerate(cands) if st.scalable}
+    sys_of = {j: (sites[j][0] if pid is None else planets[pid]["system_id"]) for j, (pid, _, _) in enumerate(cands)}
     first_copy = {}
     for j, (pid, st, k) in enumerate(cands):
         if st.kind == "miner":
@@ -193,11 +216,12 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             produced[t].append(q * u)
         for t, q in st.inputs.items():
             consumed[t].append(q * u)
-        rate = poco.get(planets[pid]["system_id"])
+        rate = poco.get(sys_of[j])
         tax.append((eco.export_tax(pi, s, st.out, rate) + eco.import_tax(pi, s, st.inputs, rate)) * u)
         m3.append((eco.m3(pi, st.out) + eco.m3(pi, st.inputs)) * u)
-        by_planet[pid].append(n[j])
-        by_system[planets[pid]["system_id"]].append(n[j])
+        if pid is not None:
+            by_planet[pid].append(n[j])
+        by_system[sys_of[j]].append(n[j])
 
     # Inputs bought on the market, delivered to the drop-off. Never more than the factories use: the
     # planner doesn't trade, it only fills what your own colonies don't make.
@@ -269,6 +293,19 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
              - 1.0 * pulp.lpSum(n.values()))  # tie-breaker: never place a colony that adds nothing
     for vars_ in by_planet.values():
         prob += pulp.lpSum(vars_) <= per_planet
+    # The factories of a system fit on its planets exactly when they fit in the room the miners leave:
+    # P4 factories on the high-tech planets, all factories on the planets that may host one. (The high-tech
+    # planets are among those, so these two counts are all it takes; `_place_factories` then always fits.)
+    fac_in = defaultdict(lambda: {"all": [], "ht": []})
+    for j, (sid, elig) in sites.items():
+        fac_in[sid]["all"].append(n[j])
+        if pi.tier(cands[j][1].product) == 4:
+            fac_in[sid]["ht"].append(n[j])
+    for sid, groups in fac_in.items():
+        for kind in ("all", "ht"):
+            if groups[kind]:
+                room_left = [per_planet - pulp.lpSum(by_planet.get(pid, [])) for pid in fac_sites[sid][kind]]
+                prob += pulp.lpSum(groups[kind]) <= pulp.lpSum(room_left)
     for sid, vars_ in by_system.items():
         prob += pulp.lpSum(vars_) <= per_planet * len(scope[sid]["planets"]) * y[sid]
     prob += pulp.lpSum(n.values()) <= total_slots
@@ -295,9 +332,9 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         prob += pulp.lpSum(y.values()) <= s.max_systems
 
     # A node limit, not a clock, ends the search: the same inputs always give the same plan, however busy
-    # the machine is. The plan is found early; the rest of a long search only proves it within 1%.
+    # the machine is. The plan is found early; the rest of a long search only proves it within SOLVER_GAP.
     # The time limit is a safety net that a normal solve never reaches.
-    status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=0.01,
+    status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=SOLVER_GAP,
                                           timeLimit=max(SOLVER_SAFETY_SECONDS, int(s.solver_time_limit))))
     if prob.objective is None or pulp.value(prob.objective) is None:
         return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}"
@@ -310,7 +347,8 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         if util < 0.02:
             continue
         for _ in range(k):
-            instances.append({"planet_id": pid, "setup": st, "util": util, "share": share})
+            instances.append({"planet_id": pid, "setup": st, "util": util, "share": share, "_site": sites.get(j)})
+    _place_factories(instances, per_planet, pi)
     sources: Dict[int, Dict[str, float]] = defaultdict(dict)
     for (t, ch), v in via.items():
         if (v.value() or 0.0) > 1e-6:
@@ -319,6 +357,26 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
 
 
 # ----------------------------------------------------------------------------- stage 2
+def _place_factories(instances: List[dict], per_planet: int, pi: PIData) -> None:
+    """Give each factory copy a planet of its system: P4 first (they need a high-tech planet), each on the
+    allowed planet with the most room left, lowest planet id on a tie. The solve's capacity rows guarantee
+    room for all of them."""
+    used = defaultdict(int)
+    for x in instances:
+        if x["planet_id"] is not None:
+            used[x["planet_id"]] += 1
+    todo = [x for x in instances if x["planet_id"] is None]
+    todo.sort(key=lambda x: (pi.tier(x["setup"].product) != 4, x["_site"][0]))
+    for x in todo:
+        _, elig = x["_site"]
+        free = [pid for pid in elig if used[pid] < per_planet] or list(elig)
+        pid = min(free, key=lambda p: (used[p], p))
+        x["planet_id"] = pid
+        used[pid] += 1
+    for x in instances:
+        x.pop("_site", None)
+
+
 def _links(pi: PIData, instances: List[dict]) -> List[Tuple[int, int, int, float]]:
     """Greedy producer -> consumer matching: (producer idx, consumer idx, item, units/day)."""
     remaining = defaultdict(float)

@@ -520,7 +520,11 @@ button.copy, .copy { min-height: 24px; padding: 0 var(--space-2); font-size: var
 .page-guide .q h3 { font-size: var(--fs-4xl); line-height: 36px; margin: 0 0 var(--space-3); }
 .page-guide .q .intro { color: var(--ink-muted); max-width: 780px; margin-bottom: var(--space-6); }
 .page-guide .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: var(--space-3); margin: var(--space-4) 0 var(--space-4); }
-.page-guide .opt { --c: var(--chamfer-sm); display: flex; flex-direction: column; padding: var(--space-6) var(--space-4) var(--space-4);
+/* Each answer card shares its row's tracks (icon, name, blurb, figures): blurbs and figures line up across
+   the cards, and opening one card's "More figures" only grows the figures track below the other cards'
+   figures, so nothing in those cards moves under the pointer. */
+.page-guide .opt { --c: var(--chamfer-sm); display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 0;
+  align-content: start; padding: var(--space-6) var(--space-4) var(--space-4);
   background: var(--hull); cursor: pointer; transition: background-color .12s linear; overflow: visible; }
 .page-guide .opt:hover { --edge: var(--line-strong); }
 .page-guide .opt:focus-visible { outline: none; --edge: var(--focus); box-shadow: inset 0 0 0 var(--stroke-focus) var(--focus); }
@@ -532,7 +536,7 @@ button.copy, .copy { min-height: 24px; padding: 0 var(--space-2); font-size: var
 .page-guide .opt .ic-wrap { color: var(--ink-muted); line-height: 1; margin-top: var(--space-2); }
 .page-guide .opt.pick .ic-wrap { color: var(--signal); }
 .page-guide .opt .nm { font-family: var(--font-display); font-size: var(--fs-xl); line-height: 24px; font-weight: 600; margin: var(--space-2) 0 var(--space-1); }
-.page-guide .opt .bl { font-size: var(--fs-sm); line-height: 18px; color: var(--ink-muted); margin-bottom: var(--space-3); flex: 1; }
+.page-guide .opt .bl { font-size: var(--fs-sm); line-height: 18px; color: var(--ink-muted); margin-bottom: var(--space-3); }
 .page-guide .opt .isk { font-family: var(--font-mono); font-size: var(--fs-3xl); line-height: 30px; font-weight: 500; letter-spacing: -.01em; }
 .page-guide .opt .isk small { font-size: var(--fs-xs); font-weight: 400; color: var(--ink-muted); letter-spacing: 0; }
 .page-guide .opt .delta { font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 500; min-height: 1.2em; }

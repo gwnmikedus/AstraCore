@@ -93,16 +93,34 @@ test('ready answers retain arrow selection and saving prevents answer changes', 
   assert.deepEqual(chosen, [2, 3]);
 });
 
-test('answer details handle their own mouse and keyboard interactions without selecting an answer', () => {
+// A fake element inside a card's open "More figures" section: `closest` finds the section and the listed
+// controls it sits in (its <summary> toggle, a "?" button, a link).
+const inside = (...controls) => ({closest: selector => selector.split(', ').some(s => s === '.answer-details' || controls.includes(s)) ? {} : null});
+
+test('a card\'s own controls (More figures toggle, ? buttons, links) handle mouse and keyboard without selecting it', () => {
   const {context, options, chosen} = fixture();
   context.results.cycle = {1: {}, 2: {}, 3: {}};
-  const target = {closest: selector => selector === '.answer-details' ? {} : null};
-  options[0].onclick({target});
-  for (const value of ['Enter', ' ', 'ArrowRight', 'Home']) options[0].onkeydown({...key(value), target});
+  for (const target of [inside('summary'), inside('button'), inside('a')]) {
+    options[0].onclick({target});
+    for (const value of ['Enter', ' ', 'ArrowRight', 'Home']) options[0].onkeydown({...key(value), target});
+  }
   assert.deepEqual(chosen, []);
   assert.equal(context.focused, undefined);
   options[0].onkeydown(key('Enter'));
   assert.deepEqual(chosen, [1]);
+});
+
+test('a click on the figures inside an open More figures section picks that card (#380)', () => {
+  const {context, options, chosen} = fixture();
+  context.results.cycle = {1: {}, 2: {}, 3: {}};
+  options[1].onclick({target: inside()});   // e.g. the "Restarts / week" row: no control of its own
+  assert.deepEqual(chosen, [2]);
+  // Pick 3, open card 2's figures and 1's (no change), then click card 3 again: the last card picked is the answer.
+  options[2].onclick({target: inside()});
+  options[1].onclick({target: inside('summary')});
+  options[0].onclick({target: inside('summary')});
+  options[2].onclick({target: inside()});
+  assert.deepEqual(chosen, [2, 3, 3]);
 });
 
 

@@ -30,7 +30,8 @@ GLOSSARY: List[Dict[str, str]] = [
     {"id": "time-estimate", "term": "Your time per week",
      "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It adds up extractor "
              "restarts, logins, pickups, each character's round through its systems and the gate jumps on the "
-             "way, the volume hauled, factory restocks, transfers and contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
+             "way, the trip to a courier pickup away from your drop-off, the volume hauled, factory restocks, "
+             "transfers and contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
     {"id": "p0-p4", "term": "P0 to P4",
      "text": "The tiers of PI products. P0 is the raw resource your extractors pull from a planet. A miner colony "
              "turns it into P1. Factory colonies combine P1 into P2, P2 into P3, and P3 (sometimes with P1) into P4. "
@@ -133,10 +134,12 @@ def time_note() -> str:
             f"{_num(c.MIN_PER_60K_M3)} min per 60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory "
             f"restock, {_num(c.MIN_PER_TRANSFER)} min per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per "
             f"batch and {_num(c.MIN_PER_PURCHASE)} min to buy and courier bought inputs per restock "
-            f"(+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders). Every visit, each character flies a "
-            f"round from the drop-off through the systems of its colonies: {_num(c.MIN_PER_SYSTEM_VISIT)} min per "
-            f"system it stops in (a system two characters visit counts twice) and {_num(c.MIN_PER_JUMP)} min per "
-            f"gate jump. When the courier picks up a few jumps away, each batch adds a round trip there too.")
+            f"(+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders). Restarts work from anywhere, but "
+            f"goods only move through a customs office with the character there: for each batch, or sooner when a "
+            f"colony's storage fills or a factory needs restocking, each character flies a round from the drop-off "
+            f"through the systems of its colonies, {_num(c.MIN_PER_SYSTEM_VISIT)} min per system it stops in (a "
+            f"system two characters visit counts twice) and {_num(c.MIN_PER_JUMP)} min per gate jump. When the "
+            f"courier picks up away from your drop-off, each batch adds the trip there too.")
 
 
 def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = False) -> Dict[str, Dict[str, str]]:
@@ -177,10 +180,11 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
                   "text": f"Your colonies extracting the same resource on one planet share its deposits: the second "
                           f"one is counted at {second}% of the first, the third at {third}%. Put their extractor "
                           f"heads on different hotspots."},
-        "upkeep": {"label": "What do restock and buffer mean?", "more": "restock",
-                   "text": "A factory runs on inputs you bring it: each restock drops off enough for the days its "
-                           "buffer (launchpads and storage) can hold. Miners fill the same space with products, "
-                           "so collect before it's full."},
+        "upkeep": {"label": "What do restart, collect and restock mean?", "more": "restock",
+                   "text": "Extractors restart from anywhere, no need to fly there. A miner fills its storage "
+                           "(launchpads and storage facilities) with products: collect them at the customs office "
+                           "before it's full. A factory runs on inputs you bring it: each restock drops off enough "
+                           "for the days its storage can hold, and like collecting it needs you in the system."},
         "courier": {"label": "Courier or haul it yourself?", "more": "self-haul",
                 "text": "The plan ships through a courier: a contract from its pickup to Jita, Amarr "
                         "or a coalition market, priced per m³ plus collateral with a minimum fee. Your own trip saves the "

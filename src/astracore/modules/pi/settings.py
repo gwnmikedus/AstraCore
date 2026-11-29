@@ -240,7 +240,7 @@ def time_weights(s: "Settings") -> dict:
     """Penalty weights (ISK per day) for the extra work a plan asks: hauling, each character's visit round (a stop
     per system it visits and its gate jumps from the drop-off) and factory restocks. They use the same minutes as
     the time estimate the guided setup shows (planner/compare.py), valued at what an hour of the pilot's time is
-    worth, so the planner and the advice weigh effort the same way. Colonies themselves aren't charged: free slots get used.
+    worth, so the planner and the advice weigh effort the same way. A colony itself isn't charged, the trips to it are.
     `self_haul_trips` (per hub key) is your own round trip to Jita / Amarr from the drop-off `s.hub_system`
     (planner/haul.py, #386): the solve charges it per trip (#448), never below a floor hour value, in the chosen
     ship (#427): a jump freighter adds its isotopes, a trip you fly anyway charges no time. `self_haul_isk_per_m3`
@@ -250,9 +250,11 @@ def time_weights(s: "Settings") -> dict:
     stage = int(getattr(s, "stage_jumps", 0) or 0)
     return {
         "isk_per_m3": per_min * compare.MIN_PER_60K_M3 / 60000,
-        # each system a character visits, and each gate jump of its round, once per visit (compare.visit_every_days)
+        # each system a character visits, and each gate jump of its round, once per batch (compare.visit_every_days);
+        # a colony that must be collected or restocked sooner adds rounds at `isk_per_minute` (optimizer._travel)
         "isk_per_system": per_min * compare.travel_minutes(1, 0) / compare.visit_every_days(s),
         "isk_per_jump": per_min * compare.travel_minutes(0, 1) / compare.visit_every_days(s),
+        "isk_per_minute": per_min,
         "isk_per_factory": per_min * compare.MIN_PER_RESTOCK / max(1.0, float(s.cycle_days)),
         "self_haul_isk_per_m3": haul.isk_per_m3(s, s.hub_system) if s.use_self_haul else {},
         "self_haul_trips": ({k: {"isk": v, "load": haul.capacity_m3(s)}

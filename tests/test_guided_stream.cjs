@@ -209,6 +209,16 @@ test('the yield range is worked out only when the pilot asks for it', async () =
   assert.equal(node('yieldband').textContent, 'At 0.5× the yield this plan makes 10/day, at 2× the yield this plan makes 40/day.');
 });
 
+test('a yield at which nothing pays for its trips says so, never a bare 0/day', async () => {
+  const render = readFileSync(path.join(__dirname, '../src/astracore/static/js/plan-render.js'), 'utf8');
+  const {context, node} = lazyPage(render, 'function fillYieldBand', "document.addEventListener('click'",
+    {reply: {rows: [{factor: 0.5, isk_per_day: 0, colonies: 0}, {factor: 2, isk_per_day: 40, colonies: 3}]}});
+  context.fillYieldBand({});
+  await node('yieldband-show').onclick();
+  assert.equal(node('yieldband').textContent, 'At 0.5× the yield no colony earns the time its trips take, so the plan places none, ' +
+    'at 2× the yield this plan makes 40/day.');
+});
+
 test('the advanced view compares the three goals only once asked, then keeps them current', async () => {
   const planner = readFileSync(path.join(__dirname, '../src/astracore/modules/pi/templates/pi/planner.html'), 'utf8') + readFileSync(path.join(__dirname, '../src/astracore/static/js/planner.js'), 'utf8');
   const {context, node, posts} = lazyPage(planner, 'let altSeq = 0;', 'function markAlt()',

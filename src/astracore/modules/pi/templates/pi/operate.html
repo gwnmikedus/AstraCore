@@ -252,8 +252,8 @@
 {% set tr = upkeep.tracks %}
 <div class="box" id="schedule">
   <h5>{{ icon('calendar-days') }} Upkeep schedule</h5>
-  <p class="muted compact-copy">Each colony's visits follow from its own extractors, factory inputs and launchpad/storage space.
-    Market shipments run on their own cycle.</p>
+  <p class="muted compact-copy">Extractors restart from anywhere. A colony needs a visit only to collect its products before its
+    launchpad/storage space fills, or to restock a factory. Market shipments run on their own cycle.</p>
   {% for f in upkeep.freshness if f.colony_stale %}
   <div class="warnbox">{{ icon('triangle-alert') }} <b>{{ f.character }}</b>: colony data dates from {{ f.colony_update|ago }}.
     ESI only updates a colony after you view it in game, so stock and storage below are projected from then.</div>
@@ -270,12 +270,14 @@
         {%- if not tr.ship.has_stock %} · no PI products in hangars{% endif %}</div></div>
   </div>
   {% if upkeep.colonies %}
-  <div class="scroll"><table><caption>Colony visits and upkeep</caption><thead><tr><th>Colony</th><th>Next visit</th><th>Visit rhythm</th><th>Storage</th><th>Output vs plan</th><th>Colony data</th></tr></thead><tbody>
+  <div class="scroll"><table><caption>Colony visits and upkeep</caption><thead><tr><th>Colony</th><th>Next</th><th>Rhythm</th><th>Storage</th><th>Output vs plan</th><th>Colony data</th></tr></thead><tbody>
   {% for u in upkeep.colonies %}
   <tr><td>{{ u.character }} · {{ u.planet }} <span class="muted">{{ u.system }}</span></td>
     <td class="st-{{ u.state }}">{% if u.next %}{{ {'restart': 'Restart extractors', 'restock': 'Restock inputs', 'collect': 'Collect products'}[u.next] }}
       · {% if u.next_hours <= 0 %}<b>now</b>{% else %}{{ u.next_hours|hours }}{% endif %}{% else %}<span class="muted">nothing scheduled</span>{% endif %}</td>
-    <td>{% if u.visit_every_days %}every {{ u.visit_every_days|num(1) }} days
+    <td>{% if u.program_days or u.visit_every_days %}
+      {%- if u.program_days %}restart every {{ u.program_days|num(1) }} days{% if u.visit_every_days %}<br>{% endif %}{% endif %}
+      {%- if u.visit_every_days %}{{ 'restock' if u.has_imports else 'collect at least' }} every {{ u.visit_every_days|num(1) }} days{% endif %}
       {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>
         <br><span class="muted">{{ u.restock_m3|m3 }}, sized to the storage on its routes{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>

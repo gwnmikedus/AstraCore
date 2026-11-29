@@ -97,8 +97,11 @@ def test_saved_plans_list_facts_even_for_old_plans():
         new = plans["three pilots"]["facts"]
         assert new["characters_used"] == 3 and new["characters_total"] == 4
         assert new["system_names"] == ["EDGE", "FAR", "HUB", "NEXT", "RIM"]
-        assert new["minutes_per_week"] == compare.effort_minutes(_fake_plan()["totals"],
-                                                                 {"cycle_days": 2, "ship_every_days": 14}, 3)
+        saved = {"cycle_days": 2, "ship_every_days": 14}
+        stops, jumps = compare.rounds_per_week(_fake_plan(), saved)     # each character's own systems, per batch
+        assert stops == 6 * 7 / 14 and jumps == 0
+        assert new["minutes_per_week"] == compare.effort_minutes(
+            {**_fake_plan()["totals"], "round_stops_per_week": stops, "round_jumps_per_week": jumps}, saved, 3)
     finally:
         db.delete_profile(pid)
 

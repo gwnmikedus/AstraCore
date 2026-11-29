@@ -181,7 +181,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             cands.append((None, st, 0))
             sites[j] = (sid, ht_planets if pi.tier(st.product) == 4 else fac_planets)
     if not cands:
-        return None, planets, scope, {}, NO_FIT
+        return None, planets, scope, {}, NO_FIT, False
 
     w = time_weights(s)
     per_planet = per_planet_cap
@@ -211,6 +211,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     produced, consumed = defaultdict(list), defaultdict(list)
     tax, m3, fac = [], [], []
     by_planet, by_system = defaultdict(list), defaultdict(list)
+    tight = defaultdict(list)    # system -> (extra rounds a day, colony count) of colonies needing a visit early
     for j, (pid, st, _) in enumerate(cands):
         u = use[j]
         if j in z:
@@ -231,6 +232,14 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         if pid is not None:
             by_planet[pid].append(n[j])
         by_system[sys_of[j]].append(n[j])
+        # a colony whose storage fills, or whose factory runs out, before the batch is picked up brings its
+        # character there sooner (compare.visit_every_days); the solve slows a factory to one extractor cycle
+        fill = upkeep.setup_fill_days(pi, st)
+        if fill is not None and st.inputs:
+            fill = max(fill, cycle)
+        sooner = 1 / compare.visit_every_days(s, [fill]) - 1 / compare.visit_every_days(s)
+        if sooner > 1e-9:
+            tight[sys_of[j]].append((sooner, n[j]))
 
     # Inputs bought on the market, delivered to the drop-off. Never more than the factories use: the
     # planner doesn't trade, it only fills what your own colonies don't make.
@@ -294,7 +303,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         prob += n_trips * load >= days * pulp.lpSum(hub_out[hub])
         prob += n_trips * load >= days * pulp.lpSum(hub_in[hub])
         trip_cost.append(own_trips[hub]["isk"] / days * n_trips)
-    stops, gates = _travel(prob, dist, scope, y, by_planet, by_system, n_chars, max_slots, per_planet)
+    travel = _travel(prob, w, dist, scope, y, by_planet, by_system, tight, n_chars, max_slots, per_planet)
     # The round trip to a courier pickup a few gates from the drop-off (#475): products that go by courier out to it,
     # couriered inputs collected there, a whole number of round trips per batch in the self-haul ship's loads.
     stage = w.get("stage_trip") or {}
@@ -313,7 +322,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     keep = 1.0  # values are already net of taxes, courier and buyback cuts
     prob += (pulp.lpSum(worth) * keep
              - spend - pulp.lpSum(trip_cost) - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)
-             - w["isk_per_system"] * stops - w["isk_per_jump"] * gates
+             - travel
              - w["isk_per_factory"] * pulp.lpSum(fac)
              - 1.0 * pulp.lpSum(n.values()))  # tie-breaker: never place a colony that adds nothing
     for vars_ in by_planet.values():
@@ -362,7 +371,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=SOLVER_GAP,
                                           timeLimit=max(SOLVER_SAFETY_SECONDS, int(s.solver_time_limit))))
     if prob.objective is None or pulp.value(prob.objective) is None:
-        return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}"
+        return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}", False
     instances = []
     for j, (pid, st, share) in enumerate(cands):
         k = int(round(n[j].value() or 0))
@@ -378,20 +387,48 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     for (t, ch), v in via.items():
         if (v.value() or 0.0) > 1e-6:
             sources[t][ch] = v.value()
-    return instances, planets, scope, dict(sources), None
+    rounds_bound = _rounds_cost_more(pi, s, w, cands, planets, dist, instances, prices, poco,
+                                     max_slots, total_slots)
+    return instances, planets, scope, dict(sources), None, rounds_bound
 
 
-def _travel(prob, dist: Dict[int, int], scope: Dict[int, dict], y: dict, by_planet: dict, by_system: dict,
-            n_chars: int, max_slots: int, per_planet: int):
-    """The visit rounds of a plan, for the objective: (character-system stops, gate jumps of all rounds).
+def _rounds_cost_more(pi: PIData, s: Settings, w: dict, cands: List[tuple], planets: Dict[int, dict],
+                      dist: Dict[int, int], instances: List[dict], prices: Dict[int, float], poco: dict,
+                      max_slots: int, total_slots: int) -> bool:
+    """Whether slots stay empty because a round costs more than it earns: some miners the plan leaves out earn
+    more than their hauling, yet in no system would one character's slots of the best of them (on planets the
+    plan leaves free, sold as they are) pay for a stop there and the round trip from the drop-off at the visit
+    rhythm. Cheap and approximate: it doesn't re-plan, so it can't tell what another rhythm would earn."""
+    room = min(max_slots, total_slots - len(instances))
+    if room <= 0 or w["isk_per_system"] <= 0:
+        return False
+    used = {x["planet_id"] for x in instances}
+    best: Dict[int, Dict[int, float]] = defaultdict(dict)    # system -> free planet -> best miner's ISK/day
+    for pid, st, k in cands:
+        if pid is None or k or pid in used or st.inputs:
+            continue
+        sid = planets[pid]["system_id"]
+        value = (sum(prices.get(t, 0.0) * q for t, q in st.out.items())
+                 - eco.export_tax(pi, s, st.out, poco.get(sid)) - w["isk_per_m3"] * eco.m3(pi, st.out))
+        best[sid][pid] = max(value, best[sid].get(pid, value))
+    pods = {sid: sum(sorted((v for v in vals.values() if v > 0), reverse=True)[:room]) for sid, vals in best.items()}
+    return (any(v > 0 for v in pods.values())
+            and all(v <= w["isk_per_system"] + w["isk_per_jump"] * 2 * dist[sid] for sid, v in pods.items()))
 
-    Every character flies a round from the drop-off through the systems of its colonies (compare.travel_minutes).
+
+def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict, by_planet: dict,
+            by_system: dict, tight: dict, n_chars: int, max_slots: int, per_planet: int):
+    """The characters' visit rounds as ISK a day for the objective (compare.travel_minutes at the goal's value).
+
+    Every character flies a round from the drop-off through the systems of its colonies, once per batch.
     Stage 1 has no characters yet, so it counts them from below: a system holds at least as many characters as
     its fullest planet has colonies (one each) and as its colonies fill whole characters' slots (`max_slots`).
     Each of them is charged a round trip from the drop-off to that system: exact for a character that stays in
-    one system, more than it flies when it strings two systems on one round. Stage 2 (`_tighten`) keeps each
-    character in as few and as near systems as it can, and the plan's time estimate counts the real rounds.
-    (Counting shared gates one by one made the solve about twice as slow without better plans.)"""
+    one system, more than it flies when it strings two systems on one round. A system with a colony that must
+    be collected or restocked before the batch (`tight`) gets that many more rounds, for one character.
+    Stage 2 (`_tighten`) keeps each character in as few and as near systems as it can, and the plan's time
+    estimate counts the real rounds. (Counting shared gates one by one made the solve about twice as slow
+    without better plans.)"""
     visits = {sid: pulp.LpVariable(f"v{sid}", lowBound=0, upBound=max(1, n_chars), cat="Integer") for sid in scope}
     for sid in scope:
         prob += visits[sid] >= y[sid]
@@ -400,7 +437,16 @@ def _travel(prob, dist: Dict[int, int], scope: Dict[int, dict], y: dict, by_plan
             for p in scope[sid]["planets"]:
                 if by_planet.get(p["planet_id"]):
                     prob += visits[sid] >= pulp.lpSum(by_planet[p["planet_id"]])
-    return pulp.lpSum(visits.values()), pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope)
+    sooner = []
+    for sid, rows in tight.items():
+        if sid not in scope or w.get("isk_per_minute", 0) <= 0:
+            continue
+        extra = pulp.LpVariable(f"e{sid}", lowBound=0)    # extra rounds a day to this system
+        for rate, count in rows:
+            prob += extra >= rate * count
+        sooner.append(w["isk_per_minute"] * compare.travel_minutes(1, 2 * dist[sid]) * extra)
+    return (w["isk_per_system"] * pulp.lpSum(visits.values())
+            + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + pulp.lpSum(sooner))
 
 
 # ----------------------------------------------------------------------------- stage 2
@@ -532,21 +578,21 @@ class _Slots:
 
 class Rounds:
     """Minutes a week of a character's visit round through a set of systems, as the time estimate counts them
-    (compare.travel_minutes, once per compare.visit_every_days), and of a transfer between characters."""
+    (compare.travel_minutes, as often as compare.visit_every_days says for the character's colonies), and of a
+    transfer between characters. `fill(instance)`: days until that colony must be collected or restocked."""
 
-    def __init__(self, d: routing.Distance, hub_id: int, s: Settings):
-        self.d, self.hub = d, hub_id
-        self.per_week = 7 / compare.visit_every_days(s)
+    def __init__(self, d: routing.Distance, hub_id: int, s: Settings, fill=lambda inst: None):
+        self.d, self.hub, self.s, self.fill = d, hub_id, s, fill
         self.per_transfer = compare.MIN_PER_TRANSFER * 7 / max(1.0, float(s.ship_every_days))
         self._memo: Dict[frozenset, float] = {}
 
-    def minutes(self, systems: frozenset) -> float:
+    def minutes(self, systems: frozenset, fills=()) -> float:
         if not systems:
             return 0.0
         if systems not in self._memo:
             _, out, back = routing.tour(self.d, self.hub, systems)
-            self._memo[systems] = compare.travel_minutes(len(systems), out + back) * self.per_week
-        return self._memo[systems]
+            self._memo[systems] = compare.travel_minutes(len(systems), out + back)
+        return self._memo[systems] * 7 / compare.visit_every_days(self.s, fills)
 
 
 def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None) -> None:
@@ -554,17 +600,24 @@ def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None)
     characters' visit rounds (fewer systems each, fewer jumps) by more minutes than the transfers it adds
     (`transfers(owner)` counts them; None: the change can't add any). Colonies that already exist stay put."""
     count: Dict[int, Dict[int, int]] = {c: defaultdict(int) for c in sl.free}
+    fill = {i: rounds.fill(x) for i, x in enumerate(sl.inst)}
+    mine: Dict[int, set] = {c: set() for c in sl.free}
     for i, c in sl.owner.items():
         count[c][sl.sys(i)] += 1
+        mine[c].add(i)
 
     def systems(c: int, out: Optional[int] = None, into: Optional[int] = None) -> frozenset:
         have = {x for x, k in count[c].items() if k > (1 if out is not None and x == sl.sys(out) else 0)}
         return frozenset(have | ({sl.sys(into)} if into is not None else set()))
 
+    def fills(c: int, out: Optional[int] = None, into: Optional[int] = None) -> List[Optional[float]]:
+        return [fill[j] for j in mine[c] if j != out] + ([fill[into]] if into is not None else [])
+
     def gain(a: int, b: int, i: int, k: Optional[int]) -> float:
         """Minutes saved when colony i moves from a to b (and colony k, if any, from b to a)."""
-        before = rounds.minutes(systems(a)) + rounds.minutes(systems(b))
-        return before - rounds.minutes(systems(a, i, k)) - rounds.minutes(systems(b, k, i))
+        before = rounds.minutes(systems(a), fills(a)) + rounds.minutes(systems(b), fills(b))
+        return (before - rounds.minutes(systems(a, i, k), fills(a, i, k))
+                - rounds.minutes(systems(b, k, i), fills(b, k, i)))
 
     def fits(i: int, a: int, k: int, b: int) -> bool:
         """Whether a and b can swap colonies i and k: no character gets a second colony on one planet."""
@@ -575,10 +628,12 @@ def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None)
     def apply(moves: List[Tuple[int, int]]) -> None:
         for i, _ in moves:
             count[sl.owner[i]][sl.sys(i)] -= 1
+            mine[sl.owner[i]].discard(i)
             sl.unplace(i)
         for i, c in moves:
             sl.place(i, c)
             count[c][sl.sys(i)] += 1
+            mine[c].add(i)
 
     held = transfers(sl.owner) if transfers else 0
     for _ in range(4 * len(sl.inst) + 1):
@@ -963,7 +1018,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     slots_by_ccu: Dict[int, int] = defaultdict(int)
     for c in eligible:
         slots_by_ccu[int(c["ccu_level"])] += int(c["slots"])
-    instances, planets, scope, sources, err = _solve(pi, s, systems, hub["system_id"], area, len(eligible),
+    instances, planets, scope, sources, err, rounds_bound = _solve(pi, s, systems, hub["system_id"], area, len(eligible),
                                                   total_slots, max_slots, slots_by_ccu, prices, templates,
                                                   overrides, head_yield, eligible, buy or {}, buy_cap or {},
                                                   sell_channels)
@@ -987,7 +1042,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                    f"drop-off {hub['name']} for your answer and not used.", steps=["area"], level="info"))
 
     d = routing.distances(area)
-    rounds = Rounds(d, hub["system_id"], s)
+    rounds = Rounds(d, hub["system_id"], s, lambda x: upkeep.setup_fill_days(pi, x["setup"], x["util"] or 1.0))
     if s.cross_character:
         owner, links = _assign_teamwork(pi, instances, eligible, planets, pool, rounds)
     else:
@@ -1173,7 +1228,8 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             col["utilisation"], room, own_buy, saturated, budget_bound)
     free = total_slots - len(colonies)
     if free > 0:
-        warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet))
+        warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet,
+                                             rounds_every=compare.visit_every_days(s) if rounds_bound else None))
     if not prices or not any(prices.values()):
         warnings.append(notices.note("no_prices", "No market prices loaded, so ISK values are 0. Refresh prices."))
     return {
@@ -1298,6 +1354,7 @@ def yield_sensitivity(pi: PIData, s: Settings, area: dict, systems: Dict[int, di
                    sell_channels=sell_channels)
         out.append({"factor": f, "head_yield": round(base * f), "error": res.get("error"),
                     "isk_per_day": res.get("totals", {}).get("isk_per_day"),
+                    "colonies": len(res.get("colonies", [])),     # 0: nothing pays for the time it takes
                     "mix": _mix(res.get("colonies", []))})
     return out
 

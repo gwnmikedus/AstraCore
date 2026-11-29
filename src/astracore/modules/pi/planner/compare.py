@@ -6,7 +6,7 @@ still compare instead of failing.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 # Minutes of your time per week. Rough, but the same yardstick for every plan; the guided setup
 # shows the same breakdown in its time note.
@@ -45,15 +45,38 @@ def _get(settings: Any, name: str, default: Any) -> Any:
     return default if value is None or value == "" else value
 
 
-def visit_every_days(settings: Any) -> float:
-    """How often each character flies its round: from the drop-off through the systems of its colonies and back.
+def visit_every_days(settings: Any, buffers: Iterable[Optional[float]] = ()) -> float:
+    """How often a character flies its round from the drop-off through the systems of its colonies and back.
 
-    The one place that sets the travel cadence, for the solve (settings.time_weights) and the time estimate
-    (effort_minutes). It follows the visit rhythm the plan already shows on every miner ("visit every N days"):
-    the extractor cycle, which is how often you log in. Whether an extractor restart needs the character in the
-    system is still open; should it not, travel would follow the shipping interval instead, and only this
-    function changes."""
-    return max(1.0, float(_get(settings, "cycle_days", 3)))
+    The one place that sets the travel cadence, for the solve (settings.time_weights, optimizer) and the time
+    estimate (effort_minutes). Extractors restart from anywhere, so restarts never bring a character to a system:
+    only moving goods through a customs office does. That's the pickup for each batch (`ship_every_days`), or
+    sooner when a colony's storage fills or a factory needs restocking first (`buffers`: those colonies' days,
+    upkeep.fill_days). Never more than once a day."""
+    ship = max(1.0, float(_get(settings, "ship_every_days", 7)))
+    return max(1.0, min([ship] + [float(b) for b in buffers if b]))
+
+
+def rounds_per_week(res: dict, settings: Any) -> Optional[Tuple[float, float]]:
+    """(character-system stops, gate jumps) a week: each character flies its route (`characters[].route`) through
+    the systems of its colonies as often as they need (`visit_every_days` of their `upkeep.fill_days`). None when
+    the colonies don't say where they are (the time estimate then counts the plan's totals once per batch)."""
+    mine: Dict[Any, Dict[str, Any]] = {}
+    for c in res.get("colonies") or []:
+        if c.get("system"):
+            m = mine.setdefault(c.get("character_id"), {"systems": set(), "fills": []})
+            m["systems"].add(c["system"])
+            m["fills"].append((c.get("upkeep") or {}).get("fill_days"))
+    if not mine:
+        return None
+    routes = {ch.get("character_id"): int((ch.get("route") or {}).get("round_trip_jumps") or 0)
+              for ch in res.get("characters") or []}
+    stops = jumps = 0.0
+    for cid, m in mine.items():
+        per_week = 7 / visit_every_days(settings, m["fills"])
+        stops += per_week * len(m["systems"])
+        jumps += per_week * routes.get(cid, 0)
+    return stops, jumps
 
 
 def characters_used(res: dict) -> int:
@@ -69,23 +92,28 @@ def travel_minutes(system_visits: float, route_jumps: float) -> float:
 
 
 def effort_minutes(totals: dict, settings: Any, characters: int, stage_jumps: int = 0) -> Optional[float]:
-    """Estimated minutes of your time per week to run a plan with these totals. Each character flies its round
-    (`totals.system_visits` stops, `totals.route_jumps` gate jumps in all) every `visit_every_days`; plans saved
-    before visits were counted use their systems and no jumps. `stage_jumps`: the courier pickup is that many
-    jumps from the drop-off, so every batch is a round trip there (bought inputs come back on the same trip)."""
+    """Estimated minutes of your time per week to run a plan with these totals. The characters' rounds come as
+    `totals.round_stops_per_week` and `round_jumps_per_week` (rounds_per_week); without them every character's
+    `totals.system_visits` stops (or the plan's systems) and `route_jumps` count once per batch. `stage_jumps`:
+    the courier pickup is that many jumps from the drop-off, so every batch is a round trip there (bought inputs
+    come back on the same trip)."""
     if not totals or "colonies" not in totals:
         return None
     ship = max(1.0, float(_get(settings, "ship_every_days", 7)))
     cycle = max(1.0, float(_get(settings, "cycle_days", 3)))
-    rounds, cycles, visits = 7 / ship, 7 / cycle, 7 / visit_every_days(settings)
+    rounds, cycles = 7 / ship, 7 / cycle
     colonies = int(totals.get("colonies") or 0)
     chars = min(max(0, int(characters)), colonies)
-    stops = totals.get("system_visits")
-    stops = int(totals.get("systems") or 0) if stops is None else int(stops)
+    if totals.get("round_stops_per_week") is not None:
+        travel = travel_minutes(float(totals["round_stops_per_week"]), float(totals.get("round_jumps_per_week") or 0))
+    else:
+        stops = totals.get("system_visits")
+        stops = int(totals.get("systems") or 0) if stops is None else int(stops)
+        travel = 7 / visit_every_days(settings) * travel_minutes(stops, float(totals.get("route_jumps") or 0))
     minutes = (float(totals.get("restarts_per_week") or 0) * MIN_PER_RESTART
                + cycles * chars * MIN_PER_LOGIN
                + rounds * colonies * MIN_PER_PICKUP
-               + visits * travel_minutes(stops, float(totals.get("route_jumps") or 0))
+               + travel
                + float(totals.get("m3_per_week") or 0) / 60000 * MIN_PER_60K_M3
                + int(totals.get("factories") or 0) * cycles * MIN_PER_RESTOCK
                + int(totals.get("transfers") or 0) * rounds * MIN_PER_TRANSFER
@@ -232,7 +260,9 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     # Plans since #475 count the round trips to the courier pickup in the self-haul ship's loads (haul.stage);
     # older ones one round trip per batch.
     staged = (res.get("stage_trip") or {}).get("minutes_per_week")
-    minutes = effort_minutes({**totals, "route_jumps": route_jumps(res)} if totals else totals, settings, used,
+    weekly = rounds_per_week(res, settings)
+    rounds = {"round_stops_per_week": weekly[0], "round_jumps_per_week": weekly[1]} if weekly else {}
+    minutes = effort_minutes({**totals, **rounds} if totals else totals, settings, used,
                              0 if staged is not None else stage)
     if minutes is not None and staged:
         minutes = round(minutes + float(staged), 1)
@@ -243,6 +273,7 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
         "minutes_per_week": minutes,
         "stage_jumps": stage,
         "route_jumps": route_jumps(res),
+        "route_jumps_per_week": round(weekly[1], 1) if weekly else None,
         "stage_text": (res.get("stage_trip") or {}).get("text"),   # "≈ 1 trip of 8 jumps a week in a freighter"
         "trip_minutes_per_week": trip.get("minutes_per_week"),
         "characters_used": used,

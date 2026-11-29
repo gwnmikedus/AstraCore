@@ -111,9 +111,19 @@ def ccu_check_in_game(levels: Dict[str, set]) -> Optional[dict]:
                 f"accepts it before building the rest" + (" with each character." if n > 1 else "."))
 
 
-def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int) -> dict:
-    """Slots the plan leaves empty: nothing else in reach pays for the time it takes."""
+def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
+                 rounds_every: Optional[float] = None) -> dict:
+    """Slots the plan leaves empty: nothing else in reach pays for the time it takes. `rounds_every` (days): what
+    leaves them empty is flying the rounds that often (optimizer._rounds_cost_more), so the shipping interval is
+    the answer to change, not the area."""
     are = "is" if free == 1 else "are"
+    if rounds_every:
+        every = "every day" if rounds_every <= 1 else f"every {plural(float(rounds_every), 'day')}"
+        return note(
+            "unused_slots",
+            f"{plural(free, 'slot')} {are} unused: flying to the colonies {every} to collect for each batch costs "
+            f"more of your time than they would earn at your goal. Ship less often, or choose a goal that values "
+            f"your time lower.", steps=("batch", "goal"))
     return note(
         "unused_slots",
         f"{plural(free, 'slot')} {are} unused: the selected area or limits (max systems "

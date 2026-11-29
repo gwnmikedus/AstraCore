@@ -1,12 +1,13 @@
 """Travel as effort: each character's visit round (a stop per system it visits, every gate jump from the drop-off)
-is weighed in the solve and counted in the time estimate, once per visit, not once per shipment. Offline, fictional
-systems and items only."""
+is weighed in the solve and counted in the time estimate. Extractors restart from anywhere, so a round happens only to
+move goods through a customs office: for each batch, or sooner when a colony's storage fills or a factory needs
+restocking. Offline, fictional systems and items only."""
 from __future__ import annotations
 
 import pytest
 
 from astracore.modules.pi import glossary
-from astracore.modules.pi.planner import compare, optimizer
+from astracore.modules.pi.planner import compare, notices, optimizer
 from astracore.modules.pi.settings import Settings, time_weights
 
 from test_planner import PRICES, TEMPLATES, pi  # noqa: F401 (fixture)
@@ -38,30 +39,43 @@ def _line_plan(pi, effort):
     return s, optimizer.plan(pi, s, area, {int(k): v for k, v in area["systems"].items()}, chars, prices, TEMPLATES)
 
 
-def test_visit_cadence_is_the_extractor_cycle_not_the_shipping_interval():
-    assert compare.visit_every_days(Settings(cycle_days=3, ship_every_days=28)) == 3
-    assert compare.visit_every_days({"cycle_days": 0.5}) == 1          # never more than once a day
-    weekly, monthly = (time_weights(Settings(effort=50, cycle_days=3, ship_every_days=d)) for d in (7, 28))
-    assert weekly["isk_per_system"] == monthly["isk_per_system"] > 0
-    assert weekly["isk_per_jump"] == monthly["isk_per_jump"] > 0
-    assert weekly["isk_per_jump"] / weekly["isk_per_system"] == pytest.approx(
+def test_visits_follow_the_batches_and_the_storage_never_the_logins():
+    assert compare.visit_every_days(Settings(cycle_days=1, ship_every_days=7)) == 7      # restarts from anywhere
+    assert compare.visit_every_days(Settings(ship_every_days=28), [9.5, None, 30]) == 9.5   # storage fills first
+    assert compare.visit_every_days(Settings(ship_every_days=7), [0.4]) == 1               # never more than daily
+    daily, weekly = (time_weights(Settings(effort=50, cycle_days=c, ship_every_days=7)) for c in (1, 7))
+    assert daily["isk_per_system"] == weekly["isk_per_system"] > 0
+    monthly = time_weights(Settings(effort=50, cycle_days=3, ship_every_days=28))
+    assert monthly["isk_per_system"] == pytest.approx(daily["isk_per_system"] / 4)
+    assert daily["isk_per_jump"] / daily["isk_per_system"] == pytest.approx(
         compare.MIN_PER_JUMP / compare.MIN_PER_SYSTEM_VISIT)
 
 
-def test_time_estimate_counts_every_character_stop_and_jump_each_visit():
+def test_time_estimate_counts_every_character_stop_and_jump_each_round():
     totals = {"colonies": 6, "systems": 2, "system_visits": 4, "route_jumps": 10, "factories": 0,
               "restarts_per_week": 0, "m3_per_week": 0, "transfers": 0}
-    s = Settings(cycle_days=3.5, ship_every_days=7)
+    s = Settings(cycle_days=1, ship_every_days=3.5)
     no_travel = compare.effort_minutes({**totals, "system_visits": 0, "route_jumps": 0}, s, 2)
-    # two visits a week: 4 stops x 5 min + 10 jumps x 1.5 min, each time
+    # two batches a week: 4 stops x 5 min + 10 jumps x 1.5 min, each time; daily logins add no round
     assert compare.effort_minutes(totals, s, 2) - no_travel == pytest.approx(2 * (4 * 5 + 10 * 1.5))
-    # shipping less often doesn't make the rounds shorter or rarer
-    rare = Settings(cycle_days=3.5, ship_every_days=28)
-    assert (compare.effort_minutes(totals, rare, 2) - compare.effort_minutes(
-        {**totals, "system_visits": 0, "route_jumps": 0}, rare, 2)) == pytest.approx(2 * (4 * 5 + 10 * 1.5))
+    # weekly figures (rounds_per_week) win over the per-round totals
+    weekly = {**totals, "round_stops_per_week": 3, "round_jumps_per_week": 2}
+    assert compare.effort_minutes(weekly, s, 2) - no_travel == pytest.approx(3 * 5 + 2 * 1.5)
     # a plan saved before visits were counted: its systems, no jumps
     old = {k: v for k, v in totals.items() if k not in ("system_visits", "route_jumps")}
     assert compare.effort_minutes(old, s, 2) - no_travel == pytest.approx(2 * 2 * 5)
+
+
+def test_a_character_whose_storage_fills_first_flies_its_round_more_often():
+    res = {"colonies": [{"character_id": 1, "system": "A", "upkeep": {"fill_days": 2.0}},
+                        {"character_id": 1, "system": "B", "upkeep": {"fill_days": 30.0}},
+                        {"character_id": 2, "system": "A", "upkeep": {"fill_days": None}}],
+           "characters": [{"character_id": 1, "route": {"round_trip_jumps": 4}},
+                          {"character_id": 2, "route": {"round_trip_jumps": 2}}]}
+    stops, jumps = compare.rounds_per_week(res, Settings(ship_every_days=7))
+    # character 1 every 2 days (3.5 rounds a week, 2 systems, 4 jumps), character 2 once a week
+    assert stops == pytest.approx(3.5 * 2 + 1) and jumps == pytest.approx(3.5 * 4 + 2)
+    assert compare.rounds_per_week({"colonies": [{"character_id": 1}]}, Settings()) is None
 
 
 def test_old_saved_plan_takes_its_jumps_from_the_character_routes():
@@ -71,7 +85,7 @@ def test_old_saved_plan_takes_its_jumps_from_the_character_routes():
            "totals": {"colonies": 2, "systems": 2, "system_visits": 2}}
     assert compare.route_jumps(res) == 10
     facts = compare.plan_facts(res, Settings(cycle_days=7, ship_every_days=7))
-    assert facts["route_jumps"] == 10
+    assert facts["route_jumps"] == 10 and facts["route_jumps_per_week"] == 10
     assert facts["minutes_per_week"] == compare.effort_minutes({**res["totals"], "route_jumps": 10},
                                                                Settings(cycle_days=7, ship_every_days=7), 2)
     assert compare.route_jumps({**res, "totals": {**res["totals"], "route_jumps": 3}}) == 3
@@ -84,8 +98,13 @@ def test_a_far_system_costs_its_jumps_and_a_near_one_wins(pi):
     assert res["totals"]["route_jumps"] == 2 and res["totals"]["system_visits"] == 1
     facts = compare.plan_facts(res, s)
     assert facts["route_jumps"] == 2
-    assert facts["minutes_per_week"] == compare.effort_minutes(res["totals"], s, 1)
+    stops, jumps = compare.rounds_per_week(res, s)
+    assert facts["minutes_per_week"] == compare.effort_minutes(
+        {**res["totals"], "round_stops_per_week": stops, "round_jumps_per_week": jumps}, s, 1)
     assert res["characters"][0]["route"]["order"] == ["HUB", "NEAR"]
+    # its round is as often as its colony needs: the batch, or sooner when the storage fills
+    every = compare.visit_every_days(s, [res["colonies"][0]["upkeep"]["fill_days"]])
+    assert jumps == pytest.approx(2 * 7 / every)
 
 
 def _two_systems():
@@ -100,7 +119,7 @@ def _two_systems():
 def _rounds(s=None):
     # system 1 is one jump from the drop-off (0), system 2 two jumps, and they are a jump apart
     far = {(0, 1): 1, (0, 2): 2, (1, 2): 1}
-    return optimizer.Rounds(lambda a, b: 0 if a == b else far[tuple(sorted((a, b)))], 0, s or Settings(cycle_days=3))
+    return optimizer.Rounds(lambda a, b: 0 if a == b else far[tuple(sorted((a, b)))], 0, s or Settings())
 
 
 def test_tighten_keeps_each_character_in_one_system():
@@ -159,3 +178,35 @@ def test_time_help_explains_jumps_once():
     note = glossary.time_note()
     assert note.count("min per gate jump") == 1 and "min per jump" not in note
     assert "gate jump" in note and "two characters visit counts twice" in note
+
+
+def _home_plan(pi, **kw):
+    """One character with two slots and colonies only in its home system: no jumps, just the stop there."""
+    area = {"systems": {"1": {"system_id": 1, "name": "HUB", "security": -0.6, "constellation_id": 1,
+                              "constellation": "C", "planets": [_planet(11), _planet(12, "Gas")], "neighbours": []}}}
+    s = Settings(hub_system="HUB", max_jumps=0, max_systems=0, max_tier=1, **kw)
+    chars = [{"character_id": 1, "name": "Fictional pilot", "slots": 2, "ccu_level": 5, "colonies": []}]
+    return optimizer.plan(pi, s, area, {1: area["systems"]["1"]}, chars, PRICES, TEMPLATES)
+
+
+def test_daily_logins_alone_never_empty_a_plan(pi):
+    # extractors restart from anywhere: logging in every day adds no rounds, so it doesn't price colonies out
+    weekly, daily = (_home_plan(pi, effort=0, cycle_days=c, ship_every_days=7) for c in (7, 1))
+    assert daily["colonies"] and len(daily["colonies"]) >= len(weekly["colonies"])
+
+
+def test_slots_left_empty_by_daily_rounds_point_at_the_shipping_answer(pi):
+    daily = _home_plan(pi, effort=0, ship_every_days=1)
+    assert "error" not in daily, daily
+    assert daily["colonies"] == []
+    note = next(w for w in daily["warnings"] if w["code"] == "unused_slots")
+    assert note["steps"] == ["batch", "goal"]
+    assert "every day" in note["text"] and "Ship less often" in note["text"] and "max jumps" not in note["text"]
+    # Max ISK doesn't weigh time: the same colonies are worth placing, and nothing is left for the notice
+    assert len(_home_plan(pi, effort=100, ship_every_days=1)["colonies"]) == 2
+
+
+def test_unused_slots_notice_names_the_rhythm_or_the_area():
+    assert "every 3 days" in notices.unused_slots(2, 0, 6, 1, rounds_every=3.0)["text"]
+    plain = notices.unused_slots(2, 0, 6, 1)
+    assert plain["steps"] == ["area", "share", "goal"] and "rounds" not in plain["text"]

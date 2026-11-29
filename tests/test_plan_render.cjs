@@ -282,12 +282,18 @@ test('the own-trip assumption names every hub trip', () => {
 test('a character whose colonies share one upkeep rhythm says it once', () => {
   const context = {num: String, m3: v => `${v} m³`};
   vm.createContext(context);
-  vm.runInContext(render.slice(render.indexOf('// One "visit every'), render.indexOf('// opts.steps')), context);
-  const miner = days => ({kind: 'miner', upkeep: {visit_every_days: days, capacity_m3: 100}});
-  assert.ok(context.sharedUpkeep([miner(2), miner(2)]));
-  assert.equal(context.sharedUpkeep([miner(2), miner(3)]), null);
+  vm.runInContext(render.slice(render.indexOf('// One "restart every'), render.indexOf('// opts.steps')), context);
+  const miner = days => ({kind: 'miner', upkeep: {visit_every_days: days, restart_every_days: 3, capacity_m3: 100}});
+  assert.ok(context.sharedUpkeep([miner(20), miner(20)]));
+  assert.equal(context.sharedUpkeep([miner(20), miner(30)]), null);
   assert.equal(context.sharedUpkeep([]), null);
-  assert.equal(context.upkeepLine(miner(2)), 'visit every 2 days · 100 m³ buffer');
+  // restarts work from anywhere; collecting the products is what needs a visit (#481)
+  assert.equal(context.upkeepLine(miner(20)), 'restart every 3 days · collect at least every 20 days: 100 m³ storage');
+  assert.equal(context.upkeepLine({kind: 'factory', upkeep: {visit_every_days: 2, capacity_m3: 100}}),
+    'restock every 2 days: 100 m³ storage');
+  // a plan saved before keeps its old line
+  assert.equal(context.upkeepLine({kind: 'miner', upkeep: {visit_every_days: 2, capacity_m3: 100}}),
+    'visit every 2 days · 100 m³ buffer');
 });
 
 // Market demand as figures (#369): a share bar, a day-count strip, price levels walked and the reason behind a disclosure.

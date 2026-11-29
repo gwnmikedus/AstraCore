@@ -61,6 +61,18 @@ def plan_capacity(layout: Optional[dict]) -> float:
     return routed or R.STORAGE_M3["cc"]
 
 
+def fill_days(cap: float, in_m3: float, out_m3: float) -> Optional[float]:
+    """Days until a colony's space must be visited: a factory's inputs run out (restock), a miner's products fill
+    it (collect). Both need the character at the customs office; extractor restarts work from anywhere."""
+    flow = max(in_m3, out_m3)
+    return cap / flow if flow > 0 else None
+
+
+def setup_fill_days(pi: PIData, st, util: float = 1.0) -> Optional[float]:
+    """`fill_days` of a planned setup running at `util` of full speed."""
+    return fill_days(plan_capacity(st.layout), _m3(pi, st.inputs) * util, _m3(pi, st.out) * util)
+
+
 def load_m3(in_m3: float, out_m3: float, days: float) -> float:
     """Peak space one load of `days` needs when its inputs and products share the same storage.
 
@@ -84,12 +96,13 @@ def plan_buffer(pi: PIData, col: dict, cycle_days: float) -> dict:
     in_m3 = _m3(pi, _by_name(pi, col.get("in_per_day")))
     out_m3 = _m3(pi, _by_name(pi, col.get("out_per_day")))
     flow = max(in_m3, out_m3)
-    fill = cap / flow if flow > 0 else None
+    fill = fill_days(cap, in_m3, out_m3)
     has_space = bool((col.get("layout") or {}).get("launchpads") or (col.get("layout") or {}).get("storage"))
     issues = []
+    restart = None
     if col.get("kind") == "miner":
-        visit = min(cycle_days, fill) if fill else cycle_days
-        reason = "extractor restart" if not fill or fill >= cycle_days else "collection"
+        # restarts work from anywhere (no visit); collecting the products needs one before the space fills
+        visit, restart, reason = fill, cycle_days, "collection"
         if fill is not None and fill < cycle_days:
             issues.append(f"Products fill its {cap:,.0f} m³ in {fill:.1f} days, before the {cycle_days:g}-day "
                           f"extractor program ends: collect in between or add storage.")
@@ -115,6 +128,7 @@ def plan_buffer(pi: PIData, col: dict, cycle_days: float) -> dict:
     return {"capacity_m3": round(cap), "in_m3_day": round(in_m3, 1), "out_m3_day": round(out_m3, 1),
             "fill_days": None if fill is None else round(fill, 1),
             "visit_every_days": None if visit is None else round(visit, 1), "reason": reason,
+            "restart_every_days": restart,
             "restock": {n: round(q * visit) for n, q in (col.get("in_per_day") or {}).items()} if visit else {},
             "pace": pace, "issues": issues}
 
@@ -317,8 +331,8 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
                      for t, q in imports.items())
         fill = max(0.0, free - excess) / flow
     programs = [e["program_days"] for e in extractors if e["program_days"]]
-    rhythm = [x for x in (min(programs) if programs else None, fill) if x]
-    every = min(rhythm) if rhythm else None
+    # extractors restart from anywhere: only collecting products and restocking inputs need a visit
+    every = fill or None
 
     events = []
     hours_left = [e["hours_left"] for e in extractors if e["hours_left"] is not None]

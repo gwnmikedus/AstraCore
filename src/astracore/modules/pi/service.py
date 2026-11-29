@@ -556,7 +556,7 @@ def _sell_side(ctx, res: dict) -> None:
     available = {k for row in res["channels"] for k in row["channels"]}
     res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
     res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
-    res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])
+    res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"], res)
     res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
     res["demand"] = demand.assess(ctx["pi"], ctx["s"], ctx["books"], history or {},
@@ -564,6 +564,10 @@ def _sell_side(ctx, res: dict) -> None:
                                   ctx.get("books_at"), ctx.get("history_at"))
     res["demand"]["books_refreshing"] = bool(ctx.get("books_refreshing"))   # newer prices on their way
     demand.sell_order_days(res["selling"], res["demand"])
+    unpaid = {(item, b["channel"]) for b in res["selling"]["batches"] if b.get("unpaid") for item in b["items"]}
+    for row in res["demand"].get("rows") or []:   # #473: the demand table says "no courier pays", not "held"
+        if (row.get("item"), row.get("channel")) in unpaid:
+            row["unpaid"] = True
 
 
 def _buy_side(ctx, res: dict) -> None:
@@ -1221,7 +1225,8 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
             "home_sale_unverified": selling.home_sale_unverified(res),
             "totals": res["totals"], "selling_coverage": res.get("selling_coverage"), "mix": optimizer._mix(res["colonies"]), "hub": res["hub"],
             "sell_net_per_day": sp.get("net_per_day"), "sell_net_per_cycle": sp.get("net_per_cycle"),
-            "holds": sum(1 for b in sp.get("batches", []) if b.get("hold")),
+            "holds": sum(1 for b in sp.get("batches", []) if b.get("hold") and not b.get("unpaid")),
+            "unpaid_batches": sum(1 for b in sp.get("batches", []) if b.get("unpaid")),
             "channels": sorted({b["label"] for b in sp.get("batches", []) if not b.get("hold")}),
             "warnings": len(res.get("warnings", [])), "facts": compare.plan_facts(res, s),
             "self_haul_trip": res.get("self_haul_trip"),
@@ -1306,8 +1311,8 @@ def operate_overview(pi, s: Settings, books: Dict[int, dict], chars: List[dict],
     s = operate_settings(s, chars, active)
     books = destinations.without_denied(books, destinations.access(chars))   # coalition markets nobody can dock at
     plan_result = active["result"] if active else None
-    stock = operate.hangar_stock(pi, s, books, chars, area)
-    consolidated = operate.consolidate(stock, area)
+    stock = operate.hangar_stock(pi, s, books, chars, area, active=plan_result)
+    consolidated = operate.consolidate(stock, area, s, plan_result)
     pipe = operate.pipeline(pi, books, chars)
     up = upkeep.schedule(pi, s, chars, plan_result, area)
     prog = progress(plan_result, chars, pi)
@@ -1383,16 +1388,17 @@ def restock_purchases(ctx: dict, active: Optional[dict]) -> Optional[dict]:
     cycle = max(1.0, float(settings.get("cycle_days") or checklist.DEFAULT_SUPPLY_DAYS))
     need = {r["item"]: math.ceil(r["units_per_day"] * cycle) for r in bought}
     dropoff = res.get("hub") or ""
-    rows, unresolved = checklist.plan_input_rows(ctx["pi"], need, bought, dropoff)
+    rows, unresolved = checklist.plan_input_rows(ctx["pi"], need, bought, dropoff, res)
     fallback = None
     if unresolved:
         fallback = checklist.purchases(ctx["pi"], {}, {item: need[item] for item in unresolved}, ctx["books"],
                                        selling.in_home(dropoff, ctx["area"]), dropoff, ctx["area"],
-                                       hour_isk=hour_value(settings), settings=settings)
+                                       hour_isk=hour_value(settings), settings=settings, plan=res)
         rows += fallback["stock"]
     for r in rows:
         r["item"] = r["key"]
     return {"rows": rows, "cycle_days": cycle, "dropoff": dropoff,
+            "stage": res.get("stage_trip") if (res.get("stage_trip") or {}).get("in_m3") else None,   # #475
             "isk": round(sum(r["isk"] for r in rows)), "hauling": round(sum(r["haul_isk"] for r in rows)),
             "landed": round(sum(r["landed_isk"] for r in rows)),
             "combined_quotes": any(r.get("combined_quote") for r in rows),

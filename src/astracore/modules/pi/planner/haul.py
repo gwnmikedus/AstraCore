@@ -417,8 +417,15 @@ def priced_text(t: dict) -> str:
 def plan_trip_note(plan: Optional[dict]) -> Optional[str]:
     """Which own trip a saved plan (store.get_plan_run) was priced with, for Operate; None for a plan without one
     or saved before #427 (the page then says the general caveat)."""
-    priced = (((plan or {}).get("result") or {}).get("self_haul_trip") or {}).get("priced")
-    return f"Your active plan was {priced[0].lower()}{priced[1:]}" if priced else None
+    result = (plan or {}).get("result") or {}
+    priced = (result.get("self_haul_trip") or {}).get("priced")
+    if priced:
+        return f"Your active plan was {priced[0].lower()}{priced[1:]}"
+    stage = result.get("stage_trip") or {}
+    if stage.get("text"):   # #475: the trips to the courier pickup are in the plan's time estimate, not its ISK
+        return (f"Your active plan's time estimate counts its trips to the courier pickup in {stage['pickup']} "
+                f"({stage['text']}); fuel and loss risk are yours.")
+    return None
 
 
 def trip_text(t: dict) -> str:
@@ -465,9 +472,15 @@ def stage(res: dict, settings: Any) -> Optional[dict]:
     minutes = per_week * stage_minutes(jumps)
     out = {"pickup": origin, "jumps": jumps, "every_days": days, "out_m3": round(out_m3), "in_m3": round(in_m3),
            "capacity_m3": load, "ship": ship_name(settings), "trips": trips, "trips_per_week": round(per_week, 1),
-           "minutes_per_week": round(minutes, 1), "isk_per_day": round(minutes / 60 * _hour(settings) / 7)}
+           "minutes_per_week": round(minutes, 1), "isk_per_day": round(per_week * stage_trip_isk(settings, jumps) / 7)}
     out["text"] = stage_text(out)
     return out
+
+
+def stage_sentence(t: dict) -> str:
+    """The trip to the courier pickup in one sentence (plan page, plan.md, Operate)."""
+    return (f"Take the goods to {t['pickup']} and collect bought inputs there: {t['text']} (about "
+            f"{fmt.m3(t['out_m3'])} out and {fmt.m3(t['in_m3'])} back every {t['every_days']:g} days), counted in your time.")
 
 
 def stage_text(t: dict) -> str:

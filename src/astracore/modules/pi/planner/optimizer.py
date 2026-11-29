@@ -708,7 +708,8 @@ def export_rows(res: dict) -> dict:
                      "bought_inputs_per_day": c.get("bought_cost_per_day") if has_plan_basis else None})
     total = (res.get("totals") or {}).get("isk_per_day", 0) or 0
     fuel = round((res.get("totals") or {}).get("fuel_isk_per_day") or 0)   # a jump freighter's isotopes (#448)
-    rest = round(total + fuel - sum(r["isk_per_day"] for r in rows))
+    unpaid = round((res.get("totals") or {}).get("unpaid_isk_per_day") or 0)   # no courier pays to ship it (#473)
+    rest = round(total + fuel + unpaid - sum(r["isk_per_day"] for r in rows))
     if has_plan_basis:
         rest_label = "Not split by colony: rounding and small leftovers the plan doesn't sell"
     else:
@@ -716,6 +717,7 @@ def export_rows(res: dict) -> dict:
                       "and leftovers (this plan was saved before AstraCore kept per-colony costs)")
     return {"rows": rows, "rest": rest, "rest_label": rest_label, "total": total, "fuel": -fuel,
             "fuel_label": "Not split by colony: jump freighter isotopes for your own trips",
+            "unpaid": -unpaid, "unpaid_label": "Not split by colony: products no courier pays to ship, not counted as income",
             "basis": PLAN_BASIS if has_plan_basis else
             "plan, older save: value added less customs; bought-input costs are in the reconciling row"}
 

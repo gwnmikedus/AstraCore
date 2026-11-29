@@ -476,7 +476,7 @@ function renderDemand(d) {
     }
     const status = regional ? estTag(label, 'Home-market sale: see Assumptions') : `<span class="status-pill ${cls}">${esc(label)}</span>`;
     h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span>
-        <br><span class="muted text-xs">${esc(regional ? String(r.market_label || '').replace(/\s*\(.*\)$/, '') : r.market_label)}${r.hold ? ' · held for a later batch' : ''}</span></td>
+        <br><span class="muted text-xs">${esc(regional ? String(r.market_label || '').replace(/\s*\(.*\)$/, '') : r.market_label)}${r.unpaid ? ' · no courier pays, not counted as income' : r.hold ? ' · held for a later batch' : ''}</span></td>
       <td>${num(r.qty)}</td><td class="demand-viz">${shareCell}</td><td class="demand-viz">${daysCell}</td><td>${sale}</td>
       <td>${status}${advice ? `<details class="demand-why"><summary class="muted text-xs">Why</summary><p class="muted text-xs">${esc(advice)}</p></details>` : ''}</td></tr>`;
   }

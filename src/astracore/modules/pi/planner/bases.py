@@ -18,12 +18,12 @@ def _hub_label(station: str) -> str:
     return carrier.MARKET_HUBS.get(station, {}).get("label", station)
 
 
-def reach(home: str, area: Optional[dict], settings: Optional[Settings] = None) -> dict:
+def reach(home: str, area: Optional[dict], settings: Optional[Settings] = None, plan: Optional[dict] = None) -> dict:
     """The markets a home reaches: the regional home market, the nearest courier pickup and the trade hubs.
 
     Courier distance comes from `selling.courier_origin`, so the panel and the plans agree on it."""
-    origin, jumps = selling.courier_origin(home, area)
-    coverage = selling.coverage(home, area, settings)
+    origin, jumps = selling.courier_origin(home, area, settings, plan)
+    coverage = selling.coverage(home, area, settings, plan)
     hubs = [_hub_label(dest) for dest in carrier.HUB_STATIONS if origin and carrier.route(origin, dest)]
     at_hub = home in selling.HUB_SYSTEMS.values()
     return {
@@ -119,7 +119,7 @@ def decision(home: str, area: Optional[dict], settings: Settings, overrides: Opt
     options = [_option("stay", home, area, home_row, dist, max_jumps, max_systems, settings=settings)]
     notes = []
 
-    pickup, pickup_jumps = selling.courier_origin(home, area)
+    pickup, pickup_jumps = selling.courier_origin(home, area, settings)
     if pickup and pickup.casefold() == home.casefold():
         notes.append("home_is_pickup")
         pickup = None

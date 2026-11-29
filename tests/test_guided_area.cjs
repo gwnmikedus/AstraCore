@@ -77,6 +77,7 @@ test('Continue saves the chosen area together with its travel answer once', asyn
     AC: {post: async (url, body) => { calls.push({url, body}); return {ok: true}; }},
   };
   vm.createContext(ctx);
+  ctx.dropOverriddenPicks = () => {};   // other steps' picks: test_own_production_buying.cjs (#431)
   const start = guide.indexOf('async function save(');
   vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
   await ctx.save({id: 'area', isArea: true}, 3);
@@ -195,6 +196,7 @@ test('Continue retains an explicitly chosen own-haul preview until Selling is an
     AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
   };
   vm.createContext(ctx);
+  ctx.dropOverriddenPicks = () => {};   // other steps' picks: test_own_production_buying.cjs (#431)
   const start = guide.indexOf('async function save(');
   vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
   await ctx.save({id: 'area', isArea: true}, 3);
@@ -215,6 +217,7 @@ test('an earlier Area preview never overwrites a later confirmed Selling answer'
     AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
   };
   vm.createContext(ctx);
+  ctx.dropOverriddenPicks = () => {};   // other steps' picks: test_own_production_buying.cjs (#431)
   const start = guide.indexOf('async function save(');
   vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
   await ctx.save({id: 'area', isArea: true}, 3);
@@ -233,6 +236,7 @@ test('Continue saves the step’s fine-tune settings with its answer, and only t
     AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
   };
   vm.createContext(ctx);
+  ctx.dropOverriddenPicks = () => {};   // other steps' picks: test_own_production_buying.cjs (#431)
   const start = guide.indexOf('async function save(');
   vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
   await ctx.save({id: 'area', isArea: true, extras: ['share']}, 5);

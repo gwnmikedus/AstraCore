@@ -122,7 +122,7 @@ function page() {
   const result = isk => ({totals: {isk_per_day: isk, m3_per_week: 1, restarts_per_week: 1, systems: 1, factories: 0},
     mix: 'Fictional mix', channels: [], sell_net_per_cycle: 1});
   const context = {$, answerDetailsOpen: new Set(), results: {sell: {}}, complete: {sell: false}, picks: {sell: 'courier'},
-    saving: false, st: {}, routineOnly: () => false, recommend: () => 'courier', setNext() {}, nextReason: () => '',
+    saving: false, st: {}, routineOnly: () => false, recommend: () => 'courier', emptyPlan: () => false, setNext() {}, nextReason: () => '',
     value: (s, r) => r && !r.error ? r.totals.isk_per_day : null, optOf: (s, id) => SELL_OPTIONS.find(o => o.id === id), minutesPerWeek: () => 60,
     isk: v => `${v / 1e6}M`, duration: String, count: String, m3: String, num: String,
     esc: v => String(v).replace(/"/g, '&quot;'), HELP: {}, GLOSSARY: '/g', load: step => { context.loaded = step.id; },

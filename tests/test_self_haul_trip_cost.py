@@ -9,7 +9,7 @@ import pytest
 from astracore import db
 from astracore.esi.client import ESI_ROOT, ESIUnavailable
 from astracore.modules.pi.planner import compare, haul, hub_reach, optimizer, selling
-from astracore.modules.pi.settings import Settings, time_weights
+from astracore.modules.pi.settings import HOUR_DEFAULTS, Settings, time_weights
 from conftest import REAL_HUB_REACH
 from test_planner import CHARS, TEMPLATES, _area, pi  # noqa: F401
 from test_self_haul_volume import plan
@@ -97,7 +97,7 @@ def test_trip_charge_per_m3_uses_hour_value_with_a_floor():
     balanced = Settings(effort=50, hour_isk=-1, use_self_haul=True, hub_system=HOME)
     max_isk = Settings(effort=100, hour_isk=-1, use_self_haul=True, hub_system=HOME)
     minutes = haul.round_trip_minutes(45)
-    assert haul.isk_per_m3(balanced, HOME)["jita"] == pytest.approx(90e6 / 60 * minutes / haul.TRIP_CAPACITY_M3)
+    assert haul.isk_per_m3(balanced, HOME)["jita"] == pytest.approx(HOUR_DEFAULTS['balanced'] / 60 * minutes / haul.TRIP_CAPACITY_M3)
     assert haul.isk_per_m3(max_isk, HOME)["jita"] == pytest.approx(
         haul.TRIP_FLOOR_HOUR_ISK / 60 * minutes / haul.TRIP_CAPACITY_M3)
     assert haul.TRIP_FLOOR_HOUR_ISK == selling.EXTRA_TRIP_FLOOR_ISK * 60 / selling.EXTRA_TRIP_MIN

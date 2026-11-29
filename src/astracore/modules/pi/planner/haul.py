@@ -31,7 +31,6 @@ without these fields still work.
 from __future__ import annotations
 
 import math
-from types import SimpleNamespace
 from typing import Any, Optional
 
 from astracore.core import fmt
@@ -134,8 +133,6 @@ def _hour(settings: Any) -> float:
     """settings.hour_value for a Settings object or a saved plan's settings dict (missing = goal default)."""
     if settings is None:
         return 0.0
-    if isinstance(settings, dict):
-        settings = SimpleNamespace(hour_isk=settings.get("hour_isk", -1), effort=int(settings.get("effort", 50) or 0))
     return hour_value(settings)
 
 

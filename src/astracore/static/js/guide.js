@@ -11,7 +11,7 @@ const PLANNABLE = +PLAN_DATA.eligible_characters || 0;   // characters the plann
 const HOME_MARKET = PLAN_DATA.home_market || '';
 const EXPERT_URL = PLAN_DATA.expert_url, ADVANCED_URL = PLAN_DATA.advanced_url, OPERATE_URL = PLAN_DATA.operate_url;
 const $ = id => document.getElementById(id);
-const {isk, num, m3, count, duration, esc} = AC;
+const {isk, iskRound, num, m3, count, duration, esc} = AC;
 const FLOW = AC.guideFlow;   // js/guide-flow.js: Continue and tracker reasons, plan stages, step direction
 const API = PLAN_DATA.api, SETTINGS_URL = PLAN_DATA.settings_url;
 let EXPORT = PLAN_DATA.export, EXPORT_Q = '?current=1';
@@ -21,7 +21,7 @@ let EXPORT = PLAN_DATA.export, EXPORT_Q = '?current=1';
 // then where the colonies go and what they make. Each step values its answers with the steps before it, so Selling
 // comes before the steps whose cards depend on a selling route.
 // Options are listed from least to most effort; the suggestion is the cheapest answer that earns
-// close enough to the best, where "close enough" comes from what an hour of your time is worth.
+// close enough to the best, where "close enough" comes from what extra work has to earn for your goal (#464).
 let SELL_COVERAGE = PLAN_DATA.selling_coverage || {};
 const SELL = {
   nohaul: {use_self_haul: false, use_buyback: false, use_local: true, use_jita: false, use_amarr: false, use_sell_orders: false},
@@ -35,7 +35,8 @@ const autoTeamwork = st => !st.cross_character && !st.cross_character_set && +st
 const STEPS = [
   {id: 'goal', title: 'Goal', q: 'What do you want from PI?', isGoal: true,
    intro: 'PI costs time: every planet needs a visit to restart extractors, and everything you make has to be hauled to where it sells. ' +
-          'Your goal sets how much an hour of your time is worth. The planner weighs hauling, extra systems and factory restocks against it, and the next questions use it to judge whether extra effort is worth the extra ISK.',
+          'Your goal sets how much extra work has to earn before the planner takes it on: more hauling, extra systems and factory restocks. ' +
+          'Set and forget asks the most of it, Balanced less, and Maximum ISK takes any extra ISK. Your colonies themselves always run: free slots get used, because they earn while you’re offline.',
    options: [
      {id: 'passive', icon: 'moon', label: 'Set and forget', patch: {effort: 0}, blurb: 'Simple colonies, longer programs, and fewer pickup stops. Keep maintenance predictable.'},
      {id: 'balanced', icon: 'scale', label: 'Balanced', patch: {effort: 50}, blurb: 'Extra work only where it clearly pays off.'},
@@ -168,9 +169,6 @@ let comparisonRequest = null;
 let compareOpen = false;   // the side-by-side table stays open across answers once opened
 const answerDetailsOpen = new Set();
 let saving = false;
-let hourControl = null;
-let hourSave = Promise.resolve();
-let hourSaveRevision = 0;
 const STEP_CONTEXT = {
   goal: 'Choose the balance between income and upkeep. You can change this later.',
   cycle: 'Pick a restart schedule you can keep. The planner compares the income and effort.',
@@ -207,47 +205,10 @@ function minutesPerWeek(o, r) {
 }
 const HOUR_DEFAULT = PLAN_DATA.hour_defaults;   // settings.HOUR_DEFAULTS: the planner uses the same values
 const goalId = () => STEPS[0].match(st);
-const iskPerHour = () => (+st.hour_isk >= 0 ? +st.hour_isk : HOUR_DEFAULT[goalId()]);
+// ISK an hour of extra work has to earn for your goal (#464): fixed per goal, the same weight the planner uses.
+const iskPerHour = () => HOUR_DEFAULT[goalId()];
+const goalLabel = () => (optOf(STEPS[0], goalId()) || {}).label || 'Balanced';
 
-function hourPicker() {
-  return AC.moneySliderHTML('hour', iskPerHour());
-}
-function wireHour(step) {
-  hourControl = null;   // the previous question's control belongs to a page that is gone
-  const root = $('hour'); if (!root) return;
-  // One control for one value: the slider stays, the exact ISK field and "Use goal default" go under More options
-  // (an invalid exact value opens it again: money-slider's reportValidity()).
-  const exact = root.querySelector('[data-money-exact]');
-  const entry = exact && exact.closest ? exact.closest('.money-slider-entry') : null;
-  if (entry && !entry.closest('.money-more')) {
-    const more = document.createElement('details');
-    more.className = 'money-more';
-    more.innerHTML = '<summary>Type an exact amount</summary>';
-    const help = root.querySelector('[data-money-help]'), error = root.querySelector('[data-money-error]');
-    (help || entry).after(more);
-    more.append(entry);
-    if (error) more.append(error);
-  }
-  hourControl = AC.wireMoneySlider(root, {
-    value: iskPerHour(), defaultValue: HOUR_DEFAULT[goalId()], isDefault: +st.hour_isk < 0,
-    onCommit: (value, {useDefault}) => {
-      if (saving) return;
-      st.hour_isk = useDefault || value === HOUR_DEFAULT[goalId()] ? -1 : value;
-      const hourValue = st.hour_isk;
-      const revision = ++hourSaveRevision;
-      saveStatus('Saving…');
-      // Keep an earlier request from reaching the server after a newer preference or answer.
-      hourSave = hourSave.then(() => revision === hourSaveRevision
-        ? AC.post(API + '/save', {hour_isk: hourValue}) : {superseded: true});
-      hourSave.then(r => {
-        if (saving || revision !== hourSaveRevision) return;
-        if (r.error) saveStatus('Preference not saved. Continue to retry.'); else saveStatus('Saved', {fade: true});
-      });
-      // The value of your time shapes the plans themselves, not only the advice: compare again.
-      if (step.isGoal) { paint(step); prefetchNext(step); } else load(step);
-    },
-  });
-}
 const net = (step, o, r) => value(step, r) - minutesPerWeek(o, r) / 7 / 60 * iskPerHour();   // ISK/day minus time cost
 const byEffort = (step, res) => step.options.filter(o => res[o.id] && !res[o.id].error)
   .sort((a, b) => minutesPerWeek(a, res[a.id]) - minutesPerWeek(b, res[b.id]));
@@ -258,7 +219,11 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 const BUY_ENOUGH = 0.9;
 // An own-trip answer is never suggested, also when its trip doesn't pay and it hauls nothing at all (#448).
 const ownTripAnswer = o => !!(o.patch && o.patch.use_self_haul);
-const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) && !res[o.id].home_sale_unverified);
+// A plan that places no colony isn't an answer to suggest: "0 ISK for a few minutes" only wins on time cost when your
+// hour value is so high that nothing on that route earns its time (its card says so, see emptyPlanNoteHTML).
+const emptyPlan = r => !!(r && !r.error && r.totals && r.totals.colonies != null && !(+r.totals.colonies > 0));
+const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) &&
+  !res[o.id].home_sale_unverified && !emptyPlan(res[o.id]));
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -925,7 +890,7 @@ function whereAdviceHTML(data, cards) {
     text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
   }
   return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
-    <p class="muted">Compared by ISK a week minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
+    <p class="muted">Compared by ISK a week, with extra effort weighed as your goal asks (${goalLabel()}: ${iskPerHour() ? `${iskRound(iskPerHour())} ISK per extra hour` : 'only ISK counts'}). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
 }
 
 function basesTableHTML(data, cards, done) {
@@ -1110,7 +1075,6 @@ function showQuestion(step) {
     ${buybackHTML(step)}
     <div id="advice"></div>
     <div id="compare"></div>
-    ${step.isGoal ? hourPicker() : `<details class="question-explainer time-settings"><summary>Change the value of your time</summary>${hourPicker()}</details>`}
     <div class="nav">
       <button class="outline secondary ${cur === 0 ? 'nav-first' : ''}" id="back" ${cur === 0 ? 'hidden' : ''}>${AC.icon('arrow-left')} <span class="nav-label">Back</span></button>
       <span class="hint" id="navhint"></span>
@@ -1158,8 +1122,6 @@ function showQuestion(step) {
       options[index].focus();
     };
   });
-  // The hour control first: wireArea can start the comparison straight away, and paint() updates the control (#395).
-  wireHour(step);
   if (step.isArea) wireArea(step);
   // First visit to this question: the suggestion is pre-selected once it's known. Afterwards: the saved answer.
   // A saved answer this drop-off no longer offers (Sell at home only, without a home market) isn't pre-selected:
@@ -1364,8 +1326,6 @@ function paint(step) {
   if (retry) retry.onclick = () => load(step);
   $('compare').innerHTML = routineOnly(step) || !done ? '' : compareHTML(step, rec, pick);
   $('compare-details')?.addEventListener('toggle', e => { compareOpen = e.target.open; });
-  hourControl?.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
-  hourControl?.setDisabled(saving);
 }
 
 // A card's time figure in the short form (6h 50m) so it fits next to its label in a four-card row.
@@ -1400,7 +1360,7 @@ function cardFigures(step, o, r, res, rec) {
   if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
-    r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
+    emptyPlan(r) ? emptyPlanNoteHTML() : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
     r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
     step.id === 'tier' ? teamworkNoteHTML(r) : ''].map(n => n.trim()).filter(Boolean);
   return {v, primary, rows, iskHelp, timeHelp, notes};
@@ -1569,6 +1529,13 @@ function noTripNoteHTML(o, r) {
   if (!(o && o.patch && o.patch.use_self_haul) || r.self_haul || r.self_haul_trip) return '';
   return `<p class="help-line not-suggested" data-reasons="no_trip">${AC.icon('info')} Not suggested: one trip to the hub costs more (its time and any isotopes) than this cargo earns there, so this plan makes none. Bigger batches (Batches, under Fine-tune) spread each trip over more cargo.</p>`;
 }
+// An answer whose plan places no colony at all: at this hour value nothing on its route earns the time it takes.
+function emptyPlanNoteHTML() {
+  const text = iskPerHour() > 0
+    ? `Plans nothing: no colony on this route earns enough for the work it adds (visits, restocks, hauling) at ${goalLabel()}, which asks ${iskRound(iskPerHour())} ISK per extra hour. Maximum ISK at Goal takes any income.`
+    : 'Plans nothing: no colony on this route earns anything after its costs.';
+  return `<p class="help-line not-suggested" data-reasons="empty_plan">${AC.icon('info')} ${esc(text)}</p>`;
+}
 // Products step: a card planned with Teamwork turned on for its tier says so, when its plan uses it.
 function teamworkNoteHTML(r) {
   if (!r.teamwork_auto || !r.totals.transfers) return '';
@@ -1602,7 +1569,10 @@ function advice(step, rec, pick) {
   if (ok.length > 1 && ok.slice(1).every(o => !diffs(step, ok[0], o).matters))
     return `<div class="advice"><p>These answers make no real difference for your characters. Pick whichever you like.</p></div>`;
   const r = optOf(step, rec);
-  const worth = iskPerHour() ? `an hour of your time is worth ${isk(iskPerHour())} ISK` : 'only ISK counts';
+  // What the extra ISK pays per extra hour of work, against what your goal asks for it (#464): a figure a pilot can
+  // hold against their own ratting rate.
+  const goalAsks = iskPerHour() ? `${goalLabel()} asks ${iskRound(iskPerHour())} ISK per extra hour` : 'Maximum ISK counts income only';
+  const rate = (isk7, minutes) => minutes >= 5 ? ` (about ${iskRound(isk7 / (minutes / 60))} ISK per extra hour)` : '';
   const p = [];
   if (pick != null && pick !== rec && res[pick] && !res[pick].error) {
     const d = diffs(step, optOf(step, pick), r);
@@ -1611,15 +1581,18 @@ function advice(step, rec, pick) {
   } else {
     const easier = ok.slice(0, ok.indexOf(r)).reverse().find(o => diffs(step, o, r).matters);
     const best = ok.reduce((a, o) => value(step, res[o.id]) > value(step, res[a.id]) ? o : a, ok[0]);
-    if (easier) p.push(`Compared to <b>${esc(easier.label)}</b>, <b>${esc(r.label)}</b> means ${sentence(diffs(step, easier, r))}. Since ${worth}, that's worth it.`);
-    const skipped = byEffort(step, res).filter(o => !ok.includes(o) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
+    if (easier) {
+      const d = diffs(step, easier, r), dm = minutesPerWeek(r, res[rec]) - minutesPerWeek(easier, res[easier.id]);
+      p.push(`Compared to <b>${esc(easier.label)}</b>, <b>${esc(r.label)}</b> means ${sentence(d)}${rate(d.isk * 7, dm)}. ${goalAsks}, so that's worth it.`);
+    }
+    const skipped = byEffort(step, res).filter(o => !ok.includes(o) && !emptyPlan(res[o.id]) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
       .sort((a, b) => net(step, b, res[b.id]) - net(step, a, res[a.id]))[0];
     if (skipped) p.push(`<b>${esc(skipped.label)}</b> shows more ISK but isn't suggested: its card says why.`);
     if (best.id !== rec) {
       const d = diffs(step, r, best);
       if (d.matters) p.push(step.id === 'buy'
         ? `<b>${esc(best.label)}</b> would earn more (${sentence(d)}), but that's within ${Math.round((1 - BUY_ENOUGH) * 100)}% for a smaller stake. Pick it if you're happy to tie up the ISK.`
-        : `<b>${esc(best.label)}</b> would earn more (${sentence(d)}), but since ${worth}, the extra effort isn't worth it.`);
+        : `<b>${esc(best.label)}</b> would earn more (${sentence(d)}${rate(d.isk * 7, minutesPerWeek(best, res[best.id]) - minutesPerWeek(r, res[rec]))}), but ${goalAsks}, so the extra effort isn't worth it.`);
     }
     if (!p.length) return '';
   }
@@ -1737,15 +1710,12 @@ async function wireArea(step) {
 
 // Save the answer on screen, with the buttons locked meanwhile. False (and a message) if it failed.
 async function commit(step, target) {
-  if (!hourControl.reportValidity()) return false;
   saving = true;
-  hourControl.setDisabled(true);
   setNext(nextReason(step));
   drawTrack();
   saveStatus('Saving…');
   const result = await save(step, target);
   saving = false;
-  hourControl.setDisabled(false);
   if (result.error || result.superseded) {
     saveStatus('Answer not saved');
     setHint(result.error || 'Try saving your answer again.');
@@ -1760,12 +1730,11 @@ async function commit(step, target) {
 // Saves only what was picked (or seen pre-selected) on this question and its fine-tune settings, never stale fields.
 // The step's fine-tune settings count as answered with it: they were on screen, under its answers (#425).
 async function save(step, target) {
-  await hourSave;
   const id = picks[step.id];
   const o = answerOf(step, id);
   const extras = extrasOf(step);
   const tuned = extras.map(x => picks[x.id] !== undefined && answerOf(x, picks[x.id])).filter(Boolean);
-  const body = {answered: [...new Set([...answered, step.id, ...extras.map(x => x.id)])], guide_step: target, hour_isk: st.hour_isk ?? -1};
+  const body = {answered: [...new Set([...answered, step.id, ...extras.map(x => x.id)])], guide_step: target};
   if (o) Object.assign(body, o.patch);
   tuned.forEach(t => Object.assign(body, t.patch));
   if (step.isArea) Object.assign(body, {auto_area: !!st.auto_area, selected_constellations: st.selected_constellations, hub_system: st.hub_system || '', extra_area: st.extra_area || ''});
@@ -1774,7 +1743,7 @@ async function save(step, target) {
   if (result.ok) {
     answered.add(step.id);
     extras.forEach(x => answered.add(x.id));
-    Object.assign(saved, o ? o.patch : {}, ...tuned.map(t => t.patch), {hour_isk: body.hour_isk});
+    Object.assign(saved, o ? o.patch : {}, ...tuned.map(t => t.patch));
     if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
     if (step.id === 'sell') delete st.area_self_haul_preview;
     dropOverriddenPicks(step, o ? o.patch : {});

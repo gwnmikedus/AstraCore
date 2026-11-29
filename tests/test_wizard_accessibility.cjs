@@ -21,7 +21,7 @@ function fixture(noArea = false) {
     SELL_COVERAGE: {local: true, courier: true, trade_hub: false}, saved: {},
     resultBasis: {}, answered: new Set(), STEP_CONTEXT: {cycle: 'Pick a rhythm'}, esc: String,
     FLOW: require('../src/astracore/static/js/guide-flow.js'), HOME_MARKET: 'Fictional Region', complete: {},
-    AC: {icon: () => ''}, hourPicker: () => '', blockedNote: () => '', stepHelp: () => '', wireHour() {}, navigate() {}, commit() {}, go() {},
+    AC: {icon: () => ''}, blockedNote: () => '', stepHelp: () => '', navigate() {}, commit() {}, go() {},
     choose: (step, id) => chosen.push(id), paint() {}, load() {},
     optOf: (step, id) => (step.options || []).find(o => o.id === id),
     document: {querySelectorAll: () => options}};
@@ -228,15 +228,13 @@ test('Products starts with market access, and explains why no tier changes a hom
   assert.doesNotMatch($('q').innerHTML, /market-access/);
 });
 
-test('Travel range wires the hour control before the area starts comparing (#395)', () => {
-  const {context} = fixture();
+test('Travel range starts its area without an hour control: the value of your time is fixed per goal (#464)', () => {
+  const {context, $} = fixture();
   const order = [];
-  context.hourControl = null;
-  context.wireHour = () => { order.push('hour'); context.hourControl = {setValue() {}, setDisabled() {}}; };
   context.areaAdvanced = () => '';
-  // wireArea starts load() → paint() straight away when a home is set; paint needs the hour control.
-  context.wireArea = () => { order.push('area'); assert.ok(context.hourControl, 'hour control wired before wireArea'); };
+  context.wireArea = () => { order.push('area'); };
   context.showQuestion({id: 'area', isArea: true, q: 'How far?', match: () => 1,
     options: [{id: 1, label: 'Near', blurb: 'Fictional'}]});
-  assert.deepEqual(order, ['hour', 'area']);
+  assert.deepEqual(order, ['area']);
+  assert.doesNotMatch($('q').innerHTML, /value of your time|money-slider/);
 });

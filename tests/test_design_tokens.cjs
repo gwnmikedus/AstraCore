@@ -7,7 +7,7 @@ const {test} = require('node:test');
 const read = file => readFileSync(path.join(__dirname, '..', 'src/astracore/static/css', file), 'utf8');
 const strip = css => css.replace(/\/\*[\s\S]*?\*\//g, '');
 // The film stage (a scaled 1920×1080 scene) and print use their own units on purpose.
-const SHEETS = ['astracore.css', 'orbital-command.css', 'community.css', 'logbook.css', 'money-slider.css', 'plan.css',
+const SHEETS = ['astracore.css', 'orbital-command.css', 'community.css', 'logbook.css', 'plan.css',
                 'quick-feedback.css', 'layout.css'];
 const css = read('astracore.css');
 

@@ -221,8 +221,8 @@ def test_plan_moves_off_a_market_that_cannot_take_the_batch(pi, monkeypatch):  #
     assert res["demand"]["replanned"] == []
     assert res["demand"]["dropped"] == [{"type_id": BIOFUELS, "item": "Biofuels",
                                          "reason": "buyers in Jita 4-4 can't take a full batch"}]
-    msg = next(w["text"] for w in res["warnings"] if w["text"].startswith("We adjusted the plan"))
-    assert "Biofuels dropped" in msg and "0.00" not in msg and "counted" not in msg
+    msg = next(w["text"] for w in res["warnings"] if w["code"] == "replan")
+    assert msg == ("We left out Biofuels: buyers in Jita 4-4 can't take a full batch. Details under Market demand.")
     # the demand table describes the plan that was kept
     assert {r["type_id"] for r in res["demand"]["rows"]} == {x["type_id"] for x in res["sold"]}
 
@@ -231,7 +231,7 @@ def test_plan_solves_once_when_buyers_can_take_everything(pi, monkeypatch):  # n
     calls = _counting(monkeypatch)
     res = service.run_plan(_ctx(pi, [[2000.0, 10_000_000]]))
     assert len(calls) == 1 and BIOFUELS in {x["type_id"] for x in res["sold"]}
-    assert res["demand"]["replanned"] == [] and not any("We adjusted" in w["text"] for w in res["warnings"])
+    assert res["demand"]["replanned"] == [] and not any(w["code"] == "replan" for w in res["warnings"])
 
 
 def test_plan_keeps_a_thin_product_that_still_pays_best(pi, monkeypatch):  # noqa: F811
@@ -239,8 +239,91 @@ def test_plan_keeps_a_thin_product_that_still_pays_best(pi, monkeypatch):  # noq
     res = service.run_plan(_ctx(pi, [[2000.0, 500], [1700.0, 10_000_000]]))   # walking costs ~15%, still > 800
     assert len(calls) == 2
     assert BIOFUELS in {x["type_id"] for x in res["sold"]}
-    assert res["demand"]["replanned"] == [] and not any("We adjusted" in w["text"] for w in res["warnings"])
     assert any(r["status"] == "thin" for r in res["demand"]["rows"])
+    # the plan keeps it, but never counts it above what the walked book pays (the headline included)
+    row = next(r for r in res["demand"]["rows"] if r["type_id"] == BIOFUELS)
+    replanned, = res["demand"]["replanned"]
+    assert replanned["item"] == "Biofuels" and replanned["realistic"] < replanned["quoted"]
+    assert replanned["realistic"] == pytest.approx(row["immediate"]["avg_net"], rel=1e-3)
+    sold = next(x for x in res["sold"] if x["type_id"] == BIOFUELS)
+    assert sold["isk_per_day"] == pytest.approx(sold["units_per_day"] * replanned["realistic"], rel=1e-3)
+    assert res["totals"]["isk_per_day"] == pytest.approx(sum(x["isk_per_day"] for x in res["sold"]) -
+                                                         sum(c.get("tax_per_day", 0) for c in res["colonies"]), abs=5)
+    msg = next(w["text"] for w in res["warnings"] if w["code"] == "replan")
+    assert msg == ("We priced Biofuels lower: a full batch pushes the Jita 4-4 price down too far. "
+                   "Details under Market demand.")
+
+
+class _Names:
+    names = {1: "Fictional Gel", 2: "Fictional Foam", 3: "Fictional Dust", 4: "Fictional Water"}
+
+    def name(self, t):
+        return self.names[t]
+
+
+def _shifting_plan(flagged_by_pass):
+    """A fake solve whose mix depends on which products are valued down: each pass sells the products in
+    `flagged_by_pass[k]` (k = solves so far), all of them flagged "thin" by the demand check at 40% of the quote."""
+    calls = []
+    quoted = {1: 1000.0, 2: 1100.0, 3: 1200.0, 4: 100.0}
+    names = _Names.names
+
+    def solve_with(values):
+        sell = flagged_by_pass[min(len(calls), len(flagged_by_pass) - 1)]
+        calls.append(dict(values))
+        sold = [{"type_id": t, "item": names[t], "units_per_day": 100.0, "isk_per_day": round(100 * values[t])}
+                for t in sorted(sell | {4})]
+        rows = [{"type_id": t, "item": names[t], "status": "thin", "side": "buy", "reason": f"{names[t]} buyers are thin",
+                 "value": quoted[t], "alternative": None, "book_missing": False, "volume_share": None,
+                 "immediate": {"filled": 40.0, "short": 60.0, "avg_net": quoted[t]}} for t in sorted(sell)]
+        return {"sold": sold, "totals": {"isk_per_day": sum(x["isk_per_day"] for x in sold), "isk_per_week": 0},
+                "demand": {"rows": rows, "replanned": [], "dropped": [], "cycle_days": 7.0},
+                "selling": {"every_days": 7, "batches": [{"channel": "jita_buy", "net": 7 * x["isk_per_day"],
+                                                          "items": {x["item"]: 700.0}} for x in sold]},
+                "channels": [{"type_id": x["type_id"], "item": x["item"], "channels": {"jita_buy": quoted[x["type_id"]]}}
+                             for x in sold],
+                "warnings": [], "solve_seconds": 1.0}
+    return calls, quoted, solve_with
+
+
+def test_a_product_the_replan_adds_is_checked_too():
+    """The re-plan drops a thin product, and the next mix brings in another product whose market is thin too. That
+    one is checked and valued down as well (one more solve), and the headline never counts it at the quote."""
+    calls, quoted, solve_with = _shifting_plan([{1}, {2}, {3}])
+    base = dict(quoted)
+    res = service.demand_replan(_Names(), solve_with, solve_with(base), base)
+    assert len(calls) == 3                                   # the first solve and REPLAN_PASSES more
+    assert calls[1][1] == pytest.approx(400.0) and calls[2][2] == pytest.approx(440.0)   # each pass marks the new one
+    # the last mix (it earns most, counted honestly) sells Dust, which no earlier pass checked: it counts at 40%
+    # too, headline and batches alike
+    assert {x["type_id"] for x in res["sold"]} == {3, 4}
+    assert res["totals"]["isk_per_day"] == round(100 * 480.0 + 100 * 100.0)
+    assert next(x for x in res["sold"] if x["type_id"] == 3)["isk_per_day"] == 48_000
+    assert res["selling"]["net_per_cycle"] == 7 * 48_000 + 7 * 10_000
+    d = res["demand"]
+    assert [r["item"] for r in d["replanned"]] == ["Fictional Dust"]
+    assert [r["item"] for r in d["dropped"]] == ["Fictional Foam", "Fictional Gel"]
+    msg = next(w["text"] for w in res["warnings"] if w["code"] == "replan")
+    assert msg.startswith("We left out Fictional Foam and Fictional Gel and priced Fictional Dust lower (")
+    assert "ISK" not in msg and res["solve_seconds"] == 3.0
+
+
+def test_the_first_mix_is_kept_when_replanning_earns_less_but_never_counted_at_the_quote():
+    """Every re-planned mix earns less: the first plan stays, with its thin product counted at what sells."""
+    calls, quoted, solve_with = _shifting_plan([{1}, set()])
+    base = {**quoted, 1: 1000.0}
+    first = solve_with(base)
+    res = service.demand_replan(_Names(), solve_with, first, base)
+    assert len(calls) == 2 and res is first
+    assert res["totals"]["isk_per_day"] == round(100 * 400.0 + 100 * 100.0)
+    assert [r["item"] for r in res["demand"]["replanned"]] == ["Fictional Gel"] and res["demand"]["dropped"] == []
+
+
+def test_a_plan_without_flagged_products_solves_once():
+    calls, quoted, solve_with = _shifting_plan([set()])
+    first = solve_with(dict(quoted))
+    assert service.demand_replan(_Names(), solve_with, first, dict(quoted)) is first and len(calls) == 1
+    assert first["demand"]["replanned"] == [] and not first["warnings"]
 
 
 def test_startup_warms_stale_trade_history_without_blocking(pi, monkeypatch):  # noqa: F811

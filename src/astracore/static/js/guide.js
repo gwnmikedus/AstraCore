@@ -1105,7 +1105,7 @@ function paint(step) {
       more: `<div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
       notes: `${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
-        ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified ? `<p class="help-line">${HOME_SALE_NOTE}</p>` : ''}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
+        ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : ''}
         ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`,
     };
     paintAnswerFigures(el, detailsKey, o, parts);
@@ -1173,6 +1173,18 @@ function paintAnswerFigures(el, detailsKey, o, parts) {
     else answerDetailsOpen.delete(detailsKey);
   });
   if (restoreDetailsFocus) fresh.querySelector('summary').focus({preventScroll: true});
+}
+
+// An answer the suggestion leaves out says why on its own card (#409), and when it earns more after the value of
+// your time than the suggestion, says that too: the higher figure is real, it just rests on what can't be checked.
+function exclusionReasonOf(step, o, r, res, rec) {
+  const suggested = rec != null && rec !== o.id && res[rec] && !res[rec].error ? optOf(step, rec) : null;
+  const higher = suggested && net(step, o, r) > net(step, suggested, res[rec]) + 1 ? suggested.label : '';
+  return FLOW.exclusionReason(r, {homeMarket: HOME_MARKET, higherThan: higher});
+}
+function exclusionNoteHTML(step, o, r, res, rec) {
+  const why = exclusionReasonOf(step, o, r, res, rec);
+  return why ? `<p class="help-line not-suggested" data-reasons="${esc(why.keys.join(' '))}">${AC.icon('info')} ${esc(why.text)}</p>` : '';
 }
 
 // Own trip figures on an answer card (planner/haul.py): cargo per trip, how far the hub is (#389), and a warning
@@ -1244,6 +1256,12 @@ function advice(step, rec, pick) {
     const easier = ok.slice(0, ok.indexOf(r)).reverse().find(o => diffs(step, o, r).matters);
     const best = ok.reduce((a, o) => value(step, res[o.id]) > value(step, res[a.id]) ? o : a, ok[0]);
     if (easier) p.push(`Compared to <b>${esc(easier.label)}</b>, <b>${esc(r.label)}</b> means ${sentence(diffs(step, easier, r))}. Since ${worth}, that's worth it.`);
+    const skipped = byEffort(step, res).filter(o => !ok.includes(o) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
+      .sort((a, b) => net(step, b, res[b.id]) - net(step, a, res[a.id]))[0];
+    if (skipped) {
+      const why = FLOW.exclusionReason(res[skipped.id], {homeMarket: HOME_MARKET});
+      if (why) p.push(`<b>${esc(skipped.label)}</b> shows more ISK but isn't suggested: ${esc(why.text.replace(/^Not suggested: /, ''))}`);
+    }
     if (best.id !== rec) {
       const d = diffs(step, r, best);
       if (d.matters) p.push(step.id === 'buy'

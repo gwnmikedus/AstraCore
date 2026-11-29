@@ -11,6 +11,7 @@ function fixture() {
     minutesPerWeek: (option, result) => result.minutes,
     iskPerHour: () => 90e6, optOf: (step, id) => step.options.find(o => o.id === id),
     esc: String, AC: {icon: () => ''},
+    cannotChangeHTML: () => '',   // Products and Buying only (tests/test_market_access.cjs)
   };
   vm.createContext(ctx);
   vm.runInContext(guide.slice(guide.indexOf('const net ='), guide.indexOf('// ---- what is a difference')), ctx);

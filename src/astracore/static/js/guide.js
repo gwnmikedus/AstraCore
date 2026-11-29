@@ -259,8 +259,6 @@ const BUY_ENOUGH = 0.9;
 // An own-trip answer is never suggested, also when its trip doesn't pay and it hauls nothing at all (#448).
 const ownTripAnswer = o => !!(o.patch && o.patch.use_self_haul);
 const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) && !res[o.id].home_sale_unverified);
-const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
-const SELF_HAUL_NOTE = 'Self-haul estimates exclude loss risk, and fuel unless you haul in a jump freighter. Your time includes the trip itself (the jumps to the hub and back, one round trip per load) unless you fly there anyway, and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -667,8 +665,8 @@ function cannotChangeHTML(step, res) {
   const alike = FLOW.alikeAnswers(rows, AC.aboutSame);
   if (!alike) return '';
   const lead = alike === 'all' ? 'None of these answers changes your plan.' : 'Higher answers here don’t change your plan.';
-  const home = byEffort(step, res).some(o => res[o.id].home_sale_unverified) ? `<p>${HOME_SALE_NOTE}</p>` : '';
-  return `<div class="advice" id="market-limit"><h6>${AC.icon('store')} ${lead}</h6><p>${esc(access.why)}</p>${home}</div>`;
+  // The unverified home market is already said on the cards (or once under them): not again here.
+  return `<div class="advice" id="market-limit"><h6>${AC.icon('store')} ${lead}</h6><p>${esc(access.why)}</p></div>`;
 }
 // The answers a question shows with the current answers `st`: the selling routes this drop-off has, and
 // "your current setting" when it matches none of the usual answers.
@@ -1105,6 +1103,7 @@ function showQuestion(step) {
         <div class="bl" id="answer-blurb-${index}">${esc(o.blurb || '')}</div>
         ${routineOnly(step) ? '' : `<div class="res" id="answer-results-${index}"><div class="skel"></div><div class="skel skel-medium"></div></div>`}
       </div>`).join('')}</div>
+    ${routineOnly(step) ? '' : '<div class="card-notes" id="card-notes"></div>'}
     ${step.isArea ? areaAdvanced() : ''}
     ${fineTuneHTML(step)}
     ${buybackHTML(step)}
@@ -1317,6 +1316,16 @@ function paint(step) {
   $('opts').setAttribute('aria-busy', String(!done));
   const vals = step.options.map(o => value(step, res[o.id])).filter(v => v != null);
   const top = Math.max(1, ...vals);
+  // Every card's figures first: their rows line up across the cards (the longest list of key figures sets how many
+  // rows every card has), and a note that several cards would repeat word for word is said once, below the cards.
+  const cards = new Map();
+  if (!routineOnly(step)) for (const o of step.options) {
+    const r = res[o.id];
+    if (r && !r.error) cards.set(o.id, cardFigures(step, o, r, res, rec));
+  }
+  const shared = sharedNotes(step, cards, done);
+  setCardRows(Math.max(2, ...[...cards.values()].map(c => c.primary.length)));
+  if ($('card-notes')) $('card-notes').innerHTML = shared.html;
   document.querySelectorAll('.opt').forEach(el => {
     const id = JSON.parse(el.dataset.id), r = res[id], o = optOf(step, id);
     el.classList.toggle('pick', id === pick);
@@ -1331,29 +1340,7 @@ function paint(step) {
     if (routineOnly(step)) return;
     if (!r) { pendingFigures(el, !!comparisonFailed[step.id]); return; }
     if (r.error) { el.classList.add('err'); const box = el.querySelector('.res'); box.innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; pendingKind.delete(box); return; }
-    const v = value(step, r), t = r.totals;
-    // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
-    const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
-    // Short labels; whether the trip is in the time is said once, in the card's note below the figures.
-    const primary = [
-      ['clock', r.self_haul && !r.self_haul_trip ? 'Upkeep / week' : 'Time / week', '≈ ' + duration(minutesPerWeek(o, r)), timeHelp.button],
-    ];
-    const rows = [
-      ['truck', 'Haul / week', m3(t.m3_per_week)],
-      ['refresh-cw', 'Restarts / week', count(t.restarts_per_week)],
-      ['map', 'Systems', t.systems],
-      ['factory', 'Factory planets', t.factories],
-    ];
-    if (step.logins) primary.push(['key-round', 'Logins / week', count(7 / o.patch.cycle_days)]);
-    else if (step.metric === 'sell') primary.push(['coins', 'Per batch', isk(r.sell_net_per_cycle)]);
-    else if (step.metric === 'buy') primary.push(['wallet', 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
-    else primary.push(rows.shift());
-    if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
-      ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
-    else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
-    if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
-    if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / day', isk(t.buy_isk_per_day)]);
-    if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
+    const {v, primary, rows, iskHelp, timeHelp, notes} = cards.get(id);
     const detailsKey = JSON.stringify([step.id, id]);
     const parts = {
       figures: `<div class="isk"><span class="isk-v">${isk(v)}</span><span class="isk-u"><small>${[
@@ -1363,9 +1350,7 @@ function paint(step) {
         ${metricsHTML(primary)}`,
       more: `${metricsHTML(rows)}
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
-      notes: `${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
-        ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r)}
-        ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`,
+      notes: iskHelp.answer + timeHelp.answer + notes.filter(n => !shared.ids.has(n)).join(''),
     };
     paintAnswerFigures(el, detailsKey, o, parts);
     const barWidth = Math.max(3, v / top * 100);
@@ -1380,6 +1365,66 @@ function paint(step) {
   $('compare-details')?.addEventListener('toggle', e => { compareOpen = e.target.open; });
   hourControl?.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
   hourControl?.setDisabled(saving);
+}
+
+// A card's time figure in the short form (6h 50m) so it fits next to its label in a four-card row.
+const shortDuration = m => duration(m).replace(/ h /, 'h ').replace(/ min$/, 'm');
+// One card's figures and notes (paint() lays them out): key figures, the rest for "More figures", and its notes.
+function cardFigures(step, o, r, res, rec) {
+  const v = value(step, r), t = r.totals;
+  // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
+  const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
+  // Short labels; whether the trip is in the time is said once, in the card's note below the figures.
+  const primary = [
+    ['clock', r.self_haul && !r.self_haul_trip ? 'Upkeep / week' : 'Time / week', '≈' + shortDuration(minutesPerWeek(o, r)), timeHelp.button],
+  ];
+  const rows = [
+    ['truck', 'Haul / week', m3(t.m3_per_week)],
+    ['refresh-cw', 'Restarts / week', count(t.restarts_per_week)],
+    ['map', 'Systems', t.systems],
+    ['factory', 'Factory planets', t.factories],
+  ];
+  if (step.logins) primary.push(['key-round', 'Logins / week', count(7 / o.patch.cycle_days)]);
+  else if (step.metric === 'sell') primary.push(['coins', 'Per batch', isk(r.sell_net_per_cycle)]);
+  else if (step.metric === 'buy') primary.push(['wallet', 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
+  else primary.push(rows.shift());
+  if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
+    ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
+  else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
+  if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
+  if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / day', isk(t.buy_isk_per_day)]);
+  if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
+  const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
+    r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
+    r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
+    step.id === 'tier' ? teamworkNoteHTML(r) : ''].map(n => n.trim()).filter(Boolean);
+  return {v, primary, rows, iskHelp, timeHelp, notes};
+}
+// A note that two or more cards would show word for word is said once, under the cards, naming the answers it
+// is about ("say it once"). A "Not suggested" reason every card shares says that no answer is suggested here.
+function sharedNotes(step, cards, done) {
+  const seen = new Map();
+  cards.forEach((c, id) => c.notes.forEach(n => seen.set(n, [...(seen.get(n) || []), id])));
+  const ids = new Set(), html = [];
+  seen.forEach((owners, note) => {
+    if (owners.length < 2) return;
+    ids.add(note);
+    const every = done && owners.length === cards.size;
+    const names = owners.map(id => esc(optOf(step, id)?.label || '')).join(', ');
+    html.push(/Not suggested: /.test(note)
+      ? note.replace(/Not suggested: (it )?/, (_, it) => every ? `No answer is suggested here: ${it ? 'each one ' : ''}` : `Not suggested for ${names}: ${it || ''}`)
+      : `<div class="card-note-for">${every ? 'Every answer' : names}:</div>${note}`);
+  });
+  return {ids, html: html.join('')};
+}
+// How many rows of key figures every card in the question has (they share the rows, so each figure lines up).
+function setCardRows(n) {
+  const style = $('opts')?.style;
+  if (!style?.setProperty) return;
+  style.setProperty('--figure-rows', String(n));
+  style.setProperty('--fig-rows', String(n + 2));      // the ISK line, its bar, the key figures
+  style.setProperty('--res-rows', String(n + 4));      // ... then "More figures" and the notes
+  style.setProperty('--card-rows', String(n + 7));     // ... under the icon, name and blurb
 }
 
 // A card's figures are repainted on every streamed card and same_as re-send. Once the card has figures, only the
@@ -1543,11 +1588,10 @@ function advice(step, rec, pick) {
   const res = results[step.id]; if (!res) return '';
   const limit = cannotChangeHTML(step, res);
   if (limit) return limit;
-  if ((pick != null && res[pick]?.home_sale_unverified) ||
-      (rec == null && byEffort(step, res).some(o => res[o.id].home_sale_unverified)))
-    return `<div class="advice"><p>${HOME_SALE_NOTE}</p></div>`;
-  if ((pick != null && res[pick]?.self_haul) || (rec == null && byEffort(step, res).some(o => res[o.id].self_haul)))
-    return `<div class="advice"><p>${SELF_HAUL_NOTE}</p></div>`;
+  // An answer resting on an unverified home market or your own trip already says why on its card (or once under
+  // the cards when they all share it): no advice box repeats it.
+  if ((pick != null && (res[pick]?.home_sale_unverified || res[pick]?.self_haul)) ||
+      (rec == null && byEffort(step, res).some(o => res[o.id].home_sale_unverified || res[o.id].self_haul))) return '';
   if (rec == null) return '';
   const ok = recommendationOptions(step, res);
   if (ok.length > 1 && ok.slice(1).every(o => !diffs(step, ok[0], o).matters))
@@ -1565,10 +1609,7 @@ function advice(step, rec, pick) {
     if (easier) p.push(`Compared to <b>${esc(easier.label)}</b>, <b>${esc(r.label)}</b> means ${sentence(diffs(step, easier, r))}. Since ${worth}, that's worth it.`);
     const skipped = byEffort(step, res).filter(o => !ok.includes(o) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
       .sort((a, b) => net(step, b, res[b.id]) - net(step, a, res[a.id]))[0];
-    if (skipped) {
-      const why = FLOW.exclusionReason(res[skipped.id], {homeMarket: HOME_MARKET});
-      if (why) p.push(`<b>${esc(skipped.label)}</b> shows more ISK but isn't suggested: ${esc(why.text.replace(/^Not suggested: /, ''))}`);
-    }
+    if (skipped) p.push(`<b>${esc(skipped.label)}</b> shows more ISK but isn't suggested: its card says why.`);
     if (best.id !== rec) {
       const d = diffs(step, r, best);
       if (d.matters) p.push(step.id === 'buy'

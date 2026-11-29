@@ -94,8 +94,8 @@ def _one_hub(choice: Dict[int, str], per_item: Dict[int, dict], trip_isk: float)
     if len({choice[t].split("_")[0] for t in hauled}) < 2:
         return
 
-    def value(t: int, c: str) -> float:
-        return per_item[t]["qty"] * per_item[t]["channels"][c]
+    def value(t: int, c: str) -> float:   # with the own trip charged (sell_plan), when known
+        return per_item[t]["qty"] * per_item[t].get("charged", per_item[t]["channels"])[c]
 
     split = sum(value(t, choice[t]) for t in hauled)
     best = None
@@ -204,18 +204,37 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
     return {k: v for k, v in out.items() if v > 0}
 
 
+def sell_channels(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
+                  local: bool = True, origin: Optional[str] = None,
+                  history: Optional[History] = None) -> Dict[int, Dict[str, float]]:
+    """channel_values for every product (P1 and up): what the planner can sell each one for, per channel."""
+    routes = carrier.routes_cached()
+    return {t: channel_values(pi, s, books, t, dropoff, routes, local, origin, history=history)
+            for t in pi.items if pi.tier(t) >= 1}
+
+
 def best_values(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 local: bool = True, origin: Optional[str] = None,
-                history: Optional[History] = None) -> Dict[int, float]:
-    """What the planner should value each product at (best channel per unit)."""
-    routes = carrier.routes_cached()
-    vals = {}
-    for t in pi.items:
-        if pi.tier(t) < 1:
-            continue
-        ch = channel_values(pi, s, books, t, dropoff, routes, local, origin, history=history)
-        vals[t] = max(ch.values()) if ch else 0.0
-    return vals
+                history: Optional[History] = None,
+                channels: Optional[Dict[int, Dict[str, float]]] = None) -> Dict[int, float]:
+    """What the planner should value each product at (best channel per unit). `channels` = sell_channels,
+    when the caller already has them."""
+    if channels is None:
+        channels = sell_channels(pi, s, books, dropoff, local, origin, history)
+    return {t: max(ch.values()) if ch else 0.0 for t, ch in channels.items()}
+
+
+def haul_charge(per_m3: Dict[str, float], channel: str, volume: float) -> float:
+    """ISK per unit your own trip to the hub costs for a self-hauled channel (`per_m3` from haul.isk_per_m3);
+    0 for every other channel."""
+    if not channel.endswith("_self"):
+        return 0.0
+    return float(per_m3.get(channel.split("_", 1)[0]) or 0.0) * volume
+
+
+def charged_values(channels: Dict[str, float], per_m3: Dict[str, float], volume: float) -> Dict[str, float]:
+    """`channels` with the own trip taken off the self-hauled ones: what the planner compares channels by."""
+    return {c: v - haul_charge(per_m3, c, volume) for c, v in channels.items()}
 
 
 BUY_LABELS = {
@@ -312,9 +331,11 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
     sell order would pay best but has no evidence it sells are listed in `sell_order_fallback`.
     `trip_note=False` leaves the unpriced own-trip sentence off haul-it-yourself batches, for a page
     that says it once for everything (Operate, #370)."""
+    from . import haul
     routes = carrier.routes_cached()
     origin = origin or dropoff
     days = max(1.0, float(s.ship_every_days)) if per_day else 1.0
+    per_m3 = haul.isk_per_m3(s, dropoff)   # your own trip to the hub, as the solve charges it (#386)
     per_item = {}
     fallback = []
     for t, q in units_per_day.items():
@@ -322,7 +343,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             continue
         ch = channel_values(pi, s, books, t, dropoff, routes, local, origin, self_haul, history)
         if ch:
-            per_item[t] = {"qty": q * days, "channels": ch}
+            per_item[t] = {"qty": q * days, "channels": ch, "charged": charged_values(ch, per_m3, pi.volume(t))}
         if s.use_sell_orders and history is not None:
             unchecked = channel_values(pi, s, books, t, dropoff, routes, local, origin, self_haul)
             best = max(unchecked, key=unchecked.get) if unchecked else None
@@ -331,7 +352,9 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 fallback.append({"item": pi.name(t), "market": HUB_MARKETS[hub],
                                  "reason": sell_order_gap(books.get(t, {}), history, t, hub)})
 
-    choice = {t: max(v["channels"], key=v["channels"].get) for t, v in per_item.items()}
+    # Channels are compared with the own trip charged, so a product the solve valued at a home buyer isn't
+    # sent on a 40-jump trip for a slightly better Jita price; batch proceeds below stay what the buyer pays.
+    choice = {t: max(v["charged"], key=v["charged"].get) for t, v in per_item.items()}
     if self_haul or s.use_self_haul:
         _one_hub(choice, per_item, extra_trip_isk(s))
     for _ in range(3):  # re-check courier batches against the minimum fee
@@ -351,9 +374,9 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             courier_total = sum(per_item[t]["qty"] * per_item[t]["channels"][choice[t]] for t in members) - extra
             alt = {}
             for t in members:
-                others = {k: v for k, v in per_item[t]["channels"].items() if not k.startswith(dest_key)}
+                others = {k: v for k, v in per_item[t]["charged"].items() if not k.startswith(dest_key)}
                 alt[t] = max(others, key=others.get) if others else None
-            alt_total = sum(per_item[t]["qty"] * per_item[t]["channels"][alt[t]] for t in members if alt[t])
+            alt_total = sum(per_item[t]["qty"] * per_item[t]["charged"][alt[t]] for t in members if alt[t])
             if alt_total > courier_total:
                 for t in members:
                     if alt[t]:
@@ -393,8 +416,8 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                    if origin != dropoff and origin in carrier.courier_origins() else "")
             batch.update(note=f"Haul it to {'Jita' if c.startswith('jita') else 'Amarr'} "
                               f"yourself{via}, then sell."
-                              + (" Proceeds are before your own trip time, fuel and loss risk; "
-                                 "those costs are not priced." if trip_note else ""))
+                              + (" Proceeds are before your own trip time, fuel and loss risk; the planner "
+                                 "weighs the trip time, not fuel or loss risk." if trip_note else ""))
         elif c.startswith(("jita", "amarr")) and origin not in HUB_SYSTEMS.values():
             dest = carrier.JITA if c.startswith("jita") else carrier.AMARR
             r = carrier.route(origin, dest, routes)

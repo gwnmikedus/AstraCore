@@ -120,6 +120,21 @@ from astracore.modules.pi.planner.courier_reach import ensure as REAL_COURIER_RE
 
 
 @pytest.fixture(autouse=True)
+def offline_hub_reach(monkeypatch):
+    """The gate distance to Jita / Amarr for a self-haul trip comes from ESI's route endpoint (#389); tests never
+    reach it. They read what's cached; tests of the lookup call `REAL_HUB_REACH` with a fake ESI."""
+    from astracore.modules.pi.planner import hub_reach
+
+    async def cached_only(esi, dropoff, area=None):
+        return hub_reach.cached(dropoff)
+
+    monkeypatch.setattr(hub_reach, "ensure", cached_only)
+
+
+from astracore.modules.pi.planner.hub_reach import ensure as REAL_HUB_REACH  # noqa: E402,F401
+
+
+@pytest.fixture(autouse=True)
 def offline_universe(monkeypatch):
     """The solar-system list for the Home autocomplete is never downloaded in tests: every request fails, so
     only a list a test stores itself is used. Tests of the refresh install their own mock transport."""

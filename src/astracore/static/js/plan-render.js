@@ -217,10 +217,12 @@ function selfHaulCaveat(res) {
   const t = res.self_haul_trip;
   if (!t) return SELF_HAUL_CAVEAT;
   const hours = Math.round(t.minutes_per_week / 6) / 10;
-  return `Your own trip to the trade hub: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
+  const far = !t.hub ? '' : t.jumps == null ? ` (${t.hub}: distance not known yet, so the trip time is an estimate)`
+    : ` (${t.hub}, ${t.jumps} jumps each way)`;
+  return `Your own trip to the trade hub${far}: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
     `${t.trips > 1 ? ` (${t.trips} freighter loads)` : ''}, estimated at about ${hours} h a week of your time` +
     `${t.isk_per_day ? ` (${isk(t.isk_per_day)} ISK/day at your hour value)` : ''} and counted in the time estimate. ` +
-    'The ISK figures do not subtract it; fuel and loss risk are yours.';
+    'The planner weighs that trip when it chooses the plan, but the ISK figures do not subtract it; fuel and loss risk are yours.';
 }
 // Plans saved before #368 stored the caveat at the start of each demand row's advice.
 const LEGACY_CAVEAT = /^Unverified regional estimate:.*?are not priced\.\s*/;

@@ -198,11 +198,14 @@ def time_weights(s: "Settings") -> dict:
     """Penalty weights (ISK per day) for the extra work a plan asks: hauling, systems on the pickup round
     and factory restocks. They use the same minutes as the time estimate the guided setup shows
     (planner/compare.py), valued at what an hour of the pilot's time is worth, so the planner and the
-    advice weigh effort the same way. Colonies themselves aren't charged: free slots get used."""
-    from .planner import compare
+    advice weigh effort the same way. Colonies themselves aren't charged: free slots get used.
+    `self_haul_isk_per_m3` (per hub key) is your own trip to Jita / Amarr from the drop-off `s.hub_system`
+    (planner/haul.py, #386): charged on self-hauled products and inputs, never below a floor hour value."""
+    from .planner import compare, haul
     per_min = hour_value(s) / 60
     return {
         "isk_per_m3": per_min * compare.MIN_PER_60K_M3 / 60000,
         "isk_per_system": per_min * compare.MIN_PER_SYSTEM_VISIT / max(1.0, float(s.ship_every_days)),
         "isk_per_factory": per_min * compare.MIN_PER_RESTOCK / max(1.0, float(s.cycle_days)),
+        "self_haul_isk_per_m3": haul.isk_per_m3(s, s.hub_system) if s.use_self_haul else {},
     }

@@ -33,7 +33,7 @@ from ..static_data import dalshooth, carrier
 from ..static_data.pi_rules import HIGH_TECH_PLANETS, PLANET_TYPES
 from ..static_data.sde_loader import PIData
 from . import economics as eco
-from . import notices, operate, routing, setups, skills, upkeep
+from . import notices, operate, routing, selling, setups, skills, upkeep
 
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
@@ -119,7 +119,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
            n_chars: int, total_slots: int, max_slots: int, slots_by_ccu: Dict[int, int],
            prices: Dict[int, float],
            templates: List[dict], overrides: dict, head_yield: float, characters: List[dict],
-           buy: BuyCosts, buy_cap: BuyCaps):
+           buy: BuyCosts, buy_cap: BuyCaps, sell_channels: Optional[Dict[int, Dict[str, float]]] = None):
     dist = area_mod.jumps_from(area, hub_id)
     scope = {sid: sys for sid, sys in systems.items() if dist.get(sid, 999) <= s.max_jumps}
     black = {b.lower() for b in s.product_blacklist}
@@ -225,9 +225,21 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     spend = pulp.lpSum(buy[t][ch] * v for (t, ch), v in via.items())
     if bought and s.input_budget_isk > 0:
         prob += spend * capital_days(s) <= float(s.input_budget_isk)
+    # Your own trip to Jita / Amarr (#386): ISK per m³ hauled yourself, on bought inputs you bring back and
+    # on products whose best channel is a trip of your own (what that trip gives up against the next-best
+    # channel). Only the objective pays it: income and spending shown on the plan stay market prices.
+    per_m3 = w.get("self_haul_isk_per_m3") or {}
+
+    def trip_cut(t: int) -> float:
+        ch = (sell_channels or {}).get(t)
+        if not per_m3 or not ch:
+            return 0.0
+        return max(0.0, max(ch.values()) - max(selling.charged_values(ch, per_m3, pi.volume(t)).values()))
+
+    hauled_in = pulp.lpSum(selling.haul_charge(per_m3, ch, pi.volume(t)) * v for (t, ch), v in via.items())
     keep = 1.0  # values are already net of taxes, courier and buyback cuts
-    prob += (pulp.lpSum(prices.get(t, 0.0) * keep * v for t, v in sold.items())
-             - spend - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)
+    prob += (pulp.lpSum((prices.get(t, 0.0) - trip_cut(t)) * keep * v for t, v in sold.items())
+             - spend - hauled_in - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)
              - w["isk_per_system"] * pulp.lpSum(y.values())
              - w["isk_per_factory"] * pulp.lpSum(fac)
              - 1.0 * pulp.lpSum(n.values()))  # tie-breaker: never place a colony that adds nothing
@@ -560,10 +572,12 @@ def add_feeds(pi: PIData, colonies: List[dict], links: List[tuple], prices: Dict
 def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characters: List[dict],
          prices: Dict[int, float], templates: List[dict], overrides: Optional[dict] = None,
          head_yield: Optional[float] = None, buy: Optional[BuyCosts] = None,
-         buy_cap: Optional[BuyCaps] = None) -> dict:
+         buy_cap: Optional[BuyCaps] = None, sell_channels: Optional[Dict[int, Dict[str, float]]] = None) -> dict:
     """`prices` = net ISK per unit sold at the drop-off; `buy` = ISK per unit for an input bought and
     delivered there, per channel (selling.buy_costs; empty or None = own production only); `buy_cap` =
-    units/day each market can supply (demand.buy_limits; a market not listed has no limit)."""
+    units/day each market can supply (demand.buy_limits; a market not listed has no limit);
+    `sell_channels` = what each product sells for per channel (selling.sell_channels), so a self-haul trip
+    can be charged (none = the trip to the hub isn't charged on products)."""
     t0 = time.time()
     overrides = overrides or {}
     head_yield = head_yield or s.head_yield_per_hour
@@ -589,7 +603,8 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         slots_by_ccu[int(c["ccu_level"])] += int(c["slots"])
     instances, planets, scope, sources, err = _solve(pi, s, systems, hub["system_id"], area, len(eligible),
                                                   total_slots, max_slots, slots_by_ccu, prices, templates,
-                                                  overrides, head_yield, eligible, buy or {}, buy_cap or {})
+                                                  overrides, head_yield, eligible, buy or {}, buy_cap or {},
+                                                  sell_channels)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
     pool = {t: sum(chs.values()) for t, chs in sources.items()}
@@ -858,13 +873,14 @@ ALTERNATIVES = [
 def alternatives(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characters: List[dict],
                  prices: Dict[int, float], templates: List[dict], overrides: Optional[dict] = None,
                  head_yield: Optional[float] = None, buy: Optional[BuyCosts] = None,
-                 buy_cap: Optional[BuyCaps] = None) -> List[dict]:
+                 buy_cap: Optional[BuyCaps] = None, sell_channels: Optional[dict] = None) -> List[dict]:
     """The same settings planned for each goal, each at its default value of the pilot's time."""
     out = []
     for code, name, effort in ALTERNATIVES:
         ss = copy.deepcopy(s)
         ss.effort, ss.hour_isk = effort, -1.0   # same time limit as the live plan, so the cards match it
-        res = plan(pi, ss, area, systems, characters, prices, templates, overrides, head_yield, buy, buy_cap)
+        res = plan(pi, ss, area, systems, characters, prices, templates, overrides, head_yield, buy, buy_cap,
+                   sell_channels)
         out.append({"code": code, "name": name, "effort": effort, "error": res.get("error"),
                     "totals": res.get("totals", {}),
                     "mix": _mix(res.get("colonies", []))})
@@ -888,12 +904,14 @@ def alternatives(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], 
 def yield_sensitivity(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characters: List[dict],
                       prices: Dict[int, float], templates: List[dict], overrides: Optional[dict] = None,
                       head_yield: Optional[float] = None, buy: Optional[BuyCosts] = None,
-                      buy_cap: Optional[BuyCaps] = None, factors=(0.5, 2.0)) -> List[dict]:
+                      buy_cap: Optional[BuyCaps] = None, factors=(0.5, 2.0),
+                      sell_channels: Optional[dict] = None) -> List[dict]:
     """The same settings re-planned at other P0 yields: shows how much the estimate matters."""
     base = head_yield or s.head_yield_per_hour
     out = []
     for f in factors:
-        res = plan(pi, s, area, systems, characters, prices, templates, overrides, base * f, buy, buy_cap)
+        res = plan(pi, s, area, systems, characters, prices, templates, overrides, base * f, buy, buy_cap,
+                   sell_channels=sell_channels)
         out.append({"factor": f, "head_yield": round(base * f), "error": res.get("error"),
                     "isk_per_day": res.get("totals", {}).get("isk_per_day"),
                     "mix": _mix(res.get("colonies", []))})

@@ -24,6 +24,7 @@ from .intel import space as space_mod
 from .module import PI_REQUIRED
 from .planner import areas, checklist, compare, demand, haul, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
 from .planner import courier_reach as courier_reach_mod
+from .planner import hub_reach
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
 from .static_data import dalshooth, sde_loader, carrier
@@ -340,6 +341,19 @@ async def courier_reach(dropoff: str, area: Optional[dict]) -> None:
         pass   # ESI not answering only means no courier yet: the next plan asks again
 
 
+async def hub_distance(dropoff: str, area: Optional[dict]) -> None:
+    """Look up the gate distance from the drop-off to Jita and Amarr once (hub_reach.ensure), so a self-haul
+    trip is timed and charged by the real route (#389, #386). Never fails a page: without ESI the trip stays
+    a labelled estimate until the next try."""
+    if not dropoff or all(v is not None for v in hub_reach.cached(dropoff).values()):
+        return
+    try:
+        async with ESIClient() as esi:
+            await hub_reach.ensure(esi, dropoff, area)
+    except esi_errors.ESIError:
+        pass
+
+
 async def planning_context(profile_id: int, s: Optional[Settings] = None, persist_default: bool = True) -> dict:
     """Everything a plan needs. `s` = settings to plan with (default: the profile's saved ones)."""
     s = s or store.load_settings(profile_id)
@@ -368,6 +382,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     dropoff = hub["name"] if hub else ""
     local = selling.in_home(dropoff, area)
     await courier_reach(dropoff, area)
+    await hub_distance(dropoff, area)
     origin, origin_jumps = selling.courier_origin(dropoff, area)
     seller = skills_mod.best_seller(chars)
     sell_s = skills_mod.apply(s, seller)   # taxes of the character who sells
@@ -378,13 +393,14 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
         solve_s.cross_character = True
     hist = prices.history_cached()
     # sell orders are only valued where recent trades show they sell (no history yet: instant-sale prices)
-    values = selling.best_values(pi, sell_s, books, dropoff, local, origin, hist["markets"])
+    sell_channels = selling.sell_channels(pi, sell_s, books, dropoff, local, origin, hist["markets"])
+    values = selling.best_values(pi, sell_s, books, dropoff, channels=sell_channels)
     buy = selling.buy_costs(pi, sell_s, books, dropoff, local, origin)
     buy_cap = demand.buy_limits(pi, sell_s, books, hist["markets"], local, optimizer.capital_days(s)) if buy else {}
     return dict(profile_id=profile_id, s=sell_s, solve_s=solve_s, chars=chars, pi=pi, tpl=tpl, area=area,
                 systems=systems, books=books, books_at=prices.cached().get("at"),
                 books_refreshing=market_refreshing(), history=hist["markets"],
-                history_at=hist["at"], values=values, buy=buy, buy_cap=buy_cap, dropoff=dropoff, local=local, overrides=overrides,
+                history_at=hist["at"], values=values, sell_channels=sell_channels, buy=buy, buy_cap=buy_cap, dropoff=dropoff, local=local, overrides=overrides,
                 manual_overrides=manual, origin=origin, origin_jumps=origin_jumps, seller=seller,
                 measured=measured, head_yield=head_yield, calibrated=cal, outage=outage, teamwork_auto=teamwork_auto)
 
@@ -562,8 +578,9 @@ def _area_context(ctx, candidate):
     out["solve_s"].solver_time_limit = min(optimizer.SOLVER_SAFETY_SECONDS, s.solver_time_limit)
     out["local"] = selling.in_home(s.hub_system, ctx["area"])
     out["origin"], out["origin_jumps"] = selling.courier_origin(s.hub_system, ctx["area"])
-    out["values"] = selling.best_values(ctx["pi"], s, ctx["books"], s.hub_system, out["local"],
-                                       out["origin"], ctx["history"])
+    out["sell_channels"] = selling.sell_channels(ctx["pi"], s, ctx["books"], s.hub_system, out["local"],
+                                                 out["origin"], ctx["history"])
+    out["values"] = selling.best_values(ctx["pi"], s, ctx["books"], s.hub_system, channels=out["sell_channels"])
     out["buy"] = selling.buy_costs(ctx["pi"], s, ctx["books"], s.hub_system, out["local"], out["origin"])
     out["buy_cap"] = demand.buy_limits(ctx["pi"], s, ctx["books"], ctx["history"], out["local"],
                                        optimizer.capital_days(s)) if out["buy"] else {}
@@ -641,7 +658,8 @@ def _run_plan(ctx) -> dict:
 
     def solve_with(values):
         r = optimizer.plan(ctx["pi"], s, ctx["area"], ctx["systems"], ctx["chars"], values,
-                           ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"))
+                           ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"),
+                           ctx.get("sell_channels"))
         if "error" not in r:
             _sell_side(ctx, r)
             _buy_side(ctx, r)
@@ -698,8 +716,8 @@ def _run_plan(ctx) -> dict:
                                                  steps=("buy", "sell"), level="warn"))
     if res.get("self_haul"):
         estimate = (f" Your own trips are estimated at about {trip['minutes_per_week']:g} minutes a week "
-                    f"({trip['trips']} round trip{'s' if trip['trips'] != 1 else ''} of about {trip['minutes_per_trip']} "
-                    f"minutes per batch), included in the time estimate." if trip else "")
+                    f"({notices.plural(trip['trips'], 'round trip')} per batch; {haul.trip_text(trip)}), included "
+                    f"in the time estimate and charged when the plan is chosen." if trip else "")
         res["warnings"].append(notices.note(
             "self_haul", "You haul to the trade hub yourself. Income includes sales tax, but excludes the "
             "fuel and loss risk of that journey." + estimate,

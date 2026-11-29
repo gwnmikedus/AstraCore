@@ -43,8 +43,10 @@ async def _tile(profile):
 
 
 def _character_removed(profile_id: int, character_id: int) -> None:
+    from .static_data.destinations import forget_character
     from .store import strip_character
     strip_character(profile_id, character_id)
+    forget_character(character_id)
 
 
 def _reset(profile_id: int) -> None:

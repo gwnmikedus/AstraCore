@@ -133,6 +133,11 @@ def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool
                                    "Instant sales; no extractor yield assumption"]}
 
 
+def _courier(channel: str) -> bool:
+    from .selling import courier_channel   # late import: selling's helpers import this module's callers
+    return courier_channel(channel)
+
+
 def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
     """Share of the shipped income from sell orders and from couriers, and the held share of all
     product value. `None` where the batches carry no values (old saved plans)."""
@@ -149,7 +154,7 @@ def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
 
     held_value = sum(float(b.get("jita_value") or 0) for b in held)
     return {"sell": part(lambda c: c.endswith("_sell")),
-            "courier": part(lambda c: c.startswith(("jita", "amarr"))),
+            "courier": part(lambda c: c.startswith(("jita", "amarr")) or _courier(c)),
             "held": held_value / (total + held_value) if held_value else None}
 
 
@@ -168,8 +173,8 @@ def stage_jumps(res: dict) -> int:
     origin, dropoff = selling.get("origin"), selling.get("dropoff")
     if not origin or origin == dropoff:
         return 0
-    sold = any((b.get("channel") or "").startswith(("jita", "amarr")) and not b["channel"].endswith("_self")
-               and not b.get("hold") for b in selling.get("batches") or [])
+    sold = any(_courier(b.get("channel") or "") and not b.get("hold")
+               for b in selling.get("batches") or [])
     bought = any(src.get("channel", "").startswith(("jita", "amarr")) and not src["channel"].endswith("_self")
                  for r in res.get("bought") or [] for src in r.get("sources") or [])
     return int(selling.get("origin_jumps") or 0) if sold or bought else 0
@@ -187,7 +192,7 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     y = res.get("yield")
     yield_measured = bool(y.get("calibrated")) if isinstance(y, dict) and "calibrated" in y else None
     sell_orders = any(c.endswith("_sell") for c in channels)
-    courier = any(c.startswith(("jita", "amarr")) for c in channels)
+    courier = any(c.startswith(("jita", "amarr")) or _courier(c) for c in channels)
     held = sum(1 for b in batches if b.get("hold"))
     unsellable = len(selling.get("unsellable") or [])
     shares = income_shares(batches)

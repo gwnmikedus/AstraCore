@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 from ..settings import Settings
 from astracore.esi.character import location_access, locations, unknown_location
-from ..static_data import carrier
+from ..static_data import carrier, destinations
 from ..static_data.sde_loader import PIData
 from . import selling, skills
 
@@ -128,6 +128,7 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
             if a.get("location"):
                 private_locations[(ch["name"], a["location_id"])] = a["location"]
     seller = skills.best_seller(characters) if s.taxes_from_skills else None
+    market_access = destinations.access(characters)
     out = []
     for (who, lid), stock in groups.items():
         loc = private_locations.get((who, lid)) or locs.get(lid) or unknown_location(lid)
@@ -150,7 +151,8 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
             plan = selling.sell_plan(pi, skills.for_character(s, by_name[who]), books, here,
                                      {t: q for t, q in stock.items()}, per_day=False,
                                      local=selling.in_home(here, area), origin=origin or here,
-                                     origin_jumps=jumps, self_haul=True, trip_note=False)
+                                     origin_jumps=jumps, self_haul=True, trip_note=False,
+                                     market_access=market_access)
         own = skills.character_rates(by_name[who]) if by_name[who].get("skills") else None
         market = sum(b["net"] for b in plan["batches"] if b["channel"] != "buyback" and not b.get("hold"))
         if seller and own and seller["name"] != who and own["sales_tax_pct"] > seller["sales_tax_pct"] and market > 0:

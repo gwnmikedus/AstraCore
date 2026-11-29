@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from astracore import db
-from astracore.modules.pi.static_data import buyback, sde_loader, carrier
+from astracore.modules.pi.static_data import buyback, sde_loader, carrier, destinations
 from . import public, sso
 from .client import ESIClient, ESIError
 
@@ -444,6 +444,14 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
         resolved = await resolve_locations(esi, token, [o["location_id"] for o in extra["orders"]], cid, before)
         for o in extra["orders"]:
             o["location"] = resolved[o["location_id"]]
+
+    # --- docking access at the coalition markets a courier delivers to (#272) ------------------------
+    # The structures scope answers 403 without docking access; anything else stays unknown.
+    market_ids = destinations.structure_ids()
+    if market_ids:
+        resolved = await _safe(resolve_locations(esi, token, market_ids, cid, before), None)
+        if resolved is not None:
+            destinations.record_access(cid, {sid: location_access(resolved.get(sid)) for sid in market_ids})
 
     # --- wallet: balance + ISK that came in from PI sales / buybacks -------------------------
     balance = await _safe(esi.get(f"/characters/{cid}/wallet/", token=token, owner=cid), None)

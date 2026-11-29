@@ -29,14 +29,17 @@ async def project_page(request: Request):
 @router.get("/couriers", response_class=HTMLResponse)
 async def couriers_page(request: Request):
     from astracore.modules.pi import store as pi_store
-    from astracore.modules.pi.static_data import buyback, carrier
+    from astracore.modules.pi.static_data import buyback, carrier, destinations
     # Routes a calculator quoted for pilots' drop-offs would show where pilots live: only recorded routes here.
     couriers = [{"p": p, "routes": [{**r, "price": carrier.price_text(r)} for r in carrier.provider_routes(p, quotes=False)],
                  "info": carrier.provider_info(p)}
                 for p in sorted(carrier.PROVIDERS, key=lambda p: not p.active)]
+    user = _user(request)
+    chars = db.list_characters(user["id"], enabled_only=True) if user else None
     return render(request, "couriers.html", page="couriers", page_title="Couriers",
                   s=pi_store.admin_settings(), couriers=couriers,
-                  buybacks=sorted(buyback.BUILT_IN, key=lambda b: not b.active))
+                  buybacks=sorted(buyback.BUILT_IN, key=lambda b: not b.active),
+                  coalition=destinations.overview(chars), coalition_unpriced=destinations.unresolved(destinations.shared_routes()))
 
 
 @router.get("/voc-hauling")

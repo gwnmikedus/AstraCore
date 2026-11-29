@@ -444,6 +444,17 @@ def courier(res: dict, settings: Any, routes: Optional[list] = None) -> Optional
             legs.append({"direction": direction, "hub": name, "from": pickup if direction == "out" else name,
                          "to": name if direction == "out" else pickup, "m3": round(m3),
                          "max_m3": round(float(r["max_m3"])), "contracts": max(1, math.ceil(m3 / float(r["max_m3"])))})
+    # products couriered to a coalition market (static_data/destinations.py, #272): one leg out per market
+    coalition: dict = {}
+    for b in sp.get("batches") or []:
+        contract = b.get("contract") or {}
+        if not b.get("hold") and contract.get("type") == "Courier" and b.get("market"):
+            coalition[contract.get("to")] = coalition.get(contract.get("to"), 0.0) + float(b.get("m3") or 0)
+    for dest, m3 in coalition.items():
+        r = carrier.route(pickup, dest, routes) if m3 > 0 and pickup and dest else None
+        if r and r.get("max_m3"):
+            legs.append({"direction": "out", "hub": dest, "from": pickup, "to": dest, "m3": round(m3),
+                         "max_m3": round(float(r["max_m3"])), "contracts": max(1, math.ceil(m3 / float(r["max_m3"])))})
     if not legs:
         return None
     fullest = max(legs, key=lambda leg: leg["m3"] / leg["max_m3"])

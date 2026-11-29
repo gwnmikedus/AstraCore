@@ -56,7 +56,7 @@ PRICE_REFRESH_EVERY = 600
 
 LIVE_FIELDS = {"effort", "max_tier", "max_systems", "max_jumps", "cycle_days", "per_planet",
                "cross_character", "cross_character_set", "hub_system", "product_blacklist", "use_buyback", "use_jita",
-               "use_amarr", "use_local", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
+               "use_amarr", "use_local", "use_coalition", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
                "self_haul_ship", "self_haul_anyway", "self_haul_anyway_fuel",
                "buy_inputs", "input_budget_isk",
                "answered", "selected_constellations", "extra_area", "auto_area", "home_system"}

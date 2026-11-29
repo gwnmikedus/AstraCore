@@ -1,7 +1,9 @@
 """Order-book prices for PI items at every place you could sell them (and command centers,
 where you could buy them): Jita 4-4, Amarr VIII and the home market (the home regions together, see
 static_data/markets.py), best buy and best sell for each,
-plus the visible buy/sell depth (price levels) and each region's recent daily trade history."""
+plus the visible buy/sell depth (price levels) and each region's recent daily trade history.
+Coalition markets a courier delivers to (static_data/destinations.py) get their visible buyers only:
+`<key>_buy` and `<key>_buy_depth`, from the ranged buy orders public ESI shows for player structures."""
 from __future__ import annotations
 
 import time
@@ -11,7 +13,7 @@ from typing import Dict, List, Optional, Tuple
 from astracore import db
 from astracore.esi import public
 from astracore.esi.client import ESIClient, ESIError, ESIUnavailable
-from ..static_data import carrier, markets as home
+from ..static_data import carrier, destinations, markets as home
 from ..static_data.pi_rules import COMMAND_CENTER_TYPES
 from ..static_data.sde_loader import PIData
 
@@ -80,10 +82,63 @@ async def refresh(esi: ESIClient, pi: PIData) -> Dict[int, dict]:
     if failed == len(items) * len(places):
         # ESI didn't answer at all: keep the last books (still stale, so the next plan tries again)
         return previous["books"]
+    failed += await coalition_books(esi, items, books, previous["books"])
     await name_locations(esi, [b.get("home_sell_at") for b in books.values()])
     db.kv_set(BOOKS_KEY, {"at": time.time(), "failed": failed, "home": home.home_region_ids(),
                           "books": {str(k): v for k, v in books.items()}})
     return books
+
+
+def fills_at(order: dict, system_id: int) -> bool:
+    """Whether a product delivered to `system_id` can be sold into this buy order: it sits in that system
+    with any range beyond its own station, or it covers the whole region. Orders with a range in jumps
+    from another system are left out (no jump distances here): the visible demand is a lower bound."""
+    rng = str(order.get("range") or "")
+    if rng == "region":
+        return True
+    return order.get("system_id") == system_id and rng != "station"
+
+
+def market_structure(rows: List[dict], system_id: int) -> Optional[dict]:
+    """The location in `system_id` holding the most visible buy orders: the coalition market structure."""
+    counts: Dict[int, int] = {}
+    for o in rows:
+        if o.get("system_id") == system_id and o.get("location_id"):
+            counts[o["location_id"]] = counts.get(o["location_id"], 0) + 1
+    if not counts:
+        return None
+    lid = max(counts, key=counts.get)
+    return {"structure_id": lid, "orders": counts[lid]}
+
+
+async def coalition_books(esi: ESIClient, items: List[int], books: Dict[int, dict],
+                          previous: Dict[int, dict]) -> int:
+    """Visible buyers at every coalition market (in place): one paged request per region for all its buy
+    orders. A region ESI didn't answer keeps its last books; returns how many markets failed."""
+    shared = destinations.shared_routes()   # built-in couriers only, never one pilot's own rates
+    await destinations.resolve(esi, shared)
+    wanted = set(items)
+    failed, found = 0, {}
+    for m in destinations.coalition_markets(shared):
+        rows = await public.region_buy_orders(esi, m.region_id)
+        if rows is None:
+            failed += 1
+            for t in items:
+                old = previous.get(t) or {}
+                books[t].update({k: v for k, v in old.items() if k.startswith(f"{m.key}_")})
+            continue
+        found[m.key] = {**(market_structure(rows, m.system_id) or {"structure_id": None, "orders": 0}),
+                        "system": m.system, "at": time.time()}
+        by_type: Dict[int, List[dict]] = {t: [] for t in items}
+        for o in rows:
+            if o.get("type_id") in wanted and o.get("is_buy_order", True) and fills_at(o, m.system_id):
+                by_type[o["type_id"]].append(o)
+        for t, buys in by_type.items():
+            books[t][f"{m.key}_buy"] = max(o["price"] for o in buys) if buys else 0.0
+            books[t][f"{m.key}_buy_depth"] = depth(buys, best_first=max)
+    if found:
+        destinations.record_structures(found)
+    return failed
 
 
 def cheapest_at(sells: List[dict]) -> Optional[dict]:
@@ -158,6 +213,8 @@ async def refresh_history(esi: ESIClient, pi: PIData) -> Dict[str, Dict[int, dic
     previous = history_cached()["markets"]
     out: Dict[str, Dict[int, dict]] = {}
     regions = {m: [rid for rid, _ in places] for m, places in markets().items()}
+    # coalition markets: their region's trades (a staging system's structure is most of its region's market)
+    regions.update({m.key: [m.region_id] for m in destinations.coalition_markets(destinations.shared_routes())})
     failed = 0
     for market, region_ids in regions.items():
         rows: List[Optional[list]] = [[] for _ in items]

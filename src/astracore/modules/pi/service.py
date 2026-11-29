@@ -27,7 +27,7 @@ from .planner import courier_reach as courier_reach_mod
 from .planner import hub_reach
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
-from .static_data import dalshooth, jump_map, sde_loader, carrier
+from .static_data import dalshooth, jump_map, sde_loader, carrier, destinations
 
 log = logging.getLogger("astracore")
 REQUIRED_SCOPES = set(PI_REQUIRED.scopes)
@@ -486,7 +486,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
             store.save_settings(profile_id, saved)
     systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area or s.home_system else
                space_mod.selected_systems(area, s.selected_constellations)) if area else {}
-    books = await market_data(pi, outage)
+    market_access = destinations.access(chars)   # coalition markets: docking access per character (#272)
+    books = destinations.without_denied(await market_data(pi, outage), market_access)
     cal = calibrated_yield(chars, area) if s.auto_calibrate else None
     head_yield = cal or s.head_yield_per_hour
     # planet richness: your manual overrides win, then what your own extractors measured
@@ -521,7 +522,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
                 books_refreshing=market_refreshing(), history=hist["markets"],
                 history_at=hist["at"], values=values, sell_channels=sell_channels, buy=buy, buy_cap=buy_cap, dropoff=dropoff, local=local, overrides=overrides,
                 manual_overrides=manual, origin=origin, origin_jumps=origin_jumps, seller=seller,
-                measured=measured, head_yield=head_yield, calibrated=cal, outage=outage, teamwork_auto=teamwork_auto)
+                measured=measured, head_yield=head_yield, calibrated=cal, outage=outage, teamwork_auto=teamwork_auto,
+                market_access=market_access)
 
 
 def outage_banner(ctx: dict) -> Optional[dict]:
@@ -538,11 +540,13 @@ def _sell_side(ctx, res: dict) -> None:
     history = ctx.get("history")
     res["selling"] = selling.sell_plan(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"], units,
                                        local=ctx["local"], origin=ctx["origin"],
-                                       origin_jumps=ctx["origin_jumps"], history=history)
+                                       origin_jumps=ctx["origin_jumps"], history=history,
+                                       market_access=ctx.get("market_access"))
     res["channels"] = selling.compare_table(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"],
                                             list(units), ctx["local"], ctx["origin"], history)
     available = {k for row in res["channels"] for k in row["channels"]}
-    res["channel_labels"] = {k: selling.LABELS[k] for k in selling.PLANNER_CHANNELS if k in available}
+    res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
+    res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
     res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])
     res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
@@ -880,11 +884,12 @@ def _run_plan(ctx) -> dict:
 
 def data_stamp(profile_id: int) -> tuple:
     """Changes whenever anything a plan depends on changes (characters, overrides, prices, admin values)."""
-    chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"])
-                  for c in db.list_characters(profile_id))
+    rows = db.list_characters(profile_id)
+    chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"]) for c in rows)
     return (profile_id, chars, store.plan_generation(profile_id), tuple(sorted(store.planet_overrides(profile_id).items())),
             prices.cached().get("at"), prices.history_cached().get("at"), carrier.routes_info().get("at"),
-            tuple(sorted(store.admin_defaults().items())), sde_loader.stamp())
+            tuple(sorted(store.admin_defaults().items())), sde_loader.stamp(),
+            tuple(sorted(destinations.access(rows).items())))   # coalition-market docking access (#272)
 
 
 def plan_key(profile_id: int, s: Settings) -> str:
@@ -1042,6 +1047,7 @@ def operate_overview(pi, s: Settings, books: Dict[int, dict], chars: List[dict],
     Next up list from it. Operate and Home both use this with the same area, so Home's top three are
     Operate's top three. `s` = the profile's saved settings (see operate_settings)."""
     s = operate_settings(s, chars, active)
+    books = destinations.without_denied(books, destinations.access(chars))   # coalition markets nobody can dock at
     plan_result = active["result"] if active else None
     stock = operate.hangar_stock(pi, s, books, chars, area)
     consolidated = operate.consolidate(stock, area)

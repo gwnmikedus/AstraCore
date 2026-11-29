@@ -66,6 +66,7 @@ class Settings:
     use_jita: bool = True            # courier to Jita
     use_amarr: bool = True           # courier to Amarr
     use_local: bool = True           # home-market buy orders
+    use_coalition: bool = True       # courier to coalition markets (static_data/destinations.py) when couriering
     use_self_haul: bool = False      # own trips to trade hubs; the trip is charged in the solve (planner/haul.py)
     self_haul_ship: str = "gate"     # "gate" = a freighter through gates, else the jump freighter's hull (#427)
     self_haul_anyway: bool = False   # you fly to the hub anyway: the trip's time isn't charged, the cargo must fit

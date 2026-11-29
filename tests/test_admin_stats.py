@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from itertools import count
+import time
 
 import pytest
 
@@ -75,12 +76,17 @@ def test_statistics_count_pilots_activity_plans_and_alliances_without_admins(mon
     assert [(w["pilots"], w["plans"]) for w in s["planning"]] == [(1, 2), (2, 3)]
     alliances = {x["name"]: x["pilots"] for x in s["alliances"]}
     assert alliances.get("Stat Alliance One") == 2 and alliances.get("Stat Alliance Two") == 1
-    assert max(m["share"] for m in s["months"]) == 1
+    assert max(m["share"] for m in s["months"]) == 1 and months["Mar ’31"]["name"] == "March 2031"
+    assert months["Mar ’31"]["change"] == 0 and months["Feb ’31"]["change"] == 0 and s["months"][0]["change"] is None
+    assert [m["show_year"] for m in s["months"]] == [True, False, False, True, False, False]   # Oct ’30 … Mar ’31
 
 
-def test_admin_page_shows_statistics(browser, eve):
+def test_admin_page_shows_statistics(browser, eve, cleanup):
+    with db.session() as conn:
+        pilot(conn, time.time())                     # this month has a bar, so the chart (not its empty state) shows
     c = browser()
     sso_login(c, eve, next(iter(config.ADMIN_CHARACTER_IDS)), "Boss")
     html = c.get("/admin").text
     assert 'id="statistics"' in html and "New pilots per month" in html and "admin profiles left out" in html
-    assert 'role="img"' in html and "<title>" in html and 'style="' not in html.split('id="statistics"')[1].split("</article>")[0]
+    panel = html.split('id="statistics"')[1].split("</article>")[0]
+    assert 'role="tooltip"' in panel and 'tabindex="0"' in panel and 'style="' not in panel   # the CSP forbids inline styles

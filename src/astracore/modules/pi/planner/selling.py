@@ -125,8 +125,8 @@ def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], i
     when it isn't there, by real gate distance up to courier_reach.MAX_STAGE_JUMPS (looked up beforehand
     by `courier_reach.ensure`). (None, 0) if none is known."""
     from . import courier_reach
-    if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values():
-        return dropoff, 0
+    if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values() or carrier.quoted_from(dropoff):
+        return dropoff, 0   # a fixed pickup, a trade hub, or a courier that picks up here itself (#429)
     best = None
     if area:
         from ..intel import area as area_mod
@@ -366,7 +366,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 continue
             m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
             coll = sum(per_item[t]["qty"] * books.get(t, {}).get("jita_buy", 0.0) for t in members)
-            fee = carrier.courier_fee(r, m3, coll)
+            fee = carrier.shipment_fee(r, m3, coll)
             variable = carrier.courier_variable(r, m3, coll)
             extra = fee - variable  # minimum-fee top-up spread over the batch
             if extra <= 0:
@@ -421,7 +421,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
         elif c.startswith(("jita", "amarr")) and origin not in HUB_SYSTEMS.values():
             dest = carrier.JITA if c.startswith("jita") else carrier.AMARR
             r = carrier.route(origin, dest, routes)
-            fee = carrier.courier_fee(r, m3, jita_value)
+            fee = carrier.shipment_fee(r, m3, jita_value)
             variable = carrier.courier_variable(r, m3, jita_value)
             net -= max(0.0, fee - variable)
             batch.update(contract={
@@ -429,7 +429,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 "courier": carrier.route_provider(r).name if carrier.route_provider(r) else "",
                 "from": origin, "to": dest, "reward": round(fee), "collateral": round(jita_value),
                 "volume": round(m3, 1), "expiration": "7 days", "completion": "3 days",
-                "contracts_needed": max(1, int(-(-m3 // r["max_m3"]))),
+                "contracts_needed": carrier.contracts_needed(r, m3, jita_value),
             })
             if origin != dropoff:
                 batch["contract"]["move_first"] = (f"{carrier.route_provider(r).name if carrier.route_provider(r) else 'The courier'} doesn't pick up in {dropoff}: move it to {origin} first "

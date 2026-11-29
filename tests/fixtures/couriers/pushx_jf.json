@@ -1,0 +1,6 @@
+{"CitadelFee":0,"Collateral":1000000000,"ContainerPolicy":"Containers NOT ALLOWED.","CynoDistanceLy":30.1,
+ "CynoJumpRangeLy":10,"DaysToAccept":"7 days (3 days for Rush Service)","DaysToComplete":"3 days (3 days for Rush Service)",
+ "EndSystemName":"Jita","GeneralError":null,"HighsecSystems":1,"IsCyno":true,"IssueToCorp":"Push Industries","LowsecCynos":2,
+ "LowsecSystems":2,"NullsecCynos":1,"NullsecSystems":1,"PriceDate":"\/Date(1795974801054)\/","PriceError":null,
+ "PriceNormal":500000000,"PriceRush":700000000,"RouteInfo":"1 Highsec, 2 Lowsec, 1 Nullsec, 3 Cynos","RouteType":"Nullsec",
+ "RushFee":200000000,"SecurityType":"Nullsec","ServiceType":"Nullsec (JF-Large)","StartSystemName":"Fictional Null","Volume":10000}

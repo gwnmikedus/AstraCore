@@ -90,7 +90,7 @@ def courier_cost(h: dict, m3: float, collateral: float) -> Tuple[float, int]:
     if m3 <= 0 and collateral <= 0:
         return 0.0, 0
     r = h["route"]
-    n = max(1, math.ceil(m3 / r["max_m3"])) if r.get("max_m3") else 1
+    n = carrier.contracts_needed(r, m3, collateral)
     return n * carrier.courier_fee(r, m3 / n, collateral / n), n
 
 

@@ -147,3 +147,18 @@ def offline_universe(monkeypatch):
 
     monkeypatch.setattr(universe, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(unreachable)))
     monkeypatch.setattr(universe, "_memo", None)
+
+
+@pytest.fixture(autouse=True)
+def offline_courier_quotes(monkeypatch):
+    """Public couriers quote routes in their own calculators (#429); tests never ask them. Tests of the lookup
+    call `REAL_REFRESH_QUOTES` with a mock transport and saved synthetic answers (tests/fixtures/couriers)."""
+    from astracore.modules.pi.static_data import carrier
+
+    async def nothing(origins):
+        return 0
+
+    monkeypatch.setattr(carrier, "refresh_quotes", nothing)
+
+
+from astracore.modules.pi.static_data.carrier import refresh_quotes as REAL_REFRESH_QUOTES  # noqa: E402,F401

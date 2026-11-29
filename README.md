@@ -77,8 +77,9 @@ Never commit them (`.env*` is gitignored) and keep them `chmod 600`. Keys (see `
 | `EVE_CLIENT_ID`, `EVE_CLIENT_SECRET`, `EVE_CALLBACK_URL` | from developers.eveonline.com (one application per mode) |
 | `ASTRACORE_TOKEN_KEY` | Fernet key that encrypts EVE tokens. **Back it up**: lose it and everyone has to log in again. Generated (with a loud warning) in local mode if missing. To rotate it, list `new,old`: the first key encrypts, a restart re-encrypts every stored login with it, then drop the old key. |
 | `ASTRACORE_SESSION_SECRET` | keys the stored session ids and signed messages |
-| `ASTRACORE_ADMIN_CHARACTER_IDS` | characters whose profile is the admin (admin page, buyback %, invite list) |
+| `ASTRACORE_ADMIN_CHARACTER_IDS` | characters whose profile is the admin (admin page, invite list) |
 | `ASTRACORE_COURIERS` | courier providers to plan with, e.g. `humpback,voc` (empty = provider defaults; see Selling) |
+| `ASTRACORE_BUYBACKS` | built-in buybacks to offer, e.g. `voc` (empty = each buyback's default; a pilot's own buyback is always offered) |
 | `ASTRACORE_HOME_REGIONS` | regions whose market counts as the home (local) market, e.g. `Paragon Soul,Esoteria` (the default); `Name:region_id` for others |
 | `ASTRACORE_ALLOWED_CHARACTERS` / `_CORPS` / `_ALLIANCES` | invite list (production); more can be added on `/admin` without a restart |
 | `ASTRACORE_SOLVE_CONCURRENCY` | plans solved at the same time (default: half the CPU cores, at least 2 and at most 4) |
@@ -180,13 +181,16 @@ Command Center Upgrades (nullsec miners CCU 4, lowsec miners 5, factories 2–3)
 ### Selling: couriers
 
 - Courier providers live in `modules/pi/static_data/carrier.py` (`PROVIDERS`): name, corporation, site, an optional
-  live tariff source with its parser, fallback routes, an optional buyback and whether it's active by default.
+  live tariff source with its parser, fallback routes and whether it's active by default.
   Plans use every active provider and, per route, the cheapest. Contracts of every known provider count on Operate.
 - **Humpback Whale Logistic** (Dracarys.) is active: routes read at most daily from the Dracarys courier calculator,
   Jita daily, Amarr weekly, 5M minimum. Courier fee = max(min fee, m³ × rate + collateral × col%). No buyback.
 - **VOC Hauling** stopped in November 2026 and is inactive. Switch providers without a code change with
   `ASTRACORE_COURIERS=humpback,voc` (comma-separated ids; empty = each provider's default).
-- A buyback is only offered when an active provider runs one; its % is instance-wide (`/admin`).
+- **Buybacks** are their own list (`modules/pi/static_data/buyback.py`, #430): built-in public buybacks (VOC's, inactive;
+  `ASTRACORE_BUYBACKS=voc`) and the alliance or corp buyback a pilot enters for their profile at the Selling step or in
+  Plan assumptions (name, station or system, % of Jita buy for P1 and P2–P4, refused tiers, contract-to, link). Its terms
+  are live like taxes, so saved plans and Operate use today's buyback. The trip to a buyback in another system isn't priced.
 - The **home market** is the region-wide order books of the home regions (`static_data/markets.py`, `ASTRACORE_HOME_REGIONS`, default Paragon Soul + Esoteria). A drop-off in a home region can sell into and buy from it without a courier; when the alliance moves, change the setting.
 - Batches whose courier fee would be eaten by the minimum fee fall back to another channel or are marked "hold".
 - `/couriers` lists every provider and the tariff in use. Add a provider only with its consent and credit it

@@ -8,7 +8,8 @@ import httpx
 from astracore import config, db
 from astracore.modules.pi import service, store
 from astracore.modules.pi.planner import operate, selling
-from astracore.modules.pi.static_data import carrier
+from astracore.modules.pi.settings import Settings
+from astracore.modules.pi.static_data import buyback, carrier
 from test_core import browser, eve, me, new_id, sso_login  # noqa: F401
 
 HUMPBACK_ROWS = [
@@ -31,7 +32,8 @@ def test_defaults_plan_with_humpback_only_and_offer_no_buyback(monkeypatch):
     _clear_tariffs()
     assert [p.id for p in carrier.active_providers()] == ["humpback"]
     assert carrier.courier_origins() == ["O4T-Z5", "R-ARKN"]
-    assert not carrier.has_buyback() and carrier.buyback_site() == "" and carrier.buyback_locations() == []
+    monkeypatch.setattr(config, "BUYBACKS", [])
+    assert buyback.active_built_in() == [] and buyback.for_settings(Settings()) is None
     r = carrier.route("O4T-Z5", carrier.JITA)
     assert r["provider"] == "humpback" and r["min_fee"] == 5_000_000 and r["max_m3"] == 60_000
     assert carrier.route("7G-QIG", carrier.JITA) is None          # VOC is inactive
@@ -43,7 +45,6 @@ def test_env_list_switches_a_stopped_provider_back_on(monkeypatch):
     monkeypatch.setattr(config, "COURIERS", ["humpback", "voc"])
     _clear_tariffs()
     assert [p.id for p in carrier.active_providers()] == ["humpback", "voc"]
-    assert carrier.has_buyback() and carrier.buyback_site() == carrier.VOC.buyback_site
     assert {"O4T-Z5", "7G-QIG"} <= set(carrier.courier_origins())
     assert carrier.route("7G-QIG", carrier.JITA)["provider"] == "voc"
 
@@ -103,12 +104,14 @@ def test_reference_lists_every_provider_without_refreshing(browser, monkeypatch)
     monkeypatch.setattr(carrier, 'refresh_routes', forbidden)
     monkeypatch.setattr(carrier, 'refresh_provider', forbidden)
     monkeypatch.setattr(config, "COURIERS", [])
+    monkeypatch.setattr(config, "BUYBACKS", [])
     _clear_tariffs()
     page = browser().get('/couriers').text
     assert 'Humpback Whale Logistic' in page and 'Used in plans' in page
     assert 'VOC Hauling' in page and 'Not used: Stopped in November 2026.' in page
     assert 'Fallback values recorded on 27 November 2026' in page and 'Daily' in page and 'Weekly' in page
-    assert carrier.HUMPBACK.site in page and carrier.VOC.buyback_site in page
+    assert carrier.HUMPBACK.site in page and buyback.VOC.site in page and 'id="buybacks"' in page
+    assert 'Not offered: Stopped in November 2026.' in page and '90% of Jita buy for P2–P4, P1 refused' in page
     assert page.index('Humpback Whale Logistic') < page.index('VOC Hauling')
 
 

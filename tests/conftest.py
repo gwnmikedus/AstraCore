@@ -59,11 +59,13 @@ def isolated_market_history(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def all_courier_providers(monkeypatch):
-    """Planner tests run with every courier provider active (including VOC's Delve routes and buyback), so they
-    don't depend on which provider a deployment uses. Tests of the defaults set `config.COURIERS` themselves."""
+    """Planner tests run with every courier provider active (including VOC's Delve routes) and VOC's built-in buyback
+    offered, so they don't depend on which provider a deployment uses. Tests of the defaults set `config.COURIERS` /
+    `config.BUYBACKS` themselves."""
     from astracore import config
 
     monkeypatch.setattr(config, "COURIERS", ["humpback", "voc"])
+    monkeypatch.setattr(config, "BUYBACKS", ["voc"])
 
 
 @pytest.fixture(autouse=True)

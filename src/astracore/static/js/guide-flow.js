@@ -69,7 +69,7 @@
     const market = homeMarket ? `your home market (${homeMarket})` : 'your home market';
     const channels = [];
     if (c.local) channels.push(homeMarket ? `home market (${homeMarket})` : 'home market');
-    if (c.buyback) channels.push('corp buyback');
+    if (c.buyback) channels.push(c.buyback.name || 'corp buyback');
     if (c.trade_hub) channels.push('trade hub');
     else if (c.courier) channels.push('courier to Jita / Amarr');
     else if (selfHaul) channels.push('your own trip to Jita / Amarr');
@@ -78,7 +78,7 @@
     if (!channels.length) return {limited: false, summary: '', why: ''};
     if (reaches) return {limited: false, summary: `Market access${from}: ${joined}.`, why: ''};
     const sale = c.buyback
-      ? `products are valued at ${market} and the corp buyback only, and inputs can only be bought from what’s for sale at home`
+      ? `products are valued at ${market} and ${c.buyback.name || 'the corp buyback'} only, and inputs can only be bought from what’s for sale at home`
       : `every product is valued at ${market} only: P3 and P4 have few or no buyers there, and inputs can only be bought from what’s for sale there`;
     return {limited: true, summary: `Market access${from}: ${joined} only.`,
       why: `No courier or trade hub is reachable${from}, so ${sale}. ` +
@@ -190,7 +190,21 @@
     return {keys: reasons.map(r => r[0]), text: lead + reasons.map(r => r[1]).join('. Also, ') + '.'};
   }
 
-  const api = {exclusionReason, answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
+  // The Selling step's buyback answer (#430). bb = the server's selling_coverage.buyback (buyback.Buyback.summary()):
+  // the card names the buyback, its terms and where it is. Without one the card isn't shown.
+  function buybackOption(bb) {
+    if (!bb || !bb.name) return null;
+    const terms = `${bb.rates || 'Its own terms'}${bb.location ? ` at ${bb.location}` : ''}.`;
+    return {label: `Sell to ${bb.name}`, blurb: [terms, 'Confirm you may use it and what it accepts.',
+      bb.location ? 'The trip there isn’t priced.' : ''].filter(Boolean).join(' ')};
+  }
+  // The buyback form's summary line: what's set now.
+  function buybackSummary(bb) {
+    if (!bb || !bb.name) return 'None yet: add yours to compare it';
+    return `${bb.name}: ${bb.rates || ''}${bb.location ? `, at ${bb.location}` : ''}`;
+  }
+
+  const api = {buybackOption, buybackSummary, exclusionReason, answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

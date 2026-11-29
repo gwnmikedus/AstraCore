@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from astracore import db
-from astracore.modules.pi.static_data import sde_loader, carrier
+from astracore.modules.pi.static_data import buyback, sde_loader, carrier
 from . import public, sso
 from .client import ESIClient, ESIError
 
@@ -405,6 +405,9 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
             prov = carrier.by_corp(c.get("assignee_id")) or carrier.by_corp(c.get("acceptor_id"))
             row["carrier"] = bool(prov)
             row["carrier_name"] = prov.name if prov else ""
+            bb = buyback.by_corp(c.get("assignee_id")) or buyback.by_corp(c.get("acceptor_id"))
+            row["buyback"] = bool(bb)
+            row["buyback_name"] = bb.name if bb else ""
             if row["carrier"] or c.get("type") == "item_exchange":
                 items = await _safe(esi.get(f"/characters/{cid}/contracts/{c['contract_id']}/items/",
                                             token=token, owner=cid, ttl=86400), None)

@@ -378,7 +378,8 @@ function renderSelling(res) {
             ${b.contract.contracts_needed > 1 ? ` · split into ${b.contract.contracts_needed} contracts (max m³)` : ''}</div>`
           + (b.contract.move_first ? `<div class="warnbox">${esc(b.contract.move_first)}</div>` : '');
     if (b.contract && b.contract.type === 'Item Exchange')
-      h += `<div class="muted contract-note">${esc(b.contract.how)}</div>`;
+      h += `<div class="muted contract-note">${esc(b.contract.how)}${b.contract.site
+        ? ` ${AC.externalLink(b.contract.site, `Open ${b.buyback?.name || 'the buyback'}`)}` : ''}</div>`;
     h += `</div>`;
   }
   if (sp.unsellable && sp.unsellable.length) h += `<div class="warnbox">No enabled way to sell: ${sp.unsellable.map(esc).join(', ')}</div>`;

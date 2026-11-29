@@ -72,8 +72,9 @@ GLOSSARY: List[Dict[str, str]] = [
      "text": "Bringing a factory its inputs. On each visit you drop off enough for the next few days (as many as its "
              "buffer holds) and take the products made since last time."},
     {"id": "buyback", "term": "Buyback",
-     "text": "Selling products straight to a buyer where you are, at a set share of the Jita buy price. No hauling "
-             "and no waiting, but a bit less ISK. Only offered when an active courier runs one; Humpback doesn't."},
+     "text": "Selling products to your alliance or corp buyback (or a public one) near home, at a set share of the "
+             "Jita buy price. No courier and no waiting, but a bit less ISK. Offered once you enter your buyback (its "
+             "name, where it is and its % of Jita buy) at the Selling step or in Plan assumptions."},
     {"id": "courier", "term": "Courier",
      "text": "A hauling service: you give it a courier contract at its pickup and it flies the goods to Jita or "
              "Amarr for a fee, per m³ plus a share of the collateral, with a minimum per contract. AstraCore plans "

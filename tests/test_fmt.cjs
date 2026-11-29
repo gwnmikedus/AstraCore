@@ -23,3 +23,10 @@ test('decimal percentages trim only fractional zeros and missing values remain a
   assert.equal(pct(10.2, 2), '10.2%');
   for (const value of [null, undefined, '', NaN]) assert.equal(pct(value, 0), '–');
 });
+
+test('a rate in prose rounds to whole millions, never "45.0M" (#464)', () => {
+  const {iskRound} = context.AC;
+  for (const [value, expected] of [[45e6, '45M'], [52.34e6, '52M'], [90e6, '90M'], [1.2e9, '1.2B'], [2e9, '2B'],
+    [750e3, '750k'], [0, '0'], [null, '–']])
+    assert.equal(iskRound(value), expected);
+});

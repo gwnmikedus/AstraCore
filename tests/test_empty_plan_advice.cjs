@@ -7,10 +7,10 @@ const guide = fs.readFileSync('src/astracore/static/js/guide.js', 'utf8');
 
 // A pilot who values an hour at 200M ISK: on the courier route no colony earns its time, so its plan places nothing.
 // "0 ISK for 5 minutes" then loses the least to time cost, but an empty plan is never the suggestion.
-function fixture(hour = 200e6) {
+function fixture(hour = 90e6) {
   const ctx = {
     results: {}, value: (step, r) => r.totals.isk_per_day,
-    minutesPerWeek: (o, r) => r.minutes, iskPerHour: () => hour,
+    minutesPerWeek: (o, r) => r.minutes, iskPerHour: () => hour, iskRound: v => `${Math.round(v / 1e6)}M`, goalLabel: () => 'Set and forget',
     optOf: (step, id) => step.options.find(o => o.id === id),
     isk: v => `${v / 1e6}M`, esc: String, AC: {icon: () => ''}, cannotChangeHTML: () => '',
   };
@@ -36,7 +36,7 @@ test('a plan that places no colony is never the suggestion', () => {
 });
 
 test('a plan with colonies stays suggestible, also when it shows 0 ISK on a selling figure', () => {
-  const {ctx, step} = fixture();
+  const {ctx, step} = fixture(200e6);
   ctx.results.sell.courier = {totals: {isk_per_day: 0, colonies: 3}, minutes: 5};
   assert.equal(ctx.recommend(step), 'courier');
   ctx.results.sell.courier = {minutes: 5, totals: {isk_per_day: 1}};   // no colony count: not treated as empty
@@ -44,8 +44,8 @@ test('a plan with colonies stays suggestible, also when it shows 0 ISK on a sell
   assert.equal(ctx.emptyPlan({error: 'x'}), false);
 });
 
-test('an empty plan\'s card says why, naming the hour value', () => {
-  assert.match(fixture().ctx.emptyPlanNoteHTML(), /Plans nothing: at 200M ISK for an hour of your time, no colony on this route earns the time it takes.*Value your time lower/);
+test('an empty plan\'s card says why, naming the goal and what it asks per extra hour', () => {
+  assert.match(fixture().ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns enough for the work it adds .* at Set and forget, which asks 90M ISK per extra hour\. Maximum ISK at Goal takes any income\./);
   assert.match(fixture(0).ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns anything after its costs\./);
 });
 

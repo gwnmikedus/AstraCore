@@ -21,6 +21,7 @@ from itertools import combinations
 from typing import Dict, List, Optional, Tuple
 
 from . import compare, demand, selling
+from ..settings import hour_value
 from ..static_data import pi_rules as R
 from ..static_data import carrier, markets
 from ..static_data.sde_loader import PIData
@@ -52,7 +53,7 @@ LABELS = {**dict(HUBS), "home": LOCAL_MARKET}
 # Your own trips: valued at the plan's "an hour of my time is worth" (goal default when unset) so a far
 # home-market seller doesn't win only because AstraCore can't charge you for the flight.
 MIN_PER_JUMP = compare.MIN_PER_JUMP   # align, warp and gate in a hauler
-DEFAULT_HOUR_ISK = 90e6            # the Balanced goal's default
+DEFAULT_HOUR_ISK = 45e6            # the Balanced goal (settings.HOUR_DEFAULTS)
 DST_M3 = 60_000                    # a Deep Space Transport's cargo, for the fly-it-yourself hint
 COURIER_HUBS = {"jita": carrier.JITA, "amarr": carrier.AMARR}
 
@@ -545,14 +546,13 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
 
     # what to buy and where: lowest landed cost (price + courier to the drop-off)
     dropoff = plan.get("hub") or ""
-    hour = float(settings.get("hour_isk", -1) if settings.get("hour_isk") is not None else -1)
     planned_need = {item: qty for item, qty in supply_need.items()
                     if any(r.get("item") == item for r in plan.get("bought") or [])}
     planned_rows, unresolved = plan_input_rows(pi, planned_need, plan.get("bought") or [], dropoff)
     recorded = set(planned_need) - set(unresolved)
     current_need = {item: qty for item, qty in supply_need.items() if item not in recorded}
     buy = purchases(pi, cc_count, current_need, books, local, dropoff, area, courier_routes,
-                    hour if hour >= 0 else DEFAULT_HOUR_ISK, settings=settings)
+                    hour_value(settings or {}), settings=settings)
     buy["stock"] += planned_rows
     command_centers, estimated = [], False
     for r in buy["cc"]:

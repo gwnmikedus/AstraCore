@@ -167,7 +167,7 @@ switcher, "What we read", sign-in scopes and resets pick it up from the registry
 1. **Log in** with your characters (profile page). Skills, slots, colonies, hangars, contracts, orders and wallet are read from ESI.
 2. **Area**: your alliance's sov space and where you already have colonies, grouped by region/constellation; plus the drop-off.
 3. **Plan**: one question per screen (goal, logins, area, products, planets, teamwork, selling, batches). Every answer card
-   is planned live; the suggestion is the best ISK once your time is counted at what an hour is worth to you.
+   is planned live; the suggestion is the best ISK once extra work is weighed the way your goal asks (a fixed ISK per extra hour per goal).
    The result has per-character build lists, routes, a templates zip and "How you get paid". Plans are saved per
    profile; one is the **active plan**. **Advanced** (`/pi/plan?view=advanced`) has every option on one screen.
 4. **Operate**: an upkeep schedule per colony (extractor restarts, factory restocks and collections derived from its

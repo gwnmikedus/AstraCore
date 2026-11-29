@@ -16,14 +16,14 @@ GLOSSARY_URL = "/pi/glossary"
 # (id, term, text): the order they appear on the glossary page.
 GLOSSARY: List[Dict[str, str]] = [
     {"id": "isk-vs-time", "term": "ISK versus your time",
-     "text": "Value active PI time using what you could earn doing something else, such as ratting, if you would "
-             "otherwise spend that time on it. Adjust for enjoyment and convenience: this is a preference, not a "
-             "measured earning rate. At 500M ISK/hour, an extra 30 minutes of upkeep per week needs about 250M "
-             "extra ISK per week to offset that time. Offline production hours are not charged. "
-             "AstraCore doesn't just chase the biggest ISK number. It subtracts the value of your time when "
-             "choosing a plan, without deducting it from the income shown: hauling, extra "
-             "systems on your pickup round and factory restocks all cost minutes, priced at what an hour is worth to "
-             "you. That's why a plan can leave a little ISK on the table: it's the one that saves you time. A wider "
+     "text": "PI earns while you're offline, and the work it does ask fits in time you often wouldn't rat or mine "
+             "anyway, so AstraCore doesn't price your time at your ratting rate. Your colonies always run: free slots "
+             "get used. What your goal sets is how much extra work has to earn before the planner takes it on: more "
+             "hauling, extra systems on your pickup round and factory restocks. Set and forget asks about 90M ISK for "
+             "each extra hour, Balanced about 45M, and Maximum ISK takes any extra ISK. The advice says what the extra "
+             "ISK pays per extra hour, so you can hold it against what you'd earn otherwise. This weighing never comes "
+             "off the income shown. That's why a plan can leave a little ISK on the table: it's the one that saves you "
+             "time. A wider "
              "area or more processing never shows less ISK than a narrower answer it includes: when its own plan "
              "comes out lower, it shows that answer's plan. Differences under about 1% or 3.5M ISK a week count as "
              "about the same."},
@@ -156,9 +156,9 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
         "transfer": _term_answer("transfer", "What is a transfer between characters?"),
         "batch": _term_answer("batch", "What is a batch?"),
         "isk": {"label": "Why this ISK figure?", "more": "isk-vs-time",
-                "text": "The plan weighs ISK against your time: hauling, extra systems and factory restocks cost "
-                        "time, valued at what an hour is worth to you, so a plan can leave a bit of ISK on the table "
-                        "to save time. A wider or deeper answer never shows less than a narrower one it "
+                "text": "The plan weighs ISK against extra work: hauling, extra systems and factory restocks are "
+                        "only taken on when they earn what your goal asks per extra hour, so a plan can leave a bit of "
+                        "ISK on the table to save time. A wider or deeper answer never shows less than a narrower one it "
                         "includes: then it shows that answer's plan. Differences under about 1% or 3.5M ISK a week are "
                         "about the same."},
         "time": {"label": "How is your time estimated?", "more": "time-estimate", "text": time_note()},

@@ -26,7 +26,7 @@ from .planner import areas, checklist, compare, demand, dropouts, haul, nextup, 
 from .planner import courier_reach as courier_reach_mod
 from .planner import hub_reach
 from .planner import skills as skills_mod
-from .settings import Settings, auto_teamwork
+from .settings import Settings, auto_teamwork, hour_value
 from .static_data import dalshooth, jump_map, sde_loader, carrier, destinations
 
 log = logging.getLogger("astracore")
@@ -1274,14 +1274,13 @@ def restock_purchases(ctx: dict, active: Optional[dict]) -> Optional[dict]:
     settings = active.get("settings") or {}
     cycle = max(1.0, float(settings.get("cycle_days") or checklist.DEFAULT_SUPPLY_DAYS))
     need = {r["item"]: math.ceil(r["units_per_day"] * cycle) for r in bought}
-    hour = float(settings.get("hour_isk", -1) if settings.get("hour_isk") is not None else -1)
     dropoff = res.get("hub") or ""
     rows, unresolved = checklist.plan_input_rows(ctx["pi"], need, bought, dropoff)
     fallback = None
     if unresolved:
         fallback = checklist.purchases(ctx["pi"], {}, {item: need[item] for item in unresolved}, ctx["books"],
                                        selling.in_home(dropoff, ctx["area"]), dropoff, ctx["area"],
-                                       hour_isk=hour if hour >= 0 else checklist.DEFAULT_HOUR_ISK, settings=settings)
+                                       hour_isk=hour_value(settings), settings=settings)
         rows += fallback["stock"]
     for r in rows:
         r["item"] = r["key"]

@@ -1079,7 +1079,6 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .page-guide .opt .answer-details { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 12px; }
 .page-guide .opt .answer-details > summary { font-size: var(--fs-xs); color: var(--ink-muted); cursor: pointer; }
 .page-guide .opt .answer-details[open] > summary { margin-bottom: 12px; }
-.page-guide .time-settings { margin-top: 24px; }
 /* Fine-tune (#425): the settings that belong to a step, folded under its answers. Orange = the setting in use. */
 .page-guide .fine-tune { margin-top: 8px; }
 .page-guide .fine-tune-part { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 16px 0 8px; min-width: 0; }

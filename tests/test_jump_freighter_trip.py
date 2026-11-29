@@ -19,6 +19,15 @@ DROP = "Fictional Drop"
 NULL, LOW, HIGH = -0.2, 0.4, 0.9
 
 
+def run(coro):
+    """Run on a private loop: asyncio.run would leave no current loop for modules imported later (Python 3.9)."""
+    loop = asyncio.new_event_loop()
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
 def system(sid, name, x, sec, region=10000039):
     return [sid, name, float(x), 0.0, 0.0, sec, region]
 
@@ -184,8 +193,8 @@ def test_jump_data_refresh_reads_dogma_and_isotope_prices(monkeypatch):
 
     monkeypatch.setattr(jump_map.public, "type_info", type_info)
     monkeypatch.setattr(jump_map.public, "region_orders", region_orders)
-    asyncio.run(jump_map.refresh_ships(None))
-    asyncio.run(jump_map.refresh_fuel(None))
+    run(jump_map.refresh_ships(None))
+    run(jump_map.refresh_fuel(None))
     ships = jump_map.ships()
     assert ships["Rhea"]["sde"] and ships["Rhea"]["range_ly"] == 6.0 and ships["Rhea"]["fuel_per_ly"] == 9000.0
     assert not ships["Ark"]["sde"] and ships["Ark"]["fuel_per_ly"] == jump_map.SHIPS["Ark"]["fuel_per_ly"]
@@ -193,7 +202,7 @@ def test_jump_data_refresh_reads_dogma_and_isotope_prices(monkeypatch):
 
 
 def test_star_map_refresh_failure_keeps_going_offline():
-    asyncio.run(jump_map.refresh_map())       # conftest: Fuzzwork is unreachable
+    run(jump_map.refresh_map())       # conftest: Fuzzwork is unreachable
     stored = db.kv_get(jump_map.MAP_KEY)
     assert stored["source"]["error"] and not stored.get("systems")
     assert jump_map.loaded() is None
@@ -210,6 +219,6 @@ def test_star_map_refresh_stores_the_built_map(monkeypatch):
         return httpx.Response(200, text=tables[name], headers={"etag": f'"{name}"'})
 
     monkeypatch.setattr(jump_map, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(answer)))
-    asyncio.run(jump_map.refresh_map(force=True))
+    run(jump_map.refresh_map(force=True))
     m = jump_map.loaded()
     assert m and set(m["by_name"]) == {"one", "two"} and m["adj"] == {1: [2], 2: [1]}

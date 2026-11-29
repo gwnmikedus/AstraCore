@@ -244,6 +244,20 @@ test('the home-sale caveat appears once: in Assumptions, with short tags elsewhe
   assert.ok((html.match(/class="est-tag"/g) || []).length >= 3);
 });
 
+// #432: a saved trip to Jita and Amarr names both hubs and counts two trips, not two freighter loads.
+test('the own-trip assumption names every hub trip', () => {
+  const context = {m3: v => `${v} m³`, num: String, isk: String};
+  vm.createContext(context);
+  vm.runInContext(render.slice(render.indexOf('const SELF_HAUL_CAVEAT'), render.indexOf('// Plans saved before #368')), context);
+  const hubs = [{hub: 'Jita', jumps: 42, out_m3: 24444, in_m3: 0, trips: 1}, {hub: 'Amarr', jumps: 33, out_m3: 0, in_m3: 183622, trips: 1}];
+  const old = context.selfHaulCaveat({self_haul_trip: {hub: 'Amarr', jumps: 33, trip_m3: 183622, trips: 2, every_days: 7,
+    minutes_per_week: 255, isk_per_day: 0, hubs}});
+  assert.match(old, /^Your own trip to the trade hub \(Jita, 42 jumps each way; Amarr, 33 jumps each way\)/);
+  assert.match(old, /\(2 round trips: Jita and Amarr\)/);
+  assert.doesNotMatch(old, /freighter loads/);
+  assert.equal(context.selfHaulCaveat({self_haul_trip: {priced: 'Priced as your own freighter trip.'}}), 'Priced as your own freighter trip.');
+});
+
 test('a character whose colonies share one upkeep rhythm says it once', () => {
   const context = {num: String, m3: v => `${v} m³`};
   vm.createContext(context);

@@ -219,13 +219,15 @@ const SELF_HAUL_CAVEAT = 'Your own hauling trip is not priced: time, fuel and lo
 function selfHaulCaveat(res) {
   const t = res.self_haul_trip;
   if (!t) return SELF_HAUL_CAVEAT;
-  if (t.priced) return `About ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
-    `${t.trips > 1 ? ` (${t.trips} loads)` : ''}. ${t.priced}`;
+  if (t.priced) return t.priced;    // names every hub with its own cargo and trips (#432)
   const hours = Math.round(t.minutes_per_week / 6) / 10;
-  const far = !t.hub ? '' : t.jumps == null ? ` (${t.hub}: distance not known yet, so the trip time is an estimate)`
-    : ` (${t.hub}, ${t.jumps} jumps each way)`;
+  // Saved before: still one clause per hub, and two hubs are two trips, not two loads (#432).
+  const hubs = (t.hubs || []).filter(h => h.out_m3 || h.in_m3);
+  const one = h => h.jumps == null ? `${h.hub}: distance not known yet, so the trip time is an estimate` : `${h.hub}, ${h.jumps} jumps each way`;
+  const far = hubs.length > 1 ? ` (${hubs.map(one).join('; ')})` : !t.hub ? '' : ` (${one(t)})`;
+  const count = t.trips <= 1 ? '' : hubs.length > 1 ? ` (${t.trips} round trips: ${hubs.map(h => h.hub).join(' and ')})` : ` (${t.trips} freighter loads)`;
   return `Your own trip to the trade hub${far}: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
-    `${t.trips > 1 ? ` (${t.trips} freighter loads)` : ''}, estimated at about ${hours} h a week of your time` +
+    `${count}, estimated at about ${hours} h a week of your time` +
     `${t.isk_per_day ? ` (${isk(t.isk_per_day)} ISK/day at your hour value)` : ''} and counted in the time estimate. ` +
     'The planner weighs that trip when it chooses the plan, but the ISK figures do not subtract it; fuel and loss risk are yours.';
 }

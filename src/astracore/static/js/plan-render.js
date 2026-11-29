@@ -373,7 +373,7 @@ function renderSelling(res) {
     if (!regional && b.note) h += `<div class="warnbox">${esc(b.note)}</div>`;
     h += sellOrdersHTML(b);
     if (b.contract && b.contract.type === 'Courier')
-      h += `<div class="muted contract-note">Contract: Courier · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
+      h += `<div class="muted contract-note">Contract: Courier${b.contract.courier && b.contract.courier !== b.contract.assign_to ? ` (${esc(b.contract.courier)})` : ''} · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
             reward <b>${num(b.contract.reward)}</b> · collateral <b>${num(b.contract.collateral)}</b> · ${b.contract.expiration} / ${b.contract.completion}
             ${b.contract.contracts_needed > 1 ? ` · split into ${b.contract.contracts_needed} contracts (max m³)` : ''}</div>`
           + (b.contract.move_first ? `<div class="warnbox">${esc(b.contract.move_first)}</div>` : '');

@@ -15,6 +15,7 @@ function fixture(settings = {}) {
   };
   const context = {FLOW: require('../src/astracore/static/js/guide-flow.js'), S: {home_system: 'Fictional Home', guide_step: 0, answered: [], effort: 50, per_planet: 2, cross_character: true,
     ship_every_days: 21, hour_isk: -1, ...settings}, SELLER: {}, HOME_MARKET: 'Home', API: '/pi/api', PLANNABLE: 1,
+    SETTINGS_URL: '/pi/plan/assumptions',
     Promise, window: {}, document: {querySelectorAll: () => []}, $, stepHelp: () => '',
     go(index) { visits.push(index); }, setHint() {},
     commit: async (step, target) => { await context.save(step, target); return true; },
@@ -65,7 +66,7 @@ test('Fine-tune shows what is set now, including a custom saved value, without s
   const {run, state} = fixture();
   const before = state();
   const sell = run("fineTuneHTML(STEPS.find(s => s.id === 'sell'))");
-  assert.match(sell, /<summary>Fine-tune <span class="muted">· Batches: Every 21 days<\/span><\/summary>/);
+  assert.match(sell, /<summary>Fine-tune <span class="muted">· Batches: Every 21 days · Own couriers: none<\/span><\/summary>/);
   assert.match(sell, /<legend>How often do you want to sell a batch\?<\/legend>/);
   assert.match(sell, /class="outline on" role="radio" aria-checked="true"\s+data-extra-option="21">Every 21 days/);
   assert.match(sell, /aria-checked="false"\s+data-extra-option="7">Every week/);
@@ -126,4 +127,22 @@ test('the tracker opens the result once every question is answered, and counts s
   assert.ok(Math.abs(parseFloat($('track').style['--progress-scale']) - 6 / 7) < 0.001);
   assert.equal($('step-name').textContent, 'Step 7 of 7 · Buying');
   assert.doesNotMatch($('track').innerHTML, /data-i="7"[^>]*locked|locked[^"]*" data-i="7"/);
+});
+
+test('Selling\'s Fine-tune lists your own couriers and offers to add one (#428)', () => {
+  const {run, state} = fixture({own_couriers: [{id: 'a1', name: 'Fictional freight', pickup: 'Fictional Home', dest: 'Jita 4-4',
+    min_fee: 2e6, per_m3: 800, collateral_pct: 1, max_m3: 60000, per_jump: 0, jumps: null, both_ways: true, corp_name: 'Fictional Corp'}]});
+  const before = state();
+  const sell = run("fineTuneHTML(STEPS.find(s => s.id === 'sell'))");
+  assert.match(sell, /Own couriers: Fictional freight<\/span><\/summary>/);
+  assert.match(sell, /<legend>Your own couriers<\/legend>/);
+  assert.match(sell, /<strong>Fictional freight<\/strong> <span class="muted">· contracts to Fictional Corp<\/span>/);
+  assert.match(sell, /Fictional Home ⇄ Jita 4-4: minimum 2\.0M \+ 800 ISK\/m³ \+ 1% of collateral, up to 60,000 m³/);
+  assert.match(sell, /data-remove-courier="a1">Remove <span class="eve-name">Fictional freight<\/span>/);
+  assert.match(sell, /<form id="own-courier-form">/);
+  assert.match(sell, /name="pickup" autocomplete="off" maxlength="100" required spellcheck="false" value="Fictional Home"/);
+  assert.match(sell, /href="\/pi\/plan\/assumptions#own-couriers"/);
+  // Only Selling hosts it, and drawing it saves nothing.
+  assert.doesNotMatch(run("fineTuneHTML(STEPS.find(s => s.id === 'area'))"), /Your own couriers/);
+  assert.deepEqual(state(), before);
 });

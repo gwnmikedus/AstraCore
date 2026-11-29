@@ -9,16 +9,22 @@ The planner uses every *active* provider and, per route, the cheapest one. ``AST
 
 Contracts are recognised for every known provider, active or not, so older shipments keep counting.
 
-Fee rule (all providers so far): the higher of the minimum fee or m³ × rate + collateral × col%.
+A pilot can add their own courier rates (``Settings.own_couriers``, #428): each becomes a ``Provider`` with
+``own=True`` for that profile only. ``use_own`` binds them to the current request (a context variable, so
+another profile's request never sees them); every lookup below then includes them next to the built-in ones.
+
+Fee rule: the higher of the minimum fee or m³ × rate + jumps × per-jump price + collateral × col%.
 Add a provider only with its consent and credit it (docs/third-party.md).
 """
 from __future__ import annotations
 
 import html
 import re
+import secrets
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 
@@ -37,6 +43,8 @@ HUB_STATIONS = (JITA, AMARR)
 REFERENCE_M3, REFERENCE_COLLATERAL = 10_000.0, 1_000_000_000.0
 
 Route = Tuple[str, str, float, float, float, float, str]   # origin, dest, min_fee, per_m3, col%, max_m3, frequency
+# A route row may also be a dict with these keys and optionally ``per_jump`` (ISK per jump per contract) and
+# ``jumps`` (gate jumps from origin to dest), for couriers that charge by the jump.
 
 
 def _num(v) -> float:
@@ -56,7 +64,7 @@ class Provider:
     site: str                      # where pilots check prices and terms
     about: str                     # one line for the reference page
     recorded: str                  # when the fallback routes were taken from the site
-    fallback: Tuple[Route, ...]
+    fallback: Tuple            # Route tuples or route dicts (see Route)
     active_default: bool = True
     status: str = ""               # shown when inactive ("stopped in 2026")
     pickup_regions: Dict[str, str] = field(default_factory=dict)   # pickup system -> its region
@@ -66,6 +74,7 @@ class Provider:
     buyback_locations: Tuple[str, ...] = ()
     buyback_note: str = ""
     extra: Dict[str, str] = field(default_factory=dict)
+    own: bool = False              # a pilot's own courier rates (#428), for their profile only
 
     @property
     def routes_key(self) -> str:
@@ -73,6 +82,8 @@ class Provider:
 
     @property
     def active(self) -> bool:
+        if self.own:
+            return True
         return self.id in config.COURIERS if config.COURIERS else self.active_default
 
 
@@ -164,17 +175,114 @@ VOC = Provider(
 PROVIDERS: List[Provider] = [HUMPBACK, VOC]
 
 
+# --------------------------------------------------------------------------- a pilot's own couriers (#428)
+OWN_MAX = 20                     # own couriers per profile
+OWN_PREFIX = "own-"
+_OWN: ContextVar[Tuple[Provider, ...]] = ContextVar("astracore_own_couriers", default=())
+OWN_LIMITS = {"min_fee": (0, 1e11), "per_m3": (0, 1e7), "collateral_pct": (0, 100), "max_m3": (1, 1e7),
+              "per_jump": (0, 1e10), "jumps": (0, 200)}
+OWN_LABELS = {"min_fee": "The minimum fee", "per_m3": "ISK per m³", "collateral_pct": "The collateral fee",
+              "max_m3": "The maximum m³", "per_jump": "The price per jump", "jumps": "The number of jumps"}
+
+
+def _clean_text(value, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def clean_own(data: dict, systems: Iterable[list] = ()) -> dict:
+    """One own courier from a form or JSON body, checked and normalised. Raises ValueError with a sentence
+    for the pilot. `systems`: the universe list (``[[name, region, security], ...]``) to check and spell the
+    pickup and destination with, and to note the pickup's region; empty = accept them as typed."""
+    known = {row[0].casefold(): row for row in systems}
+
+    def system(key: str, label: str) -> Tuple[str, str]:
+        raw = _station(_clean_text(data.get(key), 100))
+        if not raw:
+            raise ValueError(f"Enter the {label}.")
+        if raw in MARKET_HUBS or not known:
+            return raw, ""
+        row = known.get(raw.casefold())
+        if not row:
+            raise ValueError(f"No solar system called {raw}. Pick the {label} from the list.")
+        return row[0], row[1]
+
+    name = _clean_text(data.get("name"), 60)
+    if not name:
+        raise ValueError("Give the courier a name.")
+    (pickup, region), (dest, _) = system("pickup", "pickup system"), system("dest", "destination")
+    if pickup == dest:
+        raise ValueError("The pickup and the destination are the same.")
+    out = {"id": re.sub(r"[^a-z0-9]", "", str(data.get("id") or ""))[:16] or secrets.token_hex(4),
+           "name": name, "pickup": pickup, "dest": dest, "region": region}
+    for key, (lo, hi) in OWN_LIMITS.items():
+        raw = str(data.get(key) if data.get(key) is not None else "").replace(",", "").replace(" ", "").strip()
+        if key == "jumps" and raw == "":
+            out[key] = None          # looked up from the gate route when a price per jump needs it
+            continue
+        try:
+            value = float(raw or 0)
+        except ValueError:
+            raise ValueError(f"{OWN_LABELS[key]} must be a number.") from None
+        if not lo <= value <= hi:
+            raise ValueError(f"{OWN_LABELS[key]} must be between {lo:,.0f} and {hi:,.0f}.")
+        out[key] = int(value) if key == "jumps" else value
+    if out["per_m3"] <= 0 and out["per_jump"] <= 0 and out["min_fee"] <= 0:
+        raise ValueError("Enter a minimum fee, an ISK per m³ or a price per jump.")
+    out["both_ways"] = data.get("both_ways") is True or str(data.get("both_ways", "")).lower() in ("1", "true", "on")
+    out["corp_name"] = _clean_text(data.get("corp_name"), 60)
+    try:
+        out["corp_id"] = int(data.get("corp_id") or 0) if out["corp_name"] else 0
+    except (TypeError, ValueError):
+        out["corp_id"] = 0
+    return out
+
+
+def own_provider(entry: dict) -> Provider:
+    """A pilot's own courier rates as a provider: one route from the pickup to the destination (and back,
+    when it hauls both ways), named and assigned as the pilot entered it."""
+    route = {"origin": entry["pickup"], "dest": entry["dest"], "min_fee": float(entry.get("min_fee") or 0),
+             "per_m3": float(entry.get("per_m3") or 0), "collateral_pct": float(entry.get("collateral_pct") or 0),
+             "max_m3": float(entry.get("max_m3") or 0), "frequency": "",
+             "per_jump": float(entry.get("per_jump") or 0), "jumps": int(entry.get("jumps") or 0)}
+    routes = [route] + ([{**route, "origin": route["dest"], "dest": route["origin"]}] if entry.get("both_ways") else [])
+    return Provider(id=OWN_PREFIX + str(entry["id"]), name=entry["name"], full_name=entry["name"],
+                    corp_name=entry.get("corp_name") or entry["name"], corp_id=int(entry.get("corp_id") or 0),
+                    site="", about="Your own courier rates.", recorded="", fallback=tuple(routes),
+                    pickup_regions={entry["pickup"]: entry["region"]} if entry.get("region") else {}, own=True)
+
+
+def use_own(entries: Optional[Iterable[dict]]) -> None:
+    """Price couriers for this request with these own courier rates (one profile's ``Settings.own_couriers``)
+    next to the built-in providers. Entries that don't read are skipped."""
+    out = []
+    for e in list(entries or [])[:OWN_MAX]:
+        try:
+            out.append(own_provider(e))
+        except (KeyError, TypeError, ValueError):
+            continue
+    _OWN.set(tuple(out))
+
+
+def own_providers() -> List[Provider]:
+    return list(_OWN.get())
+
+
+def known_providers() -> List[Provider]:
+    """Built-in providers and the current profile's own couriers."""
+    return PROVIDERS + own_providers()
+
+
 def provider(pid: str) -> Optional[Provider]:
-    return next((p for p in PROVIDERS if p.id == pid), None)
+    return next((p for p in known_providers() if p.id == pid), None)
 
 
 def active_providers() -> List[Provider]:
-    return [p for p in PROVIDERS if p.active]
+    return [p for p in known_providers() if p.active]
 
 
 def by_corp(corp_id) -> Optional[Provider]:
     """The provider (active or not) a contract's assignee or acceptor belongs to."""
-    return next((p for p in PROVIDERS if corp_id and p.corp_id == corp_id), None)
+    return next((p for p in known_providers() if corp_id and p.corp_id == corp_id), None)
 
 
 # --------------------------------------------------------------------------- buyback
@@ -197,17 +305,18 @@ def buyback_locations() -> List[str]:
 
 def pickup_region(system: str) -> str:
     """The region of a known courier or buyback pickup ("" if unknown), for when universe data isn't loaded."""
-    return next((p.pickup_regions[system] for p in PROVIDERS if system in p.pickup_regions), "")
+    return next((p.pickup_regions[system] for p in known_providers() if system in p.pickup_regions), "")
 
 
 # --------------------------------------------------------------------------- tariffs
 def _fallback(p: Provider) -> List[dict]:
-    return [{"origin": o, "dest": d, "min_fee": f, "per_m3": m, "collateral_pct": c, "max_m3": x, "frequency": q}
-            for o, d, f, m, c, x, q in p.fallback]
+    return [dict(r) if isinstance(r, dict) else
+            dict(zip(("origin", "dest", "min_fee", "per_m3", "collateral_pct", "max_m3", "frequency"), r))
+            for r in p.fallback]
 
 
 def provider_routes(p: Provider) -> List[dict]:
-    raw = db.kv_get(p.routes_key)
+    raw = None if p.own else db.kv_get(p.routes_key)
     routes = raw["routes"] if raw and raw.get("routes") else _fallback(p)
     return [{**r, "provider": p.id} for r in routes]
 
@@ -266,9 +375,14 @@ def courier_origins() -> List[str]:
     return out
 
 
+def _jump_fee(r: dict) -> float:
+    """The per-contract charge for the jumps of a jump-priced route (0 for route-priced ones)."""
+    return float(r.get("per_jump") or 0) * int(r.get("jumps") or 0)
+
+
 def courier_fee(r: dict, m3: float, collateral: float) -> float:
-    """Higher of the minimum fee or (m3 x rate) + (collateral x col%)."""
-    return max(r["min_fee"], m3 * r["per_m3"] + collateral * r["collateral_pct"] / 100.0)
+    """Higher of the minimum fee or (m3 x rate) + (jumps x per-jump price) + (collateral x col%)."""
+    return max(r["min_fee"], m3 * r["per_m3"] + _jump_fee(r) + collateral * r["collateral_pct"] / 100.0)
 
 
 def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Optional[dict]:
@@ -297,9 +411,23 @@ def assignee(r: Optional[dict]) -> str:
     return p.corp_name if p else "the courier"
 
 
+def courier_variable(r: dict, m3: float, collateral: float) -> float:
+    """The fee of a shipment without the minimum-fee top-up (per-jump charge spread as for valuing)."""
+    return courier_variable_per_unit(r, m3, collateral)
+
+
+def tariff_text(r: dict) -> str:
+    """The fee rule of one route in words, for checklists."""
+    jumps = (f" + {int(r.get('jumps') or 0)} jumps × {float(r.get('per_jump') or 0):,.0f}"
+             if r.get("per_jump") else "")
+    return f"max({r['min_fee']:,.0f}, m³ × {r['per_m3']:,.0f}{jumps} + {r['collateral_pct']:g}% of collateral)"
+
+
 def courier_variable_per_unit(r: dict, volume: float, collateral_value: float) -> float:
-    """Per-unit cost ignoring the minimum fee (used for valuing products)."""
-    return volume * r["per_m3"] + collateral_value * r["collateral_pct"] / 100.0
+    """Per-unit cost ignoring the minimum fee (used for valuing products). A per-jump charge is spread over
+    a full contract, so a courier priced only by the jump isn't valued as free."""
+    per_m3 = r["per_m3"] + (_jump_fee(r) / r["max_m3"] if r.get("max_m3") else 0.0)
+    return volume * per_m3 + collateral_value * r["collateral_pct"] / 100.0
 
 
 def paste_list(items: Dict[str, float]) -> str:

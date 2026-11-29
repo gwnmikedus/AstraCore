@@ -100,6 +100,10 @@ VOC stopped in November 2026. It stays in the provider list (`carrier.VOC`, inac
 | Attribution | Named wherever a VOC route, quote or buyback is shown; a quote is not a booking or a guarantee |
 | Open points | Confirm VOC is happy with the tariff being read automatically; make other couriers possible (#73) |
 
+## A pilot's own couriers: not a third party
+
+Pilots can add their own courier rates (#428: name, pickup, destination, fees, limits, optional price per jump and corporation). They are the pilot's own data: kept in their profile's PI settings, priced only in their plans (`carrier.use_own` binds them per request), never shown to other pilots or on the Couriers page. AstraCore reads nothing from the courier itself; it only asks ESI for the corporation's id (`/universe/ids/`, for contract recognition) and, when the pilot leaves the jump count empty, the shortest gate route (`/route/`).
+
 ## GitHub: ok
 
 | | |

@@ -106,7 +106,7 @@
 .demand-why summary { min-height: 0; }
 .demand-why p { margin: 4px 0 0; max-width: 32ch; }
 
-/* ---- answer cards (#455, #457) ---------------------------------------------------------------------------
+/* ---- answer cards (#455, #458) ---------------------------------------------------------------------------
    Every line of a card sits on the same horizontal line as in the cards next to it, like a table: the cards share
    one grid's rows (subgrid all the way down) — icon, name, blurb, the ISK line, its bar, each key figure, the
    "More figures" toggle and the notes. guide.js sets how many key-figure rows the question needs (--figure-rows,

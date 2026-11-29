@@ -130,7 +130,7 @@ function boughtHTML(res) {
       the plan buys at most ${Math.round((b.share || 0.1) * 100)}% of what a market trades a day. Operate lists what to buy for each restock.</p>
     <div class="scroll"><table><thead><tr><th>Input</th><th>Per day</th><th>Per restock</th><th>Where</th><th>ISK / unit</th><th>ISK / day</th></tr></thead><tbody>` +
     rows.map(r => `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td><td>${num(r.units_per_day)}</td>
-      <td>${r.per_restock != null ? num(r.per_restock) : '–'}</td><td>${esc(r.where || '–')}</td><td>${num(r.isk_per_unit, 2)}</td><td>${isk(r.isk_per_day)}</td></tr>`).join('') +
+      <td>${r.per_restock != null ? num(r.per_restock) : '–'}</td><td class="where">${esc(r.where || '–')}</td><td>${num(r.isk_per_unit, 2)}</td><td>${isk(r.isk_per_day)}</td></tr>`).join('') +
     `</tbody></table></div>`;
 }
 // Transfers between characters, one line per receiving character.
@@ -170,11 +170,14 @@ function richnessLabel(c, labels = RICHNESS) {
   }
   return `Richness ${num(r, 2)}× (estimate)`;
 }
+// On the button the value and where it comes from are two unbreakable parts ("Richness 1.22×", "(estimate)"), so a
+// narrow Planet cell wraps the label between them instead of the button running into the next column.
 function richnessToggleHTML(c, labels = RICHNESS) {
   if (!c.planet_id || !labels.length) return '';
+  const label = richnessLabel(c, labels), cut = label.lastIndexOf(' (') + 1 || label.length;
   return `<button type="button" class="rich-toggle outline secondary" data-richness-open="${+c.planet_id}"
     data-planet="${esc(c.planet)}" data-richness="${+c.richness}" data-source="${esc(c.richness_source || 'estimate')}"
-    aria-label="${esc(c.planet)}: ${esc(richnessLabel(c, labels))}. Set what the in-game scan showed">${esc(richnessLabel(c, labels))}</button>`;
+    aria-label="${esc(c.planet)}: ${esc(label)}. Set what the in-game scan showed"><span>${esc(label.slice(0, cut).trim())}</span> <span>${esc(label.slice(cut))}</span></button>`;
 }
 // "Never produce": a checkbox per product this plan makes, plus the ones already left out (ticked).
 function neverProduceHTML(res) {

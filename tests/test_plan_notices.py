@@ -71,8 +71,25 @@ def test_unused_slots_name_the_room_when_every_planet_is_taken():
     assert not ADVANCED_ONLY.search(n["guided"]) and "pays enough" not in n["guided"]
     two = notices.unused_slots(4, 1, 0, 2, planets=8, colonies=16)
     assert "only 16 colonies fit" in two["guided"] and "2 of your colonies per planet" in two["guided"]
+    # colonies per planet 3 with 2 characters: the solve puts at most 2 on a planet, so 9 planets are full at 18
+    capped = notices.unused_slots(6, 1, 0, 3, planets=9, colonies=18, characters=2)
+    assert "only 18 colonies fit" in capped["guided"] and "each of your 2 characters" in capped["guided"]
+    assert "more of your colonies per planet" not in capped["guided"] and capped["steps"] == ["area"]
+    assert not ADVANCED_ONLY.search(capped["guided"])
+    assert "pays enough" in notices.unused_slots(6, 1, 0, 3, planets=9, colonies=17, characters=2)["guided"]
+    assert "only 27 colonies fit" in notices.unused_slots(3, 1, 0, 3, planets=9, colonies=27, characters=4)["guided"]
     # room left over: nothing else pays enough for the work at the pilot's goal
     assert "pays enough" in notices.unused_slots(3, 1, 0, 1, planets=9, colonies=6)["guided"]
+
+
+def test_plan_names_a_full_area_when_characters_cap_colonies_per_planet(pi):  # noqa: F811
+    """Colonies per planet 3 with only 2 characters: the solve puts at most 2 on a planet, so 3 planets are full
+    with 6 colonies, and the note says so instead of "nothing pays"."""
+    chars = [dict(c, slots=6) for c in CHARS]
+    res = _plan(pi, chars=chars, max_jumps=0, per_planet=3)
+    assert res["totals"]["colonies"] == 6 and res["totals"]["slots_total"] == 12
+    unused = next(w for w in res["warnings"] if w["code"] == "unused_slots")
+    assert "only 6 colonies fit" in unused["guided"] and "pays enough" not in unused["guided"]
 
 
 def test_storage_note_counts_properly():

@@ -469,11 +469,11 @@ def test_plan_buffer_checks_inputs_and_outputs_against_storage(pi):
     tight = {"kind": "factory", "layout": {"advanced": 12, "launchpads": 1},
              "in_per_day": {"Biofuels": 11520, "Precious Metals": 11520}, "out_per_day": {"Biocells": 1440}}
     b = upkeep.plan_buffer(pi, tight, 3)
-    assert b["capacity_m3"] == 10_500                            # launchpad + command center
+    assert b["capacity_m3"] == 10_000                            # the launchpad: the command center isn't routed
     assert b["in_m3_day"] == pytest.approx(23040 * 0.38, abs=0.1)
-    assert b["visit_every_days"] == pytest.approx(10_500 / (23040 * 0.38), abs=0.05)
-    assert b["restock"]["Biofuels"] == round(11520 * 10_500 / (23040 * 0.38))   # one launchpad load
-    assert b["issues"] and "restock visit every 1.2 days" in b["issues"][0]
+    assert b["visit_every_days"] == pytest.approx(10_000 / (23040 * 0.38), abs=0.05)
+    assert b["restock"]["Biofuels"] == round(11520 * 10_000 / (23040 * 0.38))   # one launchpad load
+    assert b["issues"] and "restock visit every 1.1 days" in b["issues"][0]
     roomy = upkeep.plan_buffer(pi, {**tight, "layout": {"advanced": 12, "launchpads": 1, "storage": 2}}, 3)
     assert roomy["issues"] == [] and roomy["fill_days"] > 3
 
@@ -562,11 +562,13 @@ def test_upkeep_schedule_derives_visits_from_each_colony(pi):
     rows = {r["planet"]: r for r in sch["colonies"]}
 
     f = rows["Planet 12"]
-    assert f["capacity_m3"] == 10_500 and f["used_m3"] == pytest.approx(6720 * 0.38, abs=0.1)
+    assert f["capacity_m3"] == 10_000 and f["used_m3"] == pytest.approx(6720 * 0.38, abs=0.1)
     assert f["next"] == "restock" and f["next_hours"] == pytest.approx(12, abs=0.1)   # 960 PM at 1,920/day
-    assert f["visit_every_days"] == pytest.approx(10_500 / (3840 * 0.38), abs=0.05)
-    assert f["restock"]["Biofuels"] == pytest.approx(1920 * 10_500 / (3840 * 0.38), rel=0.01)
-    assert f["output"] == {"product": "Biocells", "actual": 240.0, "planned": 480, "pct": 50, "state": "soon",
+    every = 10_000 / (3840 * 0.38)            # one launchpad load of inputs; the inputs on it count
+    assert f["visit_every_days"] == pytest.approx(every, abs=0.05)
+    assert f["restock"]["Biofuels"] == pytest.approx(1920 * every - 5760, rel=0.01)
+    assert f["restock"]["Precious Metals"] == pytest.approx(1920 * every - 960, rel=0.01)
+    assert f["output"] == {"product": "Biocells", "actual": 240.0, "planned": 480, "pct": 50, "state": "soon", "full_speed": 240.0,
                          "expects": None}
     assert [s["item"] for s in sch["shortages"]] == ["Precious Metals"]
     assert not f["stale"]

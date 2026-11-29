@@ -276,13 +276,15 @@
     <td class="st-{{ u.state }}">{% if u.next %}{{ {'restart': 'Restart extractors', 'restock': 'Restock inputs', 'collect': 'Collect products'}[u.next] }}
       · {% if u.next_hours <= 0 %}<b>now</b>{% else %}{{ u.next_hours|hours }}{% endif %}{% else %}<span class="muted">nothing scheduled</span>{% endif %}</td>
     <td>{% if u.visit_every_days %}every {{ u.visit_every_days|num(1) }} days
-      {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>{% endif %}
+      {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>
+        <br><span class="muted">{{ u.restock_m3|m3 }}, sized to the storage on its routes{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
-    <td>{% if u.capacity_m3 is none %}<span class="muted">unknown</span>{% else %}{{ u.used_m3|m3 }} / {{ u.capacity_m3|m3 }}
+    <td>{% if u.capacity_m3 is none %}<span class="muted">unknown</span>{% elif not u.capacity_m3 %}<span class="warn">none on a route</span>{% else %}{{ u.used_m3|m3 }} / {{ u.capacity_m3|m3 }}
       <span class="muted">· {{ u.fill_pct }}%</span>{% endif %}</td>
     <td>{% if u.output %}{{ eve_img(u.output.product, 16) }}{{ u.output.actual|num }} {{ u.output.product }}/day
       {% if u.output.expects %}<br><span class="st-{{ u.output.state }}">makes {{ u.output.product }}, plan expects {{ u.output.expects }}</span>
       {% elif u.output.planned %}<br><span class="st-{{ u.output.state }}">{{ u.output.pct }}% of planned {{ u.output.planned|num }}</span>{% elif plan %}<br><span class="muted">not in the active plan</span>{% endif %}
+      {% if u.pace %}<br><span class="muted">{{ u.pace }}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
     <td class="{{ 'warn' if u.stale or u.details_missing or u.details_stale else 'muted' }}">{% if u.details_missing %}not returned by EVE yet
       <br><span class="muted">Refresh again; nothing here is judged until EVE returns this colony.</span>

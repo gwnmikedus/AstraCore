@@ -13,7 +13,7 @@ from typing import Dict, List, Optional
 
 from astracore import db
 from astracore.core import fmt
-from astracore.core.solvegate import GATE, Superseded, cache_key
+from astracore.core.solvegate import GATE, Skipped, Superseded, cache_key
 from astracore.esi import errors as esi_errors
 from astracore.esi.client import ESIClient
 
@@ -488,6 +488,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
                space_mod.selected_systems(area, s.selected_constellations)) if area else {}
     market_access = destinations.access(chars)   # coalition markets: docking access per character (#272)
     books = destinations.without_denied(await market_data(pi, outage), market_access)
+    books_at = prices.cached().get("at")   # read with the books (no await in between): the snapshot they belong to
+    routes_at = carrier.routes_info().get("at")
     cal = calibrated_yield(chars, area) if s.auto_calibrate else None
     head_yield = cal or s.head_yield_per_hour
     # planet richness: your manual overrides win, then what your own extractors measured
@@ -518,7 +520,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     buy = selling.buy_costs(pi, sell_s, books, dropoff, local, origin)
     buy_cap = demand.buy_limits(pi, sell_s, books, hist["markets"], local, optimizer.capital_days(s)) if buy else {}
     return dict(profile_id=profile_id, s=sell_s, solve_s=solve_s, chars=chars, pi=pi, tpl=tpl, area=area,
-                systems=systems, books=books, books_at=prices.cached().get("at"),
+                systems=systems, books=books, books_at=books_at, routes_at=routes_at,
                 books_refreshing=market_refreshing(), history=hist["markets"],
                 history_at=hist["at"], values=values, sell_channels=sell_channels, buy=buy, buy_cap=buy_cap, dropoff=dropoff, local=local, overrides=overrides,
                 manual_overrides=manual, origin=origin, origin_jumps=origin_jumps, seller=seller,
@@ -904,20 +906,51 @@ def _run_plan(ctx) -> dict:
     return res
 
 
-def data_stamp(profile_id: int) -> tuple:
-    """Changes whenever anything a plan depends on changes (characters, overrides, prices, admin values)."""
+# When cached plans are thrown away (#452). Two kinds of data feed a plan:
+# * the pilot's and the admin's (characters, overrides, plan generation, admin defaults, SDE, market access):
+#   `profile_stamp`, part of every plan's cache key, so a change invalidates its plans at once;
+# * shared market data that refreshes on a clock (order books every 3 h, trade history daily, courier tariffs):
+#   `market_stamp`, NOT in the key. Each plan carries the snapshot it was priced with in "comparison_stamp"
+#   (the full data stamp, hashed) and is current only while that is today's (`is_current`).
+# The plan result, saving, exports and the advanced controls only ever use a current plan (`solve`). Answer cards
+# may show a plan priced with the previous snapshot at once (`solve(allow_stale=True)`), labelled with its price
+# time and only while those prices are at most STALE_MAX_AGE old, and are planned again in the background
+# (`refresh_plan`, low priority) and replaced as soon as that is done.
+STALE_MAX_AGE = 2 * prices.MAX_AGE                  # order books a card may still be shown with while it re-plans
+STALE_HISTORY_MAX_AGE = 2 * prices.HISTORY_MAX_AGE  # trade history likewise
+REFRESH_POLL = 0.5                                  # seconds between checks for a free planner slot
+
+
+def profile_stamp(profile_id: int) -> tuple:
+    """Changes whenever the pilot's or admin's planning data changes (characters, overrides, admin values, SDE,
+    coalition-market access). Starts with the profile id (SolveGate.clear relies on that)."""
     rows = db.list_characters(profile_id)
     chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"]) for c in rows)
     return (profile_id, chars, store.plan_generation(profile_id), tuple(sorted(store.planet_overrides(profile_id).items())),
-            prices.cached().get("at"), prices.history_cached().get("at"), carrier.routes_info().get("at"),
             tuple(sorted(store.admin_defaults().items())), sde_loader.stamp(),
             tuple(sorted(destinations.access(rows).items())))   # coalition-market docking access (#272)
 
 
+def market_stamp() -> tuple:
+    """The shared market snapshot now: order books, trade history and courier tariffs, by refresh time."""
+    return prices.cached().get("at"), prices.history_cached().get("at"), carrier.routes_info().get("at")
+
+
+def _ctx_market(ctx: dict) -> tuple:
+    """The market snapshot a planning context was built with (same shape as `market_stamp`)."""
+    return ctx.get("books_at"), ctx.get("history_at"), ctx.get("routes_at")
+
+
+def data_stamp(profile_id: int) -> tuple:
+    """Changes whenever anything a plan depends on changes (characters, overrides, prices, admin values)."""
+    return profile_stamp(profile_id) + market_stamp()
+
+
 def plan_key(profile_id: int, s: Settings) -> str:
-    """Cache key of a full plan: what it depends on now, and the settings it is solved with. The guided
-    setup's comparison cards and the plan result share it, so picking an answer reuses its plan."""
-    return cache_key(data_stamp(profile_id), s.solve_json(), "plan")
+    """Cache key of a full plan: the pilot's planning data and the settings it is solved with, not the market
+    snapshot (see #452 above: a plan carries that itself). The guided setup's comparison cards and the plan
+    result share it, so picking an answer reuses its plan."""
+    return cache_key(profile_stamp(profile_id), s.solve_json(), "plan")
 
 
 def _stamp_for_data(stamp) -> str:
@@ -927,6 +960,43 @@ def _stamp_for_data(stamp) -> str:
 
 def fallback_stamp(profile_id: int) -> str:
     return _stamp_for_data(data_stamp(profile_id))
+
+
+def _ctx_stamp(profile_id: int, ctx: dict) -> str:
+    """The data stamp of a plan built from `ctx`: today's, unless the market data refreshed while the context was
+    being built (it then names the snapshot the context really holds, so the plan is never labelled current)."""
+    market = _ctx_market(ctx)
+    if all(k in ctx for k in ("books_at", "history_at", "routes_at")) and market != market_stamp():
+        return _stamp_for_data(profile_stamp(profile_id) + market)
+    return fallback_stamp(profile_id)
+
+
+def is_current(profile_id: int, result: Optional[dict]) -> bool:
+    """Whether `result` was planned with today's data (pilot, admin and market)."""
+    return bool(result) and result.get("comparison_stamp") == fallback_stamp(profile_id)
+
+
+def _servable_stale(result: dict, now: Optional[float] = None) -> bool:
+    """A card may show this outdated plan while it re-plans: its prices are recent enough to be worth showing."""
+    now = time.time() if now is None else now
+    priced = result.get("priced") or {}
+    books_at, history_at = priced.get("books_at"), priced.get("history_at")
+    if not books_at or now - books_at > STALE_MAX_AGE:
+        return False
+    return not history_at or now - history_at <= STALE_HISTORY_MAX_AGE
+
+
+def _priced_job(ctx: dict, stamp: str):
+    """The blocking solve for the GATE, whose result names the data it was planned with. Stamped inside the
+    job, so every caller sharing the solve sees the same stamp."""
+    books_at, history_at, routes_at = _ctx_market(ctx)
+
+    def job(**kwargs):
+        result = run_plan(ctx, **kwargs)
+        result["comparison_stamp"] = stamp
+        result["priced"] = {"books_at": books_at, "history_at": history_at, "routes_at": routes_at}
+        return result
+    return job
 
 
 class PlanningDataChanged(Exception):
@@ -941,39 +1011,96 @@ def cached_plan(gate, key):
     return result
 
 
-async def solve(profile_id: int, s: Optional[Settings] = None, *, progress=None, gate=None) -> dict:
-    """Full plan, including a qualified fallback for these exact requested settings and data."""
+def _stored_fallback(profile_id: int, s: Settings, gate, key: str) -> Optional[dict]:
+    """A qualified fallback saved for these settings and exactly today's data, into the GATE cache."""
+    stamp = fallback_stamp(profile_id)
+    result = store.plan_fallback(profile_id, s, stamp)
+    if result is not None:
+        result.setdefault("comparison_stamp", stamp)
+        gate.remember(key, result)
+    return result
+
+
+async def solve(profile_id: int, s: Optional[Settings] = None, *, progress=None, gate=None,
+                allow_stale: bool = False) -> dict:
+    """Full plan, including a qualified fallback for these exact requested settings and data.
+
+    Always a plan on today's data, unless `allow_stale` (answer cards only): then a cached plan whose only
+    difference is an older market snapshot (`_servable_stale`) comes back at once; `is_current` tells the
+    caller, which re-plans it with `refresh_plan`. A pilot's or admin's data change is never served stale."""
     gate = gate or GATE
     s = s or store.load_settings(profile_id)
     generation = store.plan_generation(profile_id)
     key = plan_key(profile_id, s)
     result = cached_plan(gate, key)
-    if result is not None:
-        # The full key proves which data produced a server-owned warm/direct result.
-        result.setdefault("comparison_stamp", _stamp_for_data(json.loads(key)[0]))
+    if result is not None and is_current(profile_id, result):
         return result
-    result = store.plan_fallback(profile_id, s, fallback_stamp(profile_id))
+    stale = result if result is not None and allow_stale and _servable_stale(result) else None
+    result = _stored_fallback(profile_id, s, gate, key)
     if result is not None:
-        gate.remember(key, result)
         return result
+    if stale is not None:
+        return stale
     ctx = await planning_context(profile_id, copy.deepcopy(s), persist_default=False)
     if store.plan_generation(profile_id) != generation:
         raise Superseded()
     # A refresh may have changed the data stamp while building the context.
     key = plan_key(profile_id, s)
-    result = store.plan_fallback(profile_id, s, fallback_stamp(profile_id))
+    result = _stored_fallback(profile_id, s, gate, key)
     if result is not None:
-        gate.remember(key, result)
         return result
-    stamp = fallback_stamp(profile_id)
-    result = await gate.cached(key, run_plan, ctx, **({"progress": progress} if progress else {}))
-    if fallback_stamp(profile_id) != stamp:
-        gate.discard(key)
-        if store.plan_generation(profile_id) != generation:
-            raise Superseded()
+    profile = profile_stamp(profile_id)
+    stamp = _ctx_stamp(profile_id, ctx)
+    result = await gate.cached(key, _priced_job(ctx, stamp), accept=lambda r: r.get("comparison_stamp") == stamp,
+                               **({"progress": progress} if progress else {}))
+    if not is_current(profile_id, result):
+        if profile_stamp(profile_id) != profile:
+            gate.discard(key)        # the pilot's own data changed meanwhile: never reuse this plan
+            if store.plan_generation(profile_id) != generation:
+                raise Superseded()
+            raise PlanningDataChanged()
+        # Only the market snapshot moved on while planning: the plan stays cached as an outdated one.
+        if allow_stale and _servable_stale(result):
+            return result
         raise PlanningDataChanged()
-    result["comparison_stamp"] = stamp
     return result
+
+
+async def refresh_plan(profile_id: int, s: Settings, wanted, deadline: float, gate=None) -> Optional[dict]:
+    """Low priority: make sure the GATE holds a current plan for `s`, solving it only in a slot nobody is waiting
+    for (GATE.warm), so it never delays a pilot's own request by more than the solve already running. Returns
+    the current plan, or None once `wanted()` turns false or the planner stayed busy until `deadline`
+    (time.monotonic()). Never raises for a busy planner."""
+    gate = gate or GATE
+    s = copy.deepcopy(s)
+    while wanted():
+        key = plan_key(profile_id, s)
+        result = cached_plan(gate, key)
+        if result is not None and is_current(profile_id, result):
+            return result
+        result = _stored_fallback(profile_id, s, gate, key)
+        if result is not None:
+            return result
+        if time.monotonic() > deadline:
+            return None
+        if gate.idle():
+            ctx = await planning_context(profile_id, copy.deepcopy(s), persist_default=False)
+            if not wanted():
+                return None
+            key = plan_key(profile_id, s)
+            profile = profile_stamp(profile_id)
+            stamp = _ctx_stamp(profile_id, ctx)
+            try:
+                solved = await gate.warm(key, _priced_job(ctx, stamp), accept=lambda r: r.get("comparison_stamp") == stamp)
+            except Skipped:
+                solved = False       # a pilot's request took the slot meanwhile: wait for the next one
+            if solved and profile_stamp(profile_id) != profile:
+                gate.discard(key)    # the pilot's data changed (a reset, say) while planning: never keep this plan
+                continue
+            if solved:
+                continue             # the loop checks it is still current
+        await asyncio.sleep(REFRESH_POLL)
+    return None
 
 
 def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:

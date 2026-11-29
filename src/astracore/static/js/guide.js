@@ -424,7 +424,25 @@ function setHint(text) {
 function needsOwnTrip() {
   return !st.auto_area && !!st.selected_constellations?.length && !SELL_COVERAGE.local && !SELL_COVERAGE.courier && !SELL_COVERAGE.trade_hub && !st.use_self_haul;
 }
-function compareBase() { return needsOwnTrip() && !answered.has('sell') ? {...st, ...SELL.self} : {...st}; }
+// The answers comparisons start from. Before Selling is answered: the pilot's own trip when nothing else reaches
+// a market, and for Products and Buying the best-paying route the drop-off has (#391, see cardSelling).
+function compareBase(step) {
+  if (!answered.has('sell')) {
+    if (needsOwnTrip()) return {...st, ...SELL.self};
+    if (step && MARKET_STEPS.has(step.id) && cardSelling().route === 'best') return {...st, ...SELL.orders};
+  }
+  return {...st};
+}
+function sellAnswerLabel() {
+  const step = STEPS.find(s => s.id === 'sell');
+  const id = step.match(st) === 'self_own' ? 'self' : step.match(st);
+  const o = (step.allOptions || step.options).find(x => x.id === id);
+  return o ? (id === 'courier' && SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier ? 'Sell at the trade hub' : o.label) : '';
+}
+function cardSelling() {
+  const sellAnswered = answered.has('sell');
+  return FLOW.cardSelling(SELL_COVERAGE, {sellAnswered, sellLabel: sellAnswered ? sellAnswerLabel() : '', ownTrip: needsOwnTrip()});
+}
 function ownTripNoteHTML(step) {
   if (!needsOwnTrip() || routineOnly(step)) return '';
   return step.id === 'sell'
@@ -442,7 +460,8 @@ function marketAccessHTML(step) {
   if (!MARKET_STEPS.has(step.id) || !st.selected_constellations?.length) return '';
   const access = marketAccess();
   if (!access.summary) return '';
-  return `<p class="market-access${access.limited ? ' limited' : ''}" id="market-access">${AC.icon(access.limited ? 'store' : 'truck')}<span>${esc(access.summary)}</span></p>`;
+  const assumed = cardSelling().text;
+  return `<p class="market-access${access.limited ? ' limited' : ''}" id="market-access">${AC.icon(access.limited ? 'store' : 'truck')}<span>${esc(access.summary)}${assumed ? ` ${esc(assumed)}` : ''}</span></p>`;
 }
 // The answers here leave the plan as it is because nothing outside the home market is reachable: say why.
 function cannotChangeHTML(step, res) {
@@ -511,7 +530,7 @@ function prefetchNext(step) {
   if (!next || next.id === 'home' || !next.options || !st.home_system || !st.selected_constellations?.length) return;
   prefetchTimer = setTimeout(() => {
     if (STEPS[cur] !== step || saving) return;
-    AC.post(API + '/whatif', {base: compareBase(), prefetch: true,
+    AC.post(API + '/whatif', {base: compareBase(next), prefetch: true,
       options: stepOptions(next).map(o => ({id: o.id, patch: o.patch}))});
   }, 400);
 }
@@ -791,7 +810,7 @@ async function load(step) {
   delete results[step.id];
   complete[step.id] = false;
   paint(step);
-  const base = compareBase();
+  const base = compareBase(step);
   // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them.
   const cards = {};
   const end = await AC.postStream(API + '/whatif', {base, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
@@ -814,7 +833,9 @@ async function load(step) {
   const coverage = rows.find(r => r.selling_coverage)?.selling_coverage;
   if (!st.auto_area && coverage && JSON.stringify(coverage) !== JSON.stringify(SELL_COVERAGE)) {
     SELL_COVERAGE = coverage;
-    if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
+    // A route that became reachable (or not) changes what the cards assume: plan them again.
+    if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note') ||
+        !!compareBase(step).use_sell_orders !== !!base.use_sell_orders) { showQuestion(step); return; }
     if ($('market-access')) $('market-access').outerHTML = marketAccessHTML(step);
   }
   results[step.id] = Object.fromEntries(rows.map(x => [x.id, x]));

@@ -565,15 +565,27 @@ function showHome(step) {
     <p>Your home anchors every travel comparison and stays your collection and shipping point. Alliance sovereignty does not choose a different base for you.</p>
     <form id="home-form">
       <label for="home-system">Home system</label>
-      <input id="home-system" name="home_system" value="${esc(st.home_system || '')}" maxlength="100" autocomplete="off" required placeholder="Full solar-system name">
-      <p class="muted">Use the full EVE system name. You will choose how far to travel from here next.</p>
+      <div class="system-picker">
+        <input id="home-system" name="home_system" value="${esc(st.home_system || '')}" maxlength="100" autocomplete="off" spellcheck="false" required placeholder="Start typing a system name" aria-describedby="home-system-help">
+        <ul id="home-system-list" class="system-list" aria-label="Matching systems" hidden></ul>
+      </div>
+      <p id="home-system-status" class="sr-only" aria-live="polite"></p>
+      <p class="muted" id="home-system-help">Type two or more letters: your area and courier pickups are listed first. You will choose how far to travel from here next.</p>
       <p id="home-error" class="bad" role="status"></p>
       <section id="home-reach" class="home-reach" aria-live="polite" hidden></section>
       <div class="nav"><button type="button" class="outline" id="back">Back</button><button type="submit" id="home-next">Continue</button></div>
     </form>`;
   $('back').onclick = () => { if (!saving) go(backIndex()); };
-  $('home-system').onchange = () => loadHomeReach($('home-system').value.trim());
-  if (st.home_system) loadHomeReach(st.home_system);
+  let reachFor = null;
+  const reach = name => { if (name !== reachFor) { reachFor = name; loadHomeReach(name); } };
+  $('home-system').onchange = () => reach($('home-system').value.trim());
+  if (st.home_system) reach(st.home_system);
+  if (AC.systemPicker && $('home-system').addEventListener) {
+    const systems = (q, signal) => fetch(API + '/home/systems?' + new URLSearchParams({q}), {credentials: 'same-origin', signal})
+      .then(r => r.ok ? r.json() : {systems: []}).then(d => d.systems || []);
+    AC.systemPicker.attach($('home-system'), $('home-system-list'), $('home-system-status'), {search: systems, onPick: reach});
+    systems('').catch(() => {});   // starts loading the full system list on the server, if it's missing
+  }
   $('home-form').onsubmit = async event => {
     event.preventDefault();
     if (saving) return;

@@ -46,7 +46,7 @@ from .planner import bases, compare, nextup, operate, optimizer, prices, selling
 from .planner import skills as skills_mod
 from .planner.checklist import OWN_TRIP_NOTE
 from .settings import ADMIN_FIELDS, HOUR_DEFAULTS, TEXT_LIMITS, Settings, time_weights
-from .static_data import dalshooth, sde_loader, carrier
+from .static_data import dalshooth, sde_loader, carrier, universe
 
 log = logging.getLogger("astracore")
 router = APIRouter(prefix="/pi", dependencies=[Depends(require_user)])
@@ -308,6 +308,19 @@ async def api_home(request: Request, name: str):
     await service.courier_reach(home["name"], area)
     return JSONResponse({"home_system": home["name"], "selected_constellations": [home["constellation_id"]],
                          "selling_coverage": selling.coverage(home["name"], area)})
+
+
+@router.get("/api/home/systems")
+async def api_home_systems(request: Request, q: str = ""):
+    """The Home step's autocomplete: solar systems matching `q`, the pilot's own space first (#392).
+
+    Ranks stored data only (the last loaded area, courier pickups, the SDE system list): never calls out."""
+    pid = _pid(request)
+    universe.refresh_soon()
+    area = service.cached_area(service.planning_characters(pid), store.load_settings(pid))
+    systems = universe.search(q[:TEXT_LIMITS["home_system"]],
+                              universe.own_systems(area, carrier.courier_origins()), universe.cached())
+    return JSONResponse({"systems": systems, "all_systems": bool(universe.cached())})
 
 
 @router.get("/api/home/bases")

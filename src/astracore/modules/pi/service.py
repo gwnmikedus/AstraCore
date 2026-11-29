@@ -91,6 +91,12 @@ async def load_space(chars, s: Settings, force: bool = False, outage: Optional[e
     return area
 
 
+def cached_area(chars, s: Settings) -> Optional[dict]:
+    """The area these characters and settings last resolved, from the database only (no ESI call)."""
+    query = db.kv_get(_area_owner(chars, s))
+    return area_mod.cached(query) if query else None
+
+
 SPACE_ALLIANCES_KEY = "pi_space_alliances:"   # alliances the saved area selection was made for, per profile
 SPACE_NOTICE_KEY = "pi_space_notice:"         # why the selection was reset, shown on Area and Plan
 SPACE_NOTICE_FOR = 7 * 86400

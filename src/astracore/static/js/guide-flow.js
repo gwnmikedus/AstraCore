@@ -87,6 +87,22 @@
            'You choose how to sell at the Selling step, where you can also haul to Jita or Amarr yourself.'};
   }
 
+  // Which selling route Products and Buying cards are valued with (#391). Those steps come before Selling, so
+  // until Selling is answered they assume the best-paying route the drop-off reaches: with a courier (or at a
+  // trade hub) that's Jita / Amarr with sell orders listed, which also covers selling into buy orders. Without
+  // one it's the pilot's own trip ('own', said by the own-trip note) or the home market ('', explained by
+  // marketAccess). Once Selling is answered the cards use that answer. Returns {route, text}:
+  // route = 'answer' | 'best' | 'own' | '' and text = the sentence the step shows ('' = nothing to add).
+  function cardSelling(coverage, {sellAnswered = false, sellLabel = '', ownTrip = false} = {}) {
+    const c = coverage || {};
+    if (sellAnswered) return {route: 'answer', text: sellLabel ? `These cards use your Selling answer: ${sellLabel}.` : ''};
+    if (ownTrip) return {route: 'own', text: ''};
+    if (!c.courier && !c.trade_hub) return {route: '', text: ''};
+    const where = c.courier ? 'courier to Jita / Amarr' : 'sell at the trade hub';
+    return {route: 'best', text: `Until you choose at Selling, these cards assume the best-paying route: ${where} and list sell orders. ` +
+      'Selling then compares it with simpler routes.'};
+  }
+
   // Do answers that allow more (a higher tier, a bigger buy budget) leave the plan as it is? rows: one per
   // answer in order, {value, mix, capital} or null for a card without a plan; same(a, b): ISK about the same.
   // 'all' = every answer gives the same plan, 'some' = at least one gives the same plan as the answer before it.
@@ -98,7 +114,7 @@
     return ok.some((r, i) => i > 0 && alike(ok[i - 1], r)) ? 'some' : '';
   }
 
-  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, alikeAnswers, PLAN_STAGES};
+  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

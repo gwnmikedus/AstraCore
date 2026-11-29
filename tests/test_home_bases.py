@@ -90,7 +90,7 @@ def test_candidates_keep_separate_bases_in_a_pocket_that_reaches_the_same_planet
 def test_candidates_leave_room_for_nearby_systems_when_many_pickups(monkeypatch):
     _couriers(monkeypatch, origins=tuple(f"PICKUP{i}" for i in range(10)))
     rows = bases.candidates("HUB", _wide_area(), Settings(max_jumps=1))
-    assert len(rows) == bases.MAX_BASES == routes.WHATIF_OPTIONS
+    assert len(rows) == bases.MAX_BASES <= routes.WHATIF_OPTIONS
     assert sum(row["kind"] == "area" for row in rows) == bases.MAX_AREA_BASES
 
 

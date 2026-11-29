@@ -102,7 +102,8 @@ const STEPS = [
      {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
    match: st => {
      const k = Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null;
-     return k === 'self' && sellBuyPatch() && !st.buy_inputs ? 'self_own' : k;
+     const own = k === 'self' ? 'self_own' : k === 'courier' || k === 'orders' ? 'courier_own' : null;
+     return own && sellBuyPatch() && !st.buy_inputs ? own : k;
    }},
   {id: 'batch', title: 'Batches', q: 'How often do you want to sell a batch?', metric: 'sell',
    intro: 'Couriers charge a minimum fee per contract. Bigger, less frequent batches spread that fee; smaller ones turn into ISK sooner.',
@@ -424,7 +425,25 @@ function setHint(text) {
 function needsOwnTrip() {
   return !st.auto_area && !!st.selected_constellations?.length && !SELL_COVERAGE.local && !SELL_COVERAGE.courier && !SELL_COVERAGE.trade_hub && !st.use_self_haul;
 }
-function compareBase() { return needsOwnTrip() && !answered.has('sell') ? {...st, ...SELL.self} : {...st}; }
+// The answers comparisons start from. Before Selling is answered: the pilot's own trip when nothing else reaches
+// a market, and for Products and Buying the best-paying route the drop-off has (#391, see cardSelling).
+function compareBase(step) {
+  if (!answered.has('sell')) {
+    if (needsOwnTrip()) return {...st, ...SELL.self};
+    if (step && MARKET_STEPS.has(step.id) && cardSelling().route === 'best') return {...st, ...SELL.orders};
+  }
+  return {...st};
+}
+function sellAnswerLabel() {
+  const step = STEPS.find(s => s.id === 'sell');
+  const id = step.match(st) === 'self_own' ? 'self' : step.match(st);
+  const o = (step.allOptions || step.options).find(x => x.id === id);
+  return o ? (id === 'courier' && SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier ? 'Sell at the trade hub' : o.label) : '';
+}
+function cardSelling() {
+  const sellAnswered = answered.has('sell');
+  return FLOW.cardSelling(SELL_COVERAGE, {sellAnswered, sellLabel: sellAnswered ? sellAnswerLabel() : '', ownTrip: needsOwnTrip()});
+}
 function ownTripNoteHTML(step) {
   if (!needsOwnTrip() || routineOnly(step)) return '';
   return step.id === 'sell'
@@ -442,7 +461,8 @@ function marketAccessHTML(step) {
   if (!MARKET_STEPS.has(step.id) || !st.selected_constellations?.length) return '';
   const access = marketAccess();
   if (!access.summary) return '';
-  return `<p class="market-access${access.limited ? ' limited' : ''}" id="market-access">${AC.icon(access.limited ? 'store' : 'truck')}<span>${esc(access.summary)}</span></p>`;
+  const assumed = cardSelling().text;
+  return `<p class="market-access${access.limited ? ' limited' : ''}" id="market-access">${AC.icon(access.limited ? 'store' : 'truck')}<span>${esc(access.summary)}${assumed ? ` ${esc(assumed)}` : ''}</span></p>`;
 }
 // The answers here leave the plan as it is because nothing outside the home market is reachable: say why.
 function cannotChangeHTML(step, res) {
@@ -470,7 +490,7 @@ function stepOptions(step) {
     const stage = stageText(SELL_COVERAGE.stage);
     if (stage)
       options = options.map(o => o.id === 'courier' || o.id === 'orders' ? {...o, blurb: `${stage} to Jita / Amarr. ${o.blurb} Your trip to the pickup counts in your time.`} : o);
-    options = splitSelfHaul(options);
+    options = splitCourier(splitSelfHaul(options));
   }
   const m = step.match(st);
   if (step.custom && m != null && !options.some(o => o.id === m))
@@ -501,6 +521,21 @@ function splitSelfHaul(options) {
      blurb: 'Your Buying answer stays: you also haul the inputs your factories buy. Check the cargo per trip.'}]);
 }
 
+// The same for couriers (#390): bought inputs come in by courier too, often more m³ than one contract takes.
+// One "own production only" card for the courier answer the current answers use (sell orders or buy orders).
+function splitCourier(options) {
+  const buy = sellBuyPatch();
+  if (!buy) return options;
+  const id = Object.entries(SELL.orders || {}).every(([f, v]) => !!st[f] === v) ? 'orders' : 'courier';
+  const at = options.findIndex(o => o.id === id);
+  if (at < 0) return options;
+  const o = options[at];
+  return [...options.slice(0, at + 1), {...o, id: 'courier_own', label: `${o.label}, own production only`,
+    patch: {...SELL[id], buy_inputs: false, input_budget_isk: 0},
+    blurb: 'The courier carries only what your own planets make, no bought inputs. Picking this also sets Buying to own production.'},
+    ...options.slice(at + 1)];
+}
+
 // While the pilot reads this question, the server plans the next question's cards with the answer picked
 // here, at low priority (only in a free planner slot; a newer pick replaces the request). Continue then
 // usually finds every card already planned.
@@ -511,7 +546,7 @@ function prefetchNext(step) {
   if (!next || next.id === 'home' || !next.options || !st.home_system || !st.selected_constellations?.length) return;
   prefetchTimer = setTimeout(() => {
     if (STEPS[cur] !== step || saving) return;
-    AC.post(API + '/whatif', {base: compareBase(), prefetch: true,
+    AC.post(API + '/whatif', {base: compareBase(next), prefetch: true,
       options: stepOptions(next).map(o => ({id: o.id, patch: o.patch}))});
   }, 400);
 }
@@ -803,7 +838,7 @@ async function load(step) {
   delete results[step.id];
   complete[step.id] = false;
   paint(step);
-  const base = compareBase();
+  const base = compareBase(step);
   // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them.
   const cards = {};
   const end = await AC.postStream(API + '/whatif', {base, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
@@ -826,7 +861,9 @@ async function load(step) {
   const coverage = rows.find(r => r.selling_coverage)?.selling_coverage;
   if (!st.auto_area && coverage && JSON.stringify(coverage) !== JSON.stringify(SELL_COVERAGE)) {
     SELL_COVERAGE = coverage;
-    if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note')) { showQuestion(step); return; }
+    // A route that became reachable (or not) changes what the cards assume: plan them again.
+    if (step.id === 'sell' || needsOwnTrip() !== !!$('own-trip-note') ||
+        !!compareBase(step).use_sell_orders !== !!base.use_sell_orders) { showQuestion(step); return; }
     if ($('market-access')) $('market-access').outerHTML = marketAccessHTML(step);
   }
   results[step.id] = Object.fromEntries(rows.map(x => [x.id, x]));
@@ -938,6 +975,7 @@ function paint(step) {
     else if (step.metric === 'buy') primary.push([AC.icon('wallet') + 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
     else primary.push(rows.shift());
     if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip));
+    else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
     if (t.transfers) rows.push([AC.icon('handshake') + 'Transfers', t.transfers]);
     if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
     if (r.holds) rows.push([AC.icon('pause') + 'Batches held back', r.holds]);
@@ -953,7 +991,7 @@ function paint(step) {
         <div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>
       </details>
-      ${tripWarningHTML(r.self_haul_trip)}
+      ${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
       ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified ? `<p class="help-line">${HOME_SALE_NOTE}</p>` : ''}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
       ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`;
     const barWidth = Math.max(3, v / top * 100);
@@ -977,10 +1015,16 @@ function paint(step) {
 function tripRow(trip) {
   return [AC.icon('truck') + 'Haul / trip', `${m3(trip.trip_m3)}${trip.trips > 1 ? ` · ${trip.trips} loads` : ''}`];
 }
+// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs.
+function courierRow(c) {
+  return [AC.icon('truck') + 'Courier / batch', `${m3(c.trip_m3)}${c.contracts > c.legs.length ? ` · ${c.contracts} contracts` : ''}`];
+}
 function tripWarningHTML(trip) {
   if (!trip) return '';
   const out = [];
-  if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
+  if (trip.over_capacity && trip.legs) out.push(...trip.legs.filter(l => l.contracts > 1).map(l =>
+    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts).`));
+  else if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
   if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';
 }

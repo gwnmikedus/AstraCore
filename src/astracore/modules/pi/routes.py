@@ -560,7 +560,7 @@ async def api_save(request: Request):
     return JSONResponse({"ok": True})
 
 
-WHATIF_OPTIONS = 6          # answer cards per question at most
+WHATIF_OPTIONS = 7          # answer cards per question at most (Selling with bought inputs: two own-production cards)
 PREFETCH_PATIENCE = 20.0    # seconds background warming waits for an idle planner before giving up
 PREFETCH_POLL = 0.5
 QUEUE_UPDATE = 1.0          # seconds between queue-position updates on a streamed comparison

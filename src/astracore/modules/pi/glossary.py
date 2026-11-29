@@ -29,8 +29,8 @@ GLOSSARY: List[Dict[str, str]] = [
              "about the same."},
     {"id": "time-estimate", "term": "Your time per week",
      "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It adds up extractor "
-             "restarts, logins, pickups, systems visited, the volume hauled, factory restocks, transfers and "
-             "contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
+             "restarts, logins, pickups, each character's round through its systems and the gate jumps on the "
+             "way, the volume hauled, factory restocks, transfers and contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
     {"id": "p0-p4", "term": "P0 to P4",
      "text": "The tiers of PI products. P0 is the raw resource your extractors pull from a planet. A miner colony "
              "turns it into P1. Factory colonies combine P1 into P2, P2 into P3, and P3 (sometimes with P1) into P4. "
@@ -129,13 +129,14 @@ def time_note() -> str:
     """How the time estimate adds up: the minutes from planner/compare.py, so they can't drift apart."""
     c = compare
     return (f"A rough yardstick, the same for every answer: {_num(c.MIN_PER_RESTART)} min per extractor restart, "
-            f"{_num(c.MIN_PER_LOGIN)} min per character login, {_num(c.MIN_PER_PICKUP)} min per colony pickup and "
-            f"{_num(c.MIN_PER_SYSTEM_VISIT)} min per system on each pickup round, {_num(c.MIN_PER_60K_M3)} min per "
-            f"60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory restock, {_num(c.MIN_PER_TRANSFER)} min "
-            f"per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per batch and {_num(c.MIN_PER_PURCHASE)} min "
-            f"to buy and courier bought inputs per restock (+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell "
-            f"orders). When the courier picks up a few jumps away, each batch adds a round trip there at "
-            f"{_num(c.MIN_PER_JUMP)} min per jump.")
+            f"{_num(c.MIN_PER_LOGIN)} min per character login, {_num(c.MIN_PER_PICKUP)} min per colony pickup, "
+            f"{_num(c.MIN_PER_60K_M3)} min per 60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory "
+            f"restock, {_num(c.MIN_PER_TRANSFER)} min per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per "
+            f"batch and {_num(c.MIN_PER_PURCHASE)} min to buy and courier bought inputs per restock "
+            f"(+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders). Every visit, each character flies a "
+            f"round from the drop-off through the systems of its colonies: {_num(c.MIN_PER_SYSTEM_VISIT)} min per "
+            f"system it stops in (a system two characters visit counts twice) and {_num(c.MIN_PER_JUMP)} min per "
+            f"gate jump. When the courier picks up a few jumps away, each batch adds a round trip there too.")
 
 
 def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = False) -> Dict[str, Dict[str, str]]:

@@ -104,12 +104,16 @@ def test_time_weights_follow_the_goal():
     assert hour_value({"effort": 100, "hour_isk": 200e6}) == 0 and hour_value({}) == HOUR_DEFAULTS["balanced"]
     # below the ~150M ISK/h where a courier route from deep null planned nothing at all
     assert max(HOUR_DEFAULTS.values()) < 150e6
-    # the same minutes as the time estimate: 20 min per 60,000 m3, 5 min per system per pickup round,
-    # 3 min per factory restock per extractor cycle
+    # the same minutes as the time estimate: 20 min per 60,000 m3, 5 min per system a character visits and 1.5 min
+    # per gate jump of its round on every visit (every extractor cycle, not every shipment), 3 min per factory
+    # restock per extractor cycle
     w = time_weights(Settings(effort=0, ship_every_days=7, cycle_days=3))
     per_min = HOUR_DEFAULTS["passive"] / 60
     assert w["isk_per_m3"] == pytest.approx(per_min * 20 / 60000)
-    assert w["isk_per_system"] == pytest.approx(per_min * 5 / 7) and w["isk_per_factory"] == pytest.approx(per_min * 3 / 3)
+    assert w["isk_per_system"] == pytest.approx(per_min * 5 / 3) and w["isk_per_factory"] == pytest.approx(per_min * 3 / 3)
+    assert w["isk_per_jump"] == pytest.approx(per_min * 1.5 / 3)
+    assert time_weights(Settings(effort=0, ship_every_days=28, cycle_days=3))["isk_per_system"] == w["isk_per_system"]
+    assert most["isk_per_jump"] == 0
     assert hour_value(Settings(effort=30)) == HOUR_DEFAULTS["balanced"]
 
 

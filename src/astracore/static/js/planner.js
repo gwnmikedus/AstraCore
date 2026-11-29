@@ -171,8 +171,8 @@ function render(res, st) {
   updateSellingCoverage(res.selling_coverage);
   const w = res.weights || {};
   $('h-effort').textContent = w.isk_per_m3 !== undefined
-    ? (w.isk_per_m3 > 0 ? `Extra work has to earn ${AC.iskRound(hourValue())} ISK an hour: each m³ hauled is weighed at ${num(w.isk_per_m3)} ISK, each system on the pickup round ` +
-       `${isk(w.isk_per_system)}/day and each factory to restock ${isk(w.isk_per_factory)}/day.` : 'Only income counts: extra work is taken on for any extra ISK.') : '';
+    ? (w.isk_per_m3 > 0 ? `Extra work has to earn ${AC.iskRound(hourValue())} ISK an hour: each m³ hauled is weighed at ${num(w.isk_per_m3)} ISK, each system a character visits ` +
+       `${isk(w.isk_per_system)}/day, each gate jump of its round ${isk(w.isk_per_jump || 0)}/day and each factory to restock ${isk(w.isk_per_factory)}/day.` : 'Only income counts: extra work is taken on for any extra ISK.') : '';
   EXPORT_Q = res.result_id ? '?result=' + encodeURIComponent(res.result_id) : '';
   $('result').innerHTML = planHTML(res);
   if (!res.result_id) {

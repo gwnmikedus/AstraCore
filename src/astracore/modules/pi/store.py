@@ -276,6 +276,8 @@ def _remaining_plan_totals(result: dict, settings: Settings) -> None:
     result.setdefault("totals", {}).update(
         colonies=len(colonies), systems=len({x["system"] for x in colonies if x.get("system")}),
         system_visits=sum(len(ch["systems"]) for ch in result.get("characters", [])),
+        route_jumps=sum(int((ch.get("route") or {}).get("round_trip_jumps") or 0)
+                        for ch in result.get("characters", [])),
         miners=miners, factories=len(colonies) - miners,
         restarts_per_week=round(miners * 7 / max(0.5, settings.cycle_days), 1),
         transfers=len(result.get("transfers", [])),

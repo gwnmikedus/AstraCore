@@ -75,6 +75,15 @@ async def region_orders(esi: ESIClient, region_id: int, type_id: int,
         return None
 
 
+async def region_buy_orders(esi: ESIClient, region_id: int) -> Optional[List[dict]]:
+    """Every buy order in a region (all types, every page), or None when ESI didn't answer. Player structures
+    only appear here with their ranged buy orders (see pi/static_data/destinations.py)."""
+    try:
+        return await esi.get(f"/markets/{region_id}/orders/", params={"order_type": "buy"}, ttl=1800)
+    except ESIError:
+        return None
+
+
 async def region_history(esi: ESIClient, region_id: int, type_id: int) -> Optional[List[dict]]:
     """Daily volume and average price of one type in a region (ESI refreshes it once a day), or None
     when ESI didn't answer: like the order books, a failed fetch must not look like no trade."""

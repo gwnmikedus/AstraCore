@@ -67,7 +67,11 @@ def kv(monkeypatch):
 def _orders(monkeypatch, answer):
     async def region_orders(esi, region_id, type_id, force=False):
         return answer(region_id, type_id)
+
+    async def region_buy_orders(esi, region_id):   # coalition markets: every buy order of a region at once
+        return answer(region_id, None)
     monkeypatch.setattr(prices.public, "region_orders", region_orders)
+    monkeypatch.setattr(prices.public, "region_buy_orders", region_buy_orders)
 
 
 def test_cache_key_is_versioned_past_books_without_depth():

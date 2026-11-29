@@ -36,7 +36,8 @@ def test_defaults_plan_with_humpback_only_and_offer_no_buyback(monkeypatch):
     assert r["provider"] == "humpback" and r["min_fee"] == 5_000_000 and r["max_m3"] == 60_000
     assert carrier.route("7G-QIG", carrier.JITA) is None          # VOC is inactive
     assert carrier.assignee(r) == "Humpback Whale Logistic"
-    assert selling.coverage("O4T-Z5", None) == {"local": True, "buyback": False, "courier": True, "trade_hub": False}
+    assert selling.coverage("O4T-Z5", None) == {"local": True, "buyback": False, "courier": True, "trade_hub": False,
+                                                   "coalition": ["HY-RWO", "UALX-3", "C-J6MT", "N-HK93"]}
 
 
 def test_env_list_switches_a_stopped_provider_back_on(monkeypatch):
@@ -107,7 +108,7 @@ def test_reference_lists_every_provider_without_refreshing(browser, monkeypatch)
     page = browser().get('/couriers').text
     assert 'Humpback Whale Logistic' in page and 'Used in plans' in page
     assert 'VOC Hauling' in page and 'Not used: Stopped in November 2026.' in page
-    assert 'Fallback values recorded on 27 November 2026' in page and 'Daily' in page and 'Weekly' in page
+    assert 'Fallback values recorded on 29 November 2026' in page and 'Daily' in page and 'Weekly' in page
     assert carrier.HUMPBACK.site in page and carrier.VOC.buyback_site in page
     assert page.index('Humpback Whale Logistic') < page.index('VOC Hauling')
 

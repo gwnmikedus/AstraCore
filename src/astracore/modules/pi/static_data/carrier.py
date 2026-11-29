@@ -132,8 +132,9 @@ HUMPBACK = Provider(
     id="humpback", name="Humpback", full_name="Humpback Whale Logistic",
     corp_name="Humpback Whale Logistic", corp_id=98593679,
     site="https://dc.eve-hs.top/#/tool/tools_kuaidi",
-    about="Dracarys.' courier service between its home systems and Jita (daily) or Amarr (weekly).",
-    recorded="27 November 2026",
+    about="Dracarys.' courier service between its home systems and Jita (daily) or Amarr (weekly), and weekly "
+          "to coalition markets such as UALX-3, C-J6MT and HY-RWO.",
+    recorded="29 November 2026",
     source_url="https://api.eve-hs.top:13002/getRoute", parse=parse_humpback,
     pickup_regions={"O4T-Z5": "Paragon Soul", "R-ARKN": "Esoteria"},
     fallback=(
@@ -145,6 +146,21 @@ HUMPBACK = Provider(
         (JITA, "R-ARKN", 5_000_000, 1250, 1.0, 340_000, "Daily"),
         (AMARR, "O4T-Z5", 5_000_000, 1250, 1.0, 340_000, "Weekly"),
         (AMARR, "R-ARKN", 5_000_000, 1250, 1.0, 340_000, "Weekly"),
+        # coalition markets (static_data/destinations.py, #272): no collateral fee
+        ("O4T-Z5", "HY-RWO", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("O4T-Z5", "UALX-3", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("O4T-Z5", "C-J6MT", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("O4T-Z5", "N-HK93", 5_000_000, 1750, 0.0, 340_000, "Daily"),
+        ("R-ARKN", "HY-RWO", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("R-ARKN", "UALX-3", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("R-ARKN", "C-J6MT", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("C-J6MT", "O4T-Z5", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("C-J6MT", "R-ARKN", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("UALX-3", "O4T-Z5", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("UALX-3", "R-ARKN", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        (JITA, "HY-RWO", 5_000_000, 950, 1.0, 340_000, "Weekly"),
+        (JITA, "UALX-3", 5_000_000, 950, 1.0, 340_000, "Weekly"),
+        (JITA, "N-HK93", 5_000_000, 600, 0.0, 340_000, "Daily"),
     ),
 )
 

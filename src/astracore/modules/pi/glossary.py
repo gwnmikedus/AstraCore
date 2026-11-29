@@ -75,8 +75,9 @@ GLOSSARY: List[Dict[str, str]] = [
      "text": "Selling products straight to a buyer where you are, at a set share of the Jita buy price. No hauling "
              "and no waiting, but a bit less ISK. Only offered when an active courier runs one; Humpback doesn't."},
     {"id": "courier", "term": "Courier",
-     "text": "A hauling service: you give it a courier contract at its pickup and it flies the goods to Jita or "
-             "Amarr for a fee, per m³ plus a share of the collateral, with a minimum per contract. AstraCore plans "
+     "text": "A hauling service: you give it a courier contract at its pickup and it flies the goods to Jita, "
+             "Amarr or a coalition market (such as UALX-3) for a fee, per m³ plus a share of the collateral, with a "
+             "minimum per contract. AstraCore plans "
              "with every courier on the Couriers page that runs now (Humpback Whale Logistic of Dracarys.) and takes "
              "the cheapest; it isn't affiliated with them."},
     {"id": "self-haul", "term": "Courier or hauling yourself",
@@ -168,8 +169,8 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
                            "buffer (launchpads and storage) can hold. Miners fill the same space with products, "
                            "so collect before it's full."},
         "courier": {"label": "Courier or haul it yourself?", "more": "self-haul",
-                "text": "The plan ships through a courier: a contract from its pickup to Jita "
-                        "or Amarr, priced per m³ plus collateral with a minimum fee. Your own trip saves the "
+                "text": "The plan ships through a courier: a contract from its pickup to Jita, Amarr "
+                        "or a coalition market, priced per m³ plus collateral with a minimum fee. Your own trip saves the "
                         "fee, but its time, fuel and risk aren't priced in the ISK shown."},
     }
 

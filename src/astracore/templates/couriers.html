@@ -30,6 +30,25 @@
   {% endif %}
 </article>
 {% endfor %}
+{% if coalition or coalition_unpriced %}
+<article id="coalition-markets">
+  <header><strong>Coalition markets</strong></header>
+  <p>Besides Jita and Amarr, couriers deliver to these markets. When a route reaches one from your drop-off, plans can
+    sell there into the buy orders EVE shows publicly: buy orders in the market structure with a range beyond its own
+    station. Its sell orders aren’t public, so plans don’t buy there. You sell from the structure the courier delivers
+    to, so you need docking access there; AstraCore checks it when your characters refresh.</p>
+  {% if coalition %}
+  <div class="scroll"><table>
+    <caption>Coalition markets couriers deliver to</caption>
+    <thead><tr><th>Market</th><th>Region</th><th>Visible buy orders</th><th>Your docking access</th></tr></thead>
+    <tbody>{% for c in coalition %}<tr><td>{{ c.market.system }}</td><td>{{ c.market.region }}</td>
+      <td>{% if c.orders is none %}<span class="muted">Not read yet</span>{% elif c.orders %}{{ c.orders|num }}{% else %}None visible{% endif %}</td>
+      <td>{% if c.access == 'ok' %}Can dock{% elif c.access == 'denied' %}No docking access: not used in your plans{% elif c.access %}Not confirmed yet{% else %}<span class="muted">Sign in to check</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if coalition_unpriced %}<p class="muted">Not priced yet (their region isn’t known yet): {{ coalition_unpriced|join(', ') }}.</p>{% endif %}
+</article>
+{% endif %}
 <p class="muted">Availability depends on the drop-off and each courier’s routes. Own trips are a separate selling choice; these tariffs do not price their time or risk.</p>
 <p><a href="/pi/plan/assumptions">Back to your plan assumptions</a></p>
 {% endblock %}

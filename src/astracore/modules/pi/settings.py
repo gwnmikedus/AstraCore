@@ -56,6 +56,7 @@ class Settings:
     use_jita: bool = True            # courier to Jita
     use_amarr: bool = True           # courier to Amarr
     use_local: bool = True           # home-market buy orders
+    use_coalition: bool = True       # courier to coalition markets (static_data/destinations.py) when couriering
     use_self_haul: bool = False      # own trips to trade hubs; journey time/risk are not priced
     use_sell_orders: bool = False    # list sell orders in Jita/Amarr (more ISK, more effort)
     ship_every_days: int = 7         # how often you ship / sell a batch

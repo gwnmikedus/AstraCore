@@ -40,6 +40,7 @@ terms again).
 | URLs | `https://esi.evetech.net`, `https://login.eveonline.com`, `https://images.evetech.net` |
 | Basis | EVE Developer License Agreement (developers.eveonline.com/license-agreement); the copyright notice in the site footer |
 | What we read | Public universe, market, sovereignty and route data; per character, with the pilot's consent, only the scopes listed on What we read (`modules/pi/module.py`) |
+| Coalition markets | Every buy order of a coalition market's region (`GET /markets/{region_id}/orders/?order_type=buy`, `pi/planner/prices.coalition_books`). ESI leaves player-structure orders out of region books except ranged orders ([ESI structure markets scenario](https://docs.esi.evetech.net/docs/scenarios/structure_markets.html)), so only those buyers are counted; checked against live data on 29 November 2026. A structure's sell orders need `esi-markets.structure_markets.v1` and docking access, and are not read. Docking access at the market structure is checked with the existing `esi-universe.read_structures.v1` (403 = no access, `pi/static_data/destinations.py`). Region and system ids of the destinations come from public universe data |
 | Version | `X-Compatibility-Date` pinned in `esi/client.py` (`COMPATIBILITY_DATE`) |
 | Refresh | Respects each response's `Expires`; ETag revalidation; error-limit back-off (`esi/client.py`) |
 | Private fields | Character data is personal: cached per character, deleted with the character or profile, dropped once expired |
@@ -80,8 +81,8 @@ terms again).
 | Owner / contact | Humpback Whale Logistic (Dracarys.), courier calculator on the Dracarys site |
 | URLs | `https://api.eve-hs.top:13002/getRoute` (route table behind the calculator), `https://dc.eve-hs.top/#/tool/tools_kuaidi` (link only) |
 | Basis | Published service information from the alliance's own courier calculator. Its names and published service details remain theirs (THIRD_PARTY_NOTICES.md) |
-| What we use | Routes, minimum fees, ISK per m³, collateral %, maximum m³ and frequency, to price couriers. No buyback |
-| Refresh | Read at most once a day (`carrier.refresh_provider`); falls back to values recorded on 27 November 2026 |
+| What we use | Routes, minimum fees, ISK per m³, collateral %, maximum m³ and frequency, to price couriers, including the weekly routes from the home pickups to coalition markets (UALX-3, C-J6MT, HY-RWO, N-HK93; #272). No buyback |
+| Refresh | Read at most once a day (`carrier.refresh_provider`); falls back to values recorded on 29 November 2026 |
 | Attribution | Couriers page, Credits, Community and the footer; a quote is not a booking or a guarantee |
 | Open points | **Ask Dracarys / Humpback for consent** to read the route table automatically (#263) |
 

@@ -265,3 +265,13 @@ test('market demand rows draw the share, trading days and price levels as figure
   assert.match(html, /<details class="demand-why"><summary[^>]*>Why<\/summary><p[^>]*>Buyers may not refill fast enough\.<\/p><\/details>/);
   assert.doesNotMatch(demandRow({side: 'buy', immediate: {filled: 70, short: 0, avg_net: 1, quoted_net: 1, levels: 1}}), /class="levels"/);
 });
+
+test('a storage-bound factory explains its pace instead of blaming inputs (#406)', () => {
+  const {paceHTML} = load();
+  const text = 'runs at 34% of full speed: one 3-day load fills its 10,000 m³. Stocked, the plants finish it in about 1.0 days, then wait.';
+  const bound = paceHTML({utilisation: 0.34, upkeep: {pace: {storage_bound: true, text}}});
+  assert.match(bound, /fills its 10,000 m³/);
+  assert.doesNotMatch(bound, /limited by inputs/);
+  assert.match(paceHTML({utilisation: 0.5, upkeep: {pace: {storage_bound: false}}}), /runs at 50% \(limited by inputs\)/);
+  assert.equal(paceHTML({utilisation: 1}), '');
+});

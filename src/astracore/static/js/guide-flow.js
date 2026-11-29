@@ -144,7 +144,28 @@
     return {id: best.id, system: best.system, delta: delta(best), stage_jumps: stayStage, why};
   }
 
-  const api = {resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
+  // Which answers a question's cards were planned with (#408): a short key of the comparison's base settings,
+  // leaving out the fields the question's own answers set (each card overrides those with its patch). The
+  // request sends it, the server echoes it on every card, and the page only shows cards whose key matches the
+  // answers on screen: a card from before a change (another Travel range, say) is dropped, never mixed in.
+  function answersKey(base, options = []) {
+    const own = new Set((options || []).flatMap(o => Object.keys((o && o.patch) || {})));
+    const stable = value => Array.isArray(value) ? `[${value.map(stable).join(',')}]`
+      : value && typeof value === 'object'
+        ? `{${Object.keys(value).sort().map(k => `${JSON.stringify(k)}:${stable(value[k])}`).join(',')}}`
+        : JSON.stringify(value === undefined ? null : value);
+    const kept = Object.fromEntries(Object.entries(base || {}).filter(([k, v]) => !own.has(k) && v !== undefined));
+    const text = stable(kept);
+    let hash = 5381;   // djb2: short enough to echo on every card, and only compared for equality
+    for (let i = 0; i < text.length; i++) hash = (hash * 33 + text.charCodeAt(i)) >>> 0;
+    return `a${hash.toString(36)}${text.length.toString(36)}`;
+  }
+  // Whether a streamed card belongs to the comparison on screen. Cards without a key (an older server) pass.
+  function cardMatches(card, key) {
+    return !!card && (card.basis == null || card.basis === key);
+  }
+
+  const api = {answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -58,7 +58,7 @@ def test_next_up_puts_stale_data_first_then_colonies_by_deadline_then_market_the
                        {"character": "Ann", "location": "Jita IV", "undercut": True, "value": 2e7},
                        {"character": "Ann", "location": "Jita IV", "undercut": False, "value": 9e9}]}
     progress = {"done": 3, "total": 10, "new": 5, "rebuild": 2, "removals": 1, "todo": 7}
-    items = nextup.next_up(up, stock=stock, consolidated={"total_value": 6.508e8, "advice": [{"label": "VOC buyback"}]},
+    items = nextup.next_up(up, stock=stock, consolidated={"total_value": 6.5e8, "advice": [{"label": "VOC buyback"}]},
                            pipe=pipe, plan={"totals": {}}, progress=progress, drift={"summary": "1 colony differs"},
                            now=NOW)
     kinds = [i["kind"] for i in items]
@@ -75,7 +75,8 @@ def test_next_up_puts_stale_data_first_then_colonies_by_deadline_then_market_the
     assert items[4]["when"] == "full in 10.0 h" and items[4]["href"] == "#pickups"
     assert items[5]["when"] == "runs out in 36.0 h"
     ship = items[6]
-    assert ship["verb"] == "Sell 650.8M in hangars · VOC buyback" and ship["where"] == "Keepstar + 1 more"
+    # the sale value is the sellable hangars' Jita value (#404), here all of them: 600M + 50M
+    assert ship["verb"] == "Sell 650.0M in hangars · VOC buyback" and ship["where"] == "Keepstar + 1 more"
     assert ship["character"] == "2 characters" and ship["when"] == "shipment due"
     assert items[7]["verb"] == "Update 2 undercut sell orders" and items[7]["isk"] == 3e7
     assert items[8]["verb"] == "Build 5 new colonies" and items[8]["when"] == "3 of 10 built"

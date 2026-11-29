@@ -154,24 +154,41 @@ def test_tighten_moves_to_a_free_slot_when_that_saves_a_round():
     assert len(set(sl.owner.values())) == 1 and sl.free[sl.owner[0]] == 0
 
 
-def test_teamwork_with_rounds_still_never_swaps_goods_and_spreads_less():
-    # Two factories and their miners over two systems: the factories' characters stay put, the rest tighten up.
+def _stops(owner, instances, planets):
+    return sum(len({planets[instances[i]["planet_id"]]["system_id"] for i, c in owner.items() if c == cid})
+               for cid in set(owner.values()))
+
+
+def test_teamwork_with_rounds_still_never_swaps_goods_and_stays_in_few_systems():
+    # Two factories and their miners, interleaved over two systems: 10 colonies on 3 characters of 4 slots.
     setups = [_factory(), _factory()] + [_miner(item, 2000) for _ in range(4) for item in (FIBRE, GRIT)]
     planets = {100 + i: {"planet_id": 100 + i, "system_id": 1 + i % 2, "system": f"Fictional {1 + i % 2}"}
                for i in range(len(setups))}
-
-    def assign(rounds):
-        instances = [{"planet_id": 100 + i, "setup": st, "util": 1.0, "share": 0} for i, st in enumerate(setups)]
-        owner, links = optimizer._assign_teamwork(FakePI(), instances, _chars(3, 4), planets, rounds=rounds)
-        stops = sum(len({planets[instances[i]["planet_id"]]["system_id"] for i, c in owner.items() if c == cid})
-                    for cid in set(owner.values()))
-        return owner, links, stops
-
-    owner, links, stops = assign(_rounds())
-    plain_owner, _, plain_stops = assign(None)
-    assert len(owner) == len(plain_owner) == len(setups)
+    instances = [{"planet_id": 100 + i, "setup": st, "util": 1.0, "share": 0} for i, st in enumerate(setups)]
+    owner, links = optimizer._assign_teamwork(FakePI(), instances, _chars(3, 4), planets, rounds=_rounds())
+    assert len(owner) == len(setups)
     _no_swaps(_rows(owner, links))
-    assert stops <= plain_stops
+    # 5 colonies a system need two characters there each: 4 character-system stops is the fewest possible
+    assert _stops(owner, instances, planets) == 4
+    assert all(x["util"] == 1.0 for x in instances)          # nothing lost to the reshuffle
+
+
+def _bought_factories():
+    """Eight factories that run on bought inputs alone, four planets in each of two systems."""
+    planets = {pid: {"planet_id": pid, "system_id": sid, "system": f"Fictional {sid}"}
+               for sid in (1, 2) for pid in range(100 * sid + 1, 100 * sid + 5)}
+    instances = [{"planet_id": pid, "setup": _factory(), "util": 1.0, "share": 0} for pid in sorted(planets)]
+    return instances, planets, {FIBRE: 8 * 4000.0, GRIT: 8 * 4000.0}
+
+
+def test_factories_on_bought_inputs_gather_one_character_per_system():
+    # Placed round-robin, two characters each hold two factories in both systems; no single swap saves a stop,
+    # so the first swap that only gathers them is taken too. With or without teamwork: one system each.
+    for assign in (optimizer._assign_teamwork, optimizer._assign_self_contained):
+        instances, planets, pool = _bought_factories()
+        owner, links = assign(FakePI(), instances, _chars(2, 4), planets, pool, _rounds())
+        assert len(owner) == 8 and _stops(owner, instances, planets) == 2, assign.__name__
+        assert not _rows(owner, links)
 
 
 def test_time_help_explains_jumps_once():

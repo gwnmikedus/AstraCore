@@ -598,7 +598,11 @@ class Rounds:
 def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None) -> None:
     """Move colonies to a character with a free slot, or swap two between characters, while that shortens the
     characters' visit rounds (fewer systems each, fewer jumps) by more minutes than the transfers it adds
-    (`transfers(owner)` counts them; None: the change can't add any). Colonies that already exist stay put."""
+    (`transfers(owner)` counts them; None: the change can't add any). Colonies that already exist stay put.
+
+    A change that saves no minutes yet but gathers a character's colonies into fewer systems (`gathers`), without
+    adding a transfer, is taken too: two characters that each hold half of two systems need two swaps before
+    either system drops off a round, and the first saves nothing on its own."""
     count: Dict[int, Dict[int, int]] = {c: defaultdict(int) for c in sl.free}
     fill = {i: rounds.fill(x) for i, x in enumerate(sl.inst)}
     mine: Dict[int, set] = {c: set() for c in sl.free}
@@ -618,6 +622,15 @@ def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None)
         before = rounds.minutes(systems(a), fills(a)) + rounds.minutes(systems(b), fills(b))
         return (before - rounds.minutes(systems(a, i, k), fills(a, i, k))
                 - rounds.minutes(systems(b, k, i), fills(b, k, i)))
+
+    def gathers(a: int, b: int, i: int, k: Optional[int]) -> int:
+        """How much more the colonies bunch up by system (the sum of each character's count per system, squared)."""
+        si = sl.sys(i)
+        more = 2 * (count[b][si] - count[a][si]) + 2
+        if k is not None:
+            sk = sl.sys(k)
+            more += 2 * (count[a][sk] - count[b][sk]) + 2
+        return more
 
     def fits(i: int, a: int, k: int, b: int) -> bool:
         """Whether a and b can swap colonies i and k: no character gets a second colony on one planet."""
@@ -643,17 +656,19 @@ def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None)
             a = sl.owner[i]
             for c in sl.free:
                 if c != a and sl.can(i, c):
-                    options.append((gain(a, c, i, None), [(i, c)]))
+                    options.append((gain(a, c, i, None), gathers(a, c, i, None), [(i, c)]))
             for k in free[n + 1:]:
                 b = sl.owner[k]
                 if b != a and sl.sys(k) != sl.sys(i) and fits(i, a, k, b):
-                    options.append((gain(a, b, i, k), [(i, b), (k, a)]))
+                    options.append((gain(a, b, i, k), gathers(a, b, i, k), [(i, b), (k, a)]))
         done = False
-        for saved, moves in sorted((o for o in options if o[0] > 1e-6), key=lambda o: -o[0]):
+        saving = sorted((o for o in options if o[0] > 1e-6), key=lambda o: (-o[0], -o[1]))
+        bunching = sorted((o for o in options if -1e-9 <= o[0] <= 1e-6 and o[1] > 0), key=lambda o: -o[1])
+        for saved, _, moves in saving + bunching:
             if transfers:
                 trial = {**sl.owner, **dict(moves)}
                 after = transfers(trial)
-                if saved <= (after - held) * rounds.per_transfer + 1e-6:
+                if saved <= (after - held) * rounds.per_transfer + 1e-6 and (saved > 1e-6 or after > held):
                     continue
                 held = after
             apply(moves)
@@ -929,8 +944,9 @@ def _assign_self_contained(pi: PIData, instances: List[dict], characters: List[d
     sl.place_rest()
     linked = {x for lk in links for x in (lk[0], lk[1])}
     sl.repair(movable=lambda j: j not in linked)   # never pull a feeder away from its factory
-    if rounds:
-        _tighten(sl, rounds, movable=lambda j: j not in linked)
+    if rounds:   # a factory that runs on bought inputs alone may move too: its inputs come with it
+        chained = {x for lk in links if lk[0] != MARKET for x in (lk[0], lk[1])}
+        _tighten(sl, rounds, movable=lambda j: j not in chained)
     return sl.owner, [tuple(lk) for lk in links]
 
 

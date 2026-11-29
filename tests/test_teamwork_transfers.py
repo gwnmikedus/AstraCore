@@ -120,9 +120,9 @@ def test_teamwork_p4_plan_has_no_swaps_and_few_transfers():
     assert 'error' not in res
     rows = {(t["from"], t["to"], t["item"]) for t in res["transfers"]}
     _no_swaps(rows)
-    # 28 colonies on 5 characters: fewer transfers than characters' worth of colonies (was 28, then 11). Since
-    # travel counts, characters keep to fewer systems (14 character-system stops down to 9) at a few more
-    # transfers: a stop every visit takes far more time than a transfer every shipment.
-    assert len(rows) <= 16
-    assert res["totals"]["system_visits"] <= 9
+    # 28 colonies on 5 characters: no swaps (was 28 transfers, then 11). Since travel counts, characters keep to
+    # fewer systems (14 character-system stops down to 7) at more transfers: here every factory needs a restock
+    # visit daily (1-day cycle), so a stop costs 35 min a week and a transfer 2.
+    assert len(rows) <= 24
+    assert res["totals"]["system_visits"] <= 7
     assert res["totals"]["transfers"] == len(rows)

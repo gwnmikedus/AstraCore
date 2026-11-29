@@ -22,7 +22,7 @@ const WIDE = {
           uncertainty: {level: 'higher', label: 'Higher', reasons: ['Yield is an estimate until your extractors have run', 'Sell orders: price and time to sell can change']}},
 };
 const COMPACT = {
-  label: 'One system', income: 30e6, incomeUnit: 'ISK/day paid out',
+  label: 'One system', income: 30e6, incomeNote: 'paid out',
   totals: {isk_per_day: 31e6, colonies: 2, slots_total: 8, factories: 0, systems: 1, restarts_per_week: 4.7, m3_per_week: 9.4, transfers: 0},
   facts: {minutes_per_week: 45, characters_used: 1, characters_total: 4, system_names: ['HUB'],
           uncertainty: {level: 'lower', label: 'Lower', reasons: ['Measured yield and instant sales']}},
@@ -35,7 +35,7 @@ test('removed-character plans explain unavailable income instead of showing the 
   }]});
   assert.match(html, /Character removed · recalculate income/);
   assert.match(html, /2 of 4 slots/);
-  assert.match(html, /– ISK\/day/);
+  assert.match(html, /– ISK\/week/);
 });
 
 test('durations read as minutes and hours without a 60-minute remainder', () => {
@@ -50,10 +50,12 @@ test('durations read as minutes and hours without a 60-minute remainder', () => 
 test('a comparison table shows income, effort and uncertainty with units for multi-character, multi-system plans', () => {
   const AC = load();
   const html = AC.compareTableHTML({caption: 'Area: what each answer means', rows: [WIDE, COMPACT], first: 'Answer'});
-  for (const text of ['46.2M ISK/day', '323.4M ISK/week', '≈ 2 h 00 min / week', '6 of 8 slots', '1 factory planet',
+  // Income and your time share one period (a week); ISK for each hour of that time sits under the time.
+  assert.ok(!html.includes('ISK/day'));
+  for (const text of ['323.4M ISK/week', '≈ 2 h 00 min / week', '≈ 162.2M ISK an hour', '6 of 8 slots', '1 factory planet',
                       '3 of 4', '12 / week', '120,000 m³ / week', '2 transfers between characters',
                       'EDGE, FAR, HUB, NEXT +1 more', 'drop-off HUB', 'Higher', 'Sell orders',
-                      '30.0M ISK/day paid out', '210.0M ISK/week', '≈ 45 min / week', '9.4 m³ / week', '1 of 4'])
+                      '210.0M ISK/week<small>paid out</small>', '≈ 45 min / week', '≈ 280.0M ISK an hour', '9.4 m³ / week', '1 of 4'])
     assert.ok(html.includes(text), text);
   assert.ok(!html.includes('<script>') && html.includes('Wide &lt;script&gt;'));
   assert.equal((html.match(/aria-current="true"/g) || []).length, 1);

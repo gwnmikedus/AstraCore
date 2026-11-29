@@ -63,7 +63,7 @@ test('every option shows its trade-offs in plain words, as plans arrive', () => 
   const {ctx} = context();
   const partial = ctx.basesTableHTML(DATA, {stay: card(2e6, 90, {stage_jumps: 4})}, false);
   assert.match(partial, /Stay at Fictional Home/);
-  assert.match(partial, /2M\/day/);
+  assert.match(partial, /14M a week/);
   assert.match(partial, /1\.5 h a week <small>incl\. the staging trip to the courier \(4 jumps\)<\/small>/);
   assert.match(partial, /12000 m³ a week/);
   assert.match(partial, /Planning…/);
@@ -73,10 +73,10 @@ test('every option shows its trade-offs in plain words, as plans arrive', () => 
   assert.match(done, /Best area in your space/);
   assert.match(done, /Next to the courier pickup/);
   assert.match(done, /Best within 6 jumps of home/);
-  assert.match(done, /5M\/day <span class="badge">Most ISK<\/span> <small class="ok">\+3M\/day<\/small>/);
+  assert.match(done, /35M a week <span class="badge">Most ISK<\/span> <small class="ok">\+21M a week<\/small>/);
   assert.match(done, /<small class="ok">about 30 min a week less/);
   // #413: more time is a caution, a small difference stays neutral.
-  assert.match(done, /data-option="best_area">[\s\S]*<small class="ok">\+0\.1M\/day<\/small>[\s\S]*<small class="warn">about 5 min a week more/);
+  assert.match(done, /data-option="best_area">[\s\S]*<small class="ok">\+0\.7M a week<\/small>[\s\S]*<small class="warn">about 5 min a week more/);
   assert.match(done, /No usable plan\./);
   assert.match(done, /4 jumps: a move \(clones, assets, jump clone\)/);
   assert.match(done, /No move/);
@@ -86,7 +86,7 @@ test('every option shows its trade-offs in plain words, as plans arrive', () => 
   assert.match(done, /Held by Fictional Alliance/);
   assert.match(done, /How sure<\/dt><dd>Medium/);
   assert.match(done, /assumed at 10%/);
-  assert.match(done, /Moving to Fictional Pickup earns about \+3M\/day for about 30 min a week less, mainly because the courier picks up there, so there’s no 4-jump staging trip/);
+  assert.match(done, /Moving to Fictional Pickup earns about \+21M a week for about 30 min a week less, mainly because the courier picks up there, so there’s no 4-jump staging trip/);
   // Staying is the plan on screen; the others each save straight away once every plan is in.
   assert.equal((done.match(/data-use-option=/g) || []).length, 3);
   assert.match(done, /data-option="stay">[\s\S]*Your plan now/);
@@ -99,7 +99,7 @@ test('the recommendation stays home when a move gains too little, and says when 
   const {ctx} = context();
   const html = ctx.basesTableHTML({...DATA, notes: ['home_scores_best']}, {stay: card(10e6, 90), best_area: card(10.5e6, 90),
     courier: card(9e6, 60), wider: card(9e6, 200)}, true);
-  assert.match(html, /Stay at Fictional Home\. Best area in your space \(Fictional Rich\) earns only \+0\.5M\/day for about the same time: not enough to pay for moving/);
+  assert.match(html, /Stay at Fictional Home\. Best area in your space \(Fictional Rich\) earns only \+3\.5M a week for about the same time: not enough to pay for moving/);
   assert.match(html, /Fictional Home already scores best in the space within 6 jumps/);
 });
 
@@ -146,6 +146,6 @@ test('cards repeat only what differs from staying, keep their rows while plannin
   assert.equal((done.match(/Customs offices<\/dt><dd><span class="muted">Same as staying<\/span>/g) || []).length, 3);
   // Markets differ next to the pickup, so that card names them.
   assert.match(done, /data-option="courier">[\s\S]*Fictional Freight picks up here/);
-  assert.match(done, /at least 10% more ISK\/day than staying: a rule of thumb, not a calculation/);
+  assert.match(done, /at least 10% more ISK than staying: a rule of thumb, not a calculation/);
   assert.match(done, /The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there/);
 });

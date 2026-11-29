@@ -66,7 +66,7 @@
   <h5>{{ icon('layers') }} Your plan</h5>
   {% if active %}
   <p class="compact-copy"><strong>{{ active.label }}</strong> <span class="muted">· saved {{ active.created|ago }}
-    · {{ (plan.totals.isk_per_day if plan and plan.totals else 0)|isk }} ISK/day · drop-off {{ plan.hub if plan else '–' }}</span></p>
+    · {{ ((plan.totals.isk_per_day or 0) * 7 if plan and plan.totals else 0)|isk }} ISK/week · drop-off {{ plan.hub if plan else '–' }}</span></p>
   {% if plan.totals.needs_recalculation %}<p class="warn">A character was removed from this plan. <a href="/pi/plan">Recalculate your plan</a> to check production chains and income.</p>
   {% elif drift %}<p class="warn plan-outdated">{{ icon('triangle-alert') }} Your plan is out of date ({{ drift.summary }}).
     <a href="/pi/plan">Update plan</a>

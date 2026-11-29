@@ -126,7 +126,7 @@ function page() {
     value: (s, r) => r && !r.error ? r.totals.isk_per_day : null, optOf: (s, id) => SELL_OPTIONS.find(o => o.id === id), minutesPerWeek: () => 60,
     isk: v => `${v / 1e6}M`, duration: String, count: String, m3: String, num: String,
     esc: v => String(v).replace(/"/g, '&quot;'), HELP: {}, GLOSSARY: '/g', load: step => { context.loaded = step.id; },
-    AC: {icon: () => '', helpPartsFor: () => ({button: '', answer: ''})}, advice: () => '', compareHTML: () => '',
+    AC: {hourlyIsk: (week, min) => min > 0 && Number.isFinite(min) ? week / (min / 60) : null, icon: () => '', helpPartsFor: () => ({button: '', answer: ''})}, advice: () => '', compareHTML: () => '',
     hourControl: null, iskPerHour: () => 0, HOUR_DEFAULT: {}, goalId: () => 'max', document: {querySelectorAll: () => cards}};
   vm.createContext(context);
   vm.runInContext(guide.slice(guide.indexOf('function paint(step)'), guide.indexOf('// Products step:')) +
@@ -138,11 +138,11 @@ test('a card without figures for the current answers shows placeholders, not the
   const {context, cards, result, step} = page();
   context.results.sell = {courier: result(586.3e6), self: result(600e6)};
   context.paint(step);
-  assert.match(cards[1].res.innerHTML, /600M/);
+  assert.match(cards[1].res.innerHTML, /4200M/);   // 600M ISK/day, shown per week
   context.results.sell = {courier: result(128.4e6)};    // the new setup's first card is in
   context.paint(step);
-  assert.match(cards[0].res.innerHTML, /128\.4M/);
-  assert.doesNotMatch(cards[1].res.innerHTML, /600M|586\.3M/);
+  assert.match(cards[0].res.innerHTML, /898\.8M/);
+  assert.doesNotMatch(cards[1].res.innerHTML, /4200M|4104\.1M/);
   assert.match(cards[1].res.innerHTML, /class="skel"/);
 });
 
@@ -168,5 +168,5 @@ test('a failed comparison keeps Retry, the pick and open details through repaint
   context.results.sell.self = result(146.4e6);
   context.paint(step);
   assert.doesNotMatch($('advice').innerHTML, /Retry comparison/);
-  assert.match(cards[1].res.innerHTML, /146\.4M/);
+  assert.match(cards[1].res.innerHTML, /1024\.8M/);
 });

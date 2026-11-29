@@ -121,7 +121,8 @@ def time_note() -> str:
             f"60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory restock, {_num(c.MIN_PER_TRANSFER)} min "
             f"per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per batch and {_num(c.MIN_PER_PURCHASE)} min "
             f"to buy and courier bought inputs per restock (+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell "
-            f"orders).")
+            f"orders). When the courier picks up a few jumps away, each batch adds a round trip there at "
+            f"{_num(c.MIN_PER_JUMP)} min per jump.")
 
 
 def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = False) -> Dict[str, Dict[str, str]]:

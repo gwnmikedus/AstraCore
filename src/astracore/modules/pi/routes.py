@@ -304,6 +304,7 @@ async def api_home(request: Request, name: str):
     if area.get("home_error"):
         return JSONResponse({"error": area["home_error"]}, status_code=400)
     home = optimizer.resolve_hub(area, s, {int(k): v for k, v in area["systems"].items()}, {})
+    await service.courier_reach(home["name"], area)
     return JSONResponse({"home_system": home["name"], "selected_constellations": [home["constellation_id"]],
                          "selling_coverage": selling.coverage(home["name"], area)})
 
@@ -335,6 +336,8 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
     names = sorted({v["name"] for v in systems.values()}
                    | {n for n in carrier.courier_origins() if space_mod_has(area, n)})
     hub = optimizer.resolve_hub(area, s, systems, store.planet_overrides(pid)) if systems else None
+    if hub:
+        await service.courier_reach(hub["name"], area)
     return JSONResponse({"constellations": cons, "selected": selected, "systems": names,
                          "hub_system": s.hub_system, "courier_hubs": carrier.courier_origins(),
                          "matches": area.get("matches", []),

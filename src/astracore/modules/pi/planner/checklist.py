@@ -51,7 +51,7 @@ def buy_source(book: Optional[dict], local: bool) -> Optional[Tuple[str, float]]
 LABELS = {**dict(HUBS), "home": LOCAL_MARKET}
 # Your own trips: valued at the plan's "an hour of my time is worth" (goal default when unset) so a far
 # home-market seller doesn't win only because AstraCore can't charge you for the flight.
-MIN_PER_JUMP = 1.5                 # align, warp and gate in a hauler
+MIN_PER_JUMP = compare.MIN_PER_JUMP   # align, warp and gate in a hauler
 DEFAULT_HOUR_ISK = 90e6            # the Balanced goal's default
 DST_M3 = 60_000                    # a Deep Space Transport's cargo, for the fly-it-yourself hint
 COURIER_HUBS = {"jita": carrier.JITA, "amarr": carrier.AMARR}

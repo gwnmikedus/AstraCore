@@ -611,17 +611,20 @@ async def api_whatif(request: Request):
       Once every card is in, a wider answer that came out below an answer it contains is sent again
       showing that answer's plan, with "same_as" (see `service.same_plan_cards`).
     * "prefetch": true -> 202 at once; the cards are planned into the cache in the background, only while
-      the planner has a free slot nobody is waiting for (see `_prefetch`)."""
+      the planner has a free slot nobody is waiting for (see `_prefetch`).
+    * "basis": the page's key for the answers this comparison is planned with (guide-flow.js answersKey). Every
+      card comes back with it, so the page can drop a card planned for answers it no longer shows (#408)."""
     pid = _pid(request)
     body = await request.json()
     base = _apply(store.load_settings(pid), body.get("base", {}))
     options = body.get("options", [])[:WHATIF_OPTIONS]
+    basis = _basis(body.get("basis"))
     if body.get("prefetch"):
         generation = GATE.supersede(pid, "prefetch")
         _background(_prefetch(pid, base, options, generation))
         return JSONResponse({"queued": len(options)}, status_code=202)
     if body.get("stream"):
-        return StreamingResponse(_whatif_stream(pid, base, options), media_type="application/x-ndjson",
+        return StreamingResponse(_whatif_stream(pid, base, options, basis), media_type="application/x-ndjson",
                                  headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache, no-transform"})  # proxies (Cloudflare) mustn't buffer or compress the stream
     try:
         async with GATE.request(pid, "whatif"):
@@ -633,14 +636,23 @@ async def api_whatif(request: Request):
         return busy_response()
     except Superseded:
         return superseded_response()
-    return JSONResponse([_public_card(fixed.get(r.get("id"), r)) for r in rows])
+    return JSONResponse([_public_card(fixed.get(r.get("id"), r), basis) for r in rows])
 
 
-def _public_card(row: dict) -> dict:
-    return {key: value for key, value in row.items() if not key.startswith("_")}
+def _basis(value) -> str:
+    """The page's answers key, echoed as is: a short plain token, nothing else (it never reaches the planner)."""
+    text = value if isinstance(value, str) else ""
+    return text if len(text) <= 64 and text.isalnum() else ""
 
 
-async def _whatif_stream(pid: int, base: Settings, options: list):
+def _public_card(row: dict, basis: str = "") -> dict:
+    card = {key: value for key, value in row.items() if not key.startswith("_")}
+    if basis:
+        card["basis"] = basis
+    return card
+
+
+async def _whatif_stream(pid: int, base: Settings, options: list, basis: str = ""):
     """The comparison as newline-delimited JSON events (see api_whatif). The planning runs in its own task:
     a client that disconnects (or moves on) doesn't cancel solves, and a newer comparison supersedes it."""
     events: asyncio.Queue = asyncio.Queue()
@@ -652,7 +664,7 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
             loop.call_soon_threadsafe(events.put_nowait, {"area_progress": {"id": opt.get("id"), **value}})
 
         row = await _whatif_card(pid, base, opt, **({"progress": progress} if base.auto_area else {}))
-        await events.put({"card": _public_card(row)})
+        await events.put({"card": _public_card(row, basis)})
         return row
 
     async def work():
@@ -660,7 +672,7 @@ async def _whatif_stream(pid: int, base: Settings, options: list):
             async with GATE.request(pid, "whatif"):
                 rows = await asyncio.gather(*[card(o) for o in options])
                 for row in service.reconcile_plan_cards(pid, base, options, list(rows), gate=GATE):
-                    await events.put({"card": row})      # corrections once every card is in
+                    await events.put({"card": _public_card(row, basis)})      # corrections once every card is in
             final = {"done": True}
         except service.PlanningDataChanged:
             final = {"error": "Planning data changed while comparing. Retry with the latest data.", "retryable": True}
@@ -1166,6 +1178,7 @@ async def export_md(request: Request):
         return Response(res["error"], status_code=400)
     checklist = await service.first_build_for(_pid(request), res, run.get("settings"))
     t = res["totals"]
+    ex = optimizer.export_rows(res)
     out = ["# AstraCore PI plan", "",
            f"Drop-off **{res['hub']}** · {t['colonies']}/{t['slots_total']} colonies · "
            f"**{fmt.isk(t['isk_per_day'])} ISK/day** ({fmt.isk(t['isk_per_week'])}/week) · "
@@ -1175,13 +1188,19 @@ async def export_md(request: Request):
         if ch.get("route"):
             out += ["Route: " + " → ".join(ch["route"]["order"]), ""]
         out += ["| Planet | Template | Product/day | ISK/day | Action |", "|---|---|---|---|---|"]
-        for c in res["colonies"]:
+        for r in ex["rows"]:
+            c = r["colony"]
             if c["character_id"] == ch["character_id"]:
                 outs = ", ".join(f"{k} {fmt.num(v)}" for k, v in c["out_per_day"].items())
                 out.append(f"| {c['planet']} ({c['planet_type']}) | {c['template']} · "
                            f"{_template_credit_md(c.get('template_url'))} | {outs} "
-                           f"| {fmt.isk(c['value_per_day'])} | {c['action']} |")
+                           f"| {fmt.isk(r['isk_per_day'])} | {c['action']} |")
         out.append("")
+    if ex["rows"]:
+        line = f"Colony ISK/day basis: {ex['basis']}."
+        if ex["rest"]:
+            line += f" {ex['rest_label']}: {fmt.isk(ex['rest'])}/day."
+        out += [line, ""]
     sp = res.get("selling")
     if sp:
         out += [f"## How you get paid (every {fmt.num(sp['every_days'])} days from {sp['dropoff']})", ""]
@@ -1219,12 +1238,25 @@ async def export_csv(request: Request):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["character", "system", "planet", "planet_type", "template", "product", "out_per_day",
-                "in_per_day", "isk_per_day", "m3_per_week", "action", "template_author", "template_source", "valuation_note"])
-    for c in res.get("colonies", []):
+                "in_per_day", "isk_per_day", "m3_per_week", "action", "template_author", "template_source", "valuation_note",
+                "value_added_per_day", "customs_per_day", "bought_inputs_per_day", "accounting_basis"])
+    # isk_per_day is each colony's share of the plan headline: the rows plus the reconciling row add up
+    # to the Plan total row (#407). value_added_per_day is the older inputs-at-sale-value figure.
+    ex = optimizer.export_rows(res)
+    note = selling.HOME_SALE_NOTE if selling.home_sale_unverified(res) else ""
+    for r in ex["rows"]:
+        c = r["colony"]
         w.writerow([c["character"], c["system"], c["planet"], c["planet_type"], c["template"], c["product"],
-                    json.dumps(c["out_per_day"]), json.dumps(c["in_per_day"]), c["value_per_day"],
-                    c["m3_per_week"], c["action"], "DalShooth", c.get("template_url") or dalshooth.REPO_URL,
-                    selling.HOME_SALE_NOTE if selling.home_sale_unverified(res) else ""])
+                    json.dumps(c["out_per_day"]), json.dumps(c["in_per_day"]), r["isk_per_day"],
+                    c["m3_per_week"], c["action"], "DalShooth", c.get("template_url") or dalshooth.REPO_URL, note,
+                    r["value_added_per_day"], r["customs_per_day"],
+                    "" if r["bought_inputs_per_day"] is None else r["bought_inputs_per_day"], ex["basis"]])
+    if ex["rows"]:
+        blank = [""] * 8
+        if ex["rest"]:
+            w.writerow(["", "", "", "", ex["rest_label"], "", "", "", ex["rest"]] + blank + [ex["basis"]])
+        w.writerow(["", "", "", "", "Plan total (ISK/day headline)", "", "", "", ex["total"]] + blank
+                   + ["sum of the rows above"])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="astracore-pi-plan.csv"'})
 

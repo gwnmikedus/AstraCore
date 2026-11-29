@@ -276,16 +276,21 @@
     <td class="st-{{ u.state }}">{% if u.next %}{{ {'restart': 'Restart extractors', 'restock': 'Restock inputs', 'collect': 'Collect products'}[u.next] }}
       · {% if u.next_hours <= 0 %}<b>now</b>{% else %}{{ u.next_hours|hours }}{% endif %}{% else %}<span class="muted">nothing scheduled</span>{% endif %}</td>
     <td>{% if u.visit_every_days %}every {{ u.visit_every_days|num(1) }} days
-      {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>{% endif %}
+      {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>
+        <br><span class="muted">{{ u.restock_m3|m3 }}, sized to the storage on its routes{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
-    <td>{% if u.capacity_m3 is none %}<span class="muted">unknown</span>{% else %}{{ u.used_m3|m3 }} / {{ u.capacity_m3|m3 }}
+    <td>{% if u.capacity_m3 is none %}<span class="muted">unknown</span>{% elif not u.capacity_m3 %}<span class="warn">none on a route</span>{% else %}{{ u.used_m3|m3 }} / {{ u.capacity_m3|m3 }}
       <span class="muted">· {{ u.fill_pct }}%</span>{% endif %}</td>
     <td>{% if u.output %}{{ eve_img(u.output.product, 16) }}{{ u.output.actual|num }} {{ u.output.product }}/day
       {% if u.output.expects %}<br><span class="st-{{ u.output.state }}">makes {{ u.output.product }}, plan expects {{ u.output.expects }}</span>
       {% elif u.output.planned %}<br><span class="st-{{ u.output.state }}">{{ u.output.pct }}% of planned {{ u.output.planned|num }}</span>{% elif plan %}<br><span class="muted">not in the active plan</span>{% endif %}
+      {% if u.pace %}<br><span class="muted">{{ u.pace }}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
-    <td class="{{ 'warn' if u.stale else 'muted' }}">{{ u.last_update|ago if u.last_update else 'unknown' }}
-      {% if not u.routes_known %}<br><span class="muted" title="Refresh from ESI to check that factories and extractors are routed.">routes not checked yet</span>{% endif %}</td></tr>
+    <td class="{{ 'warn' if u.stale or u.details_missing or u.details_stale else 'muted' }}">{% if u.details_missing %}not returned by EVE yet
+      <br><span class="muted">Refresh again; nothing here is judged until EVE returns this colony.</span>
+      {%- else %}{{ u.last_update|ago if u.last_update else 'unknown' }}
+      {%- if u.details_stale %}<br><span class="muted">last known: EVE didn't return this colony on the latest refresh</span>{% endif %}{% endif %}
+      {% if not u.routes_known and not u.details_missing %}<br><span class="muted" title="Refresh from ESI to check that factories and extractors are routed.">routes not checked yet</span>{% endif %}</td></tr>
   {% if u.issues %}<tr><td colspan="6"><details><summary class="warn">{{ icon('triangle-alert') }} Colony notes ({{ u.issues|length }})</summary>
     <ul class="wrap-text">{% for i in u.issues %}<li class="warn">{{ i }}</li>{% endfor %}</ul>
   </details></td></tr>{% endif %}
@@ -389,7 +394,7 @@
   {% set c = consolidated %}
   <div class="cards">
     <div class="card"><div class="v">{{ c.total_m3|m3 }}</div><div class="l">PI products in {{ c.locations }} hangar{{ 's' if c.locations != 1 }}</div></div>
-    <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value</div></div>
+    <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value{% if c.actionable_value is defined and c.actionable_value != c.total_value %}; {{ c.actionable_value|isk }} of it can be sold from where it is{% endif %}</div></div>
     <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}, before your own hauling{% endif %}</div></div>
   </div>
   {% if c.seller %}
@@ -422,7 +427,7 @@
     <div class="haul-group">
       <p class="compact-copy"><b>{{ g.character }}</b> · {{ g.location }}{% if g.system %} <span class="muted">{{ g.system }}</span>{% endif %}
         <span class="muted">· {{ g.m3|m3 }} · Jita buy value {{ g.jita_value|isk }}</span></p>
-      {% if g.plan.no_access %}<div class="muted warn indented">{{ g.plan.note }}</div>{% endif %}
+      {% if g.plan.no_access or g.plan.unresolved %}<div class="muted warn indented">{{ g.plan.note }}</div>{% endif %}
       {% for b in g.plan.batches %}
       <div class="haul-detail">
         <b>{{ b.label }}</b> <span class="muted">{{ b.m3|m3 }} · {% if b.hold %}hold{% else %}≈ {{ b.net|isk }} net{% endif %}</span>
@@ -498,11 +503,13 @@
     <div class="card"><div class="v">{{ earned.market_sales|isk }}</div><div class="l">market sales (PI)</div></div>
     <div class="card"><div class="v">{{ earned.buyback|isk }}</div><div class="l">Buyback payouts</div></div>
     <div class="card"><div class="v">{{ (-earned.courier_costs)|isk }}</div><div class="l">Courier rewards paid</div></div>
-    <div class="card"><div class="v">{{ (-earned.taxes)|isk }}</div><div class="l">POCO, sales &amp; broker taxes</div></div>
-    <div class="card"><div class="v {{ 'ok' if earned.net > 0 else '' }}">{{ earned.net|isk }}</div><div class="l">net · {{ earned.net_per_day|isk }}/day</div></div>
+    <div class="card"><div class="v">{{ (-earned.taxes)|isk }}</div><div class="l">POCO, sales &amp; broker taxes{% if not earned.selling_costs_known %} (incomplete){% endif %}</div></div>
+    <div class="card"><div class="v">{{ (-earned.input_costs)|isk }}</div><div class="l">PI inputs bought{% if not earned.inputs_known %} (incomplete, not deducted){% endif %}</div></div>
+    <div class="card"><div class="v {{ 'ok' if earned.net > 0 else '' }}">{{ earned.net|isk }}</div><div class="l">{{ 'net after inputs' if earned.inputs_known else 'proceeds before inputs' }} · {{ earned.net_per_day|isk }}/day</div></div>
     <div class="card"><div class="v">{{ (plan.totals.isk_per_day if plan and plan.totals else none)|isk }}</div><div class="l">active plan expects / day</div></div>
     <div class="card"><div class="v">{{ earned.balance|isk }}</div><div class="l">wallet balance (all characters)</div></div>
   </div>
+  <p class="muted compact-copy">{% if earned.inputs_known %}Net is PI sales and buyback payouts, less courier rewards, taxes and fees AstraCore can match to PI trades, less PI goods your characters bought on the market. Like the plan forecast, it charges bought inputs; unlike it, it counts trades in this window, not a steady day.{% else %}Proceeds before inputs: PI goods your characters bought aren't deducted, because the purchase history didn't load for every character (or was last refreshed before AstraCore kept purchases). Refresh before comparing it with the plan forecast, which does charge bought inputs.{% endif %}{% if not earned.selling_costs_known %} Some wallet journals didn't load, so taxes, fees and courier rewards may be missing.{% endif %}</p>
 </div>
 </section>
 {% endblock %}

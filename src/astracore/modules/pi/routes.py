@@ -1005,7 +1005,7 @@ async def operate_page(request: Request):
                   plans=store.list_plan_runs(pid), max_plans=store.MAX_PLANS, freshness=freshness.state(pid),
                   colony_note=freshness.COLONY_NOTE,
                   waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx),
-                  own_trip_note=haul.plan_trip_note(active) or OWN_TRIP_NOTE,
+                  own_trip_note=haul.plan_trip_note(active) or OWN_TRIP_NOTE, unpaid_status=selling.UNPAID_STATUS,
                   outside_area=service.plan_outside_area(plan, ctx.get("area"), ctx.get("systems") or {}))
 
 
@@ -1278,16 +1278,22 @@ async def export_md(request: Request):
             line += f" {ex['rest_label']}: {fmt.isk(ex['rest'])}/day."
         if ex.get("fuel"):
             line += f" {ex['fuel_label']}: {fmt.isk(ex['fuel'])}/day."
+        if ex.get("unpaid"):
+            line += f" {ex['unpaid_label']}: {fmt.isk(ex['unpaid'])}/day."
         out += [line, ""]
     sp = res.get("selling")
     if sp:
         out += [f"## How you get paid (every {fmt.num(sp['every_days'])} days from {sp['dropoff']})", ""]
+        if (res.get("stage_trip") or {}).get("text"):
+            out += [haul.stage_sentence(res["stage_trip"]), ""]
         for b in sp["batches"]:
             items = ", ".join(f"{fmt.num(v)} {k}" for k, v in b["items"].items())
             label = selling.LABELS["local_buy"] if b.get("channel") == "local_buy" else b["label"]
-            line = f"- **{label}**: {items} ({fmt.m3(b['m3'])}) - " + ("hold" if b.get("hold") else f"≈ {fmt.isk(b['net'])} net")
+            line = f"- **{label}**: {items} ({fmt.m3(b['m3'])}) - " + selling.batch_status(b)
             c = b.get("contract") or {}
-            if c.get("type") == "Courier":
+            if b.get("unpaid"):
+                line += f" - {b.get('note') or ''}".rstrip(" -")
+            elif c.get("type") == "Courier":
                 line += (f" - Courier, private to {c['assign_to']}, {c['from']} → {c['to']}, "
                          f"reward {fmt.num(c['reward'])}, collateral {fmt.num(c['collateral'])}")
             out.append(line)
@@ -1335,6 +1341,8 @@ async def export_csv(request: Request):
             w.writerow(["", "", "", "", ex["rest_label"], "", "", "", ex["rest"]] + blank + [ex["basis"]])
         if ex.get("fuel"):
             w.writerow(["", "", "", "", ex["fuel_label"], "", "", "", ex["fuel"]] + blank + [ex["basis"]])
+        if ex.get("unpaid"):
+            w.writerow(["", "", "", "", ex["unpaid_label"], "", "", "", ex["unpaid"]] + blank + [ex["basis"]])
         w.writerow(["", "", "", "", "Plan total (ISK/day headline)", "", "", "", ex["total"]] + blank
                    + ["sum of the rows above"])
     return Response(buf.getvalue(), media_type="text/csv",

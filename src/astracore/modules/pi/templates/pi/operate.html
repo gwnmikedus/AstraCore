@@ -313,7 +313,9 @@
 {% set rb = restock_buy %}
 <div class="box" id="input-purchases">
   <h5>{{ icon('wallet') }} Inputs to buy for each restock</h5>
-  <p class="muted compact-copy">Every {{ rb.cycle_days|num(1) }} days, bring these inputs to {{ rb.dropoff }}.
+  <p class="muted compact-copy">{% if rb.stage %}Every {{ rb.cycle_days|num(1) }} days, have these inputs couriered to {{ rb.stage.pickup }}
+    and carry them {{ rb.stage.jumps }} jumps home to {{ rb.dropoff }} ({{ rb.stage.text }}, with the products going out).
+    {% else %}Every {{ rb.cycle_days|num(1) }} days, bring these inputs to {{ rb.dropoff }}.{% endif %}
     Purchase and delivery allowance: ≈ {{ rb.landed|isk }} per round{% if rb.hauling %}, including {{ rb.hauling|isk }} of recorded or quoted freight{% endif %}.
     {% if rb.combined_quotes %}Some older source quotes combine goods and freight without recording their split.{% endif %}
     {% if rb.capital_isk %}Saved plan working capital: {{ rb.capital_isk|isk }}{% if rb.budget_isk %} (budget: {{ rb.budget_isk|isk }}){% endif %}.{% endif %}</p>
@@ -407,7 +409,7 @@
   {% endif %}
   <ul>
   {% for a in c.advice %}
-    <li><strong>{{ a.label }}</strong> <span class="muted">· {{ a.m3|m3 }} · {% if a.hold and not a.net %}hold{% else %}≈ {{ a.net|isk }} net{% endif %}</span><br>
+    <li><strong>{{ a.label }}</strong> <span class="muted">· {{ a.m3|m3 }} · {% if a.unpaid %}{{ unpaid_status }}{% elif a.hold and not a.net %}hold{% else %}≈ {{ a.net|isk }} net{% endif %}</span><br>
       <span class="muted">{{ a.where|join(' · ') }}</span>
       {% if a.note %}<br><span class="muted warn">{{ a.note }}</span>{% endif %}</li>
   {% endfor %}
@@ -432,8 +434,9 @@
       {% if g.plan.no_access or g.plan.unresolved %}<div class="muted warn indented">{{ g.plan.note }}</div>{% endif %}
       {% for b in g.plan.batches %}
       <div class="haul-detail">
-        <b>{{ b.label }}</b> <span class="muted">{{ b.m3|m3 }} · {% if b.hold %}hold{% else %}≈ {{ b.net|isk }} net{% endif %}</span>
-        {% if b.channel == 'buyback' and b.contract %}
+        <b>{{ b.label }}</b> <span class="muted">{{ b.m3|m3 }} · {% if b.unpaid %}{{ unpaid_status }}{% elif b.hold %}hold{% else %}≈ {{ b.net|isk }} net{% endif %}</span>
+        {% if b.unpaid %}<div class="muted warn">{{ b.note }}</div>
+        {% elif b.channel == 'buyback' and b.contract %}
           <div class="muted">{% if b.contract.site %}1. Copy this list, paste it at {{ external_link(b.contract.site, b.buyback.name if b.buyback else 'the buyback') }}, Appraise.
             2. Create an Item Exchange contract to <b>{{ b.contract.assign_to }}</b> at {{ b.contract.location }} with the reference it shows.
             {% else %}Create an Item Exchange contract to <b>{{ b.contract.assign_to }}</b> at {{ b.contract.location }} for about <b>{{ b.contract.price|num }}</b> ISK{% if b.buyback %} ({{ b.buyback.rates }}){% endif %}, or the price your buyback quotes.{% endif %}</div>
@@ -451,7 +454,7 @@
         {% else %}
           <div class="muted itemlist">{% for k, v in b['items'].items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</div>
         {% endif %}
-        {% if b.note and not b.hold %}<div class="muted warn">{{ b.note }}</div>{% endif %}
+        {% if b.note and not b.unpaid and (not b.hold or b.contract) %}<div class="muted warn">{{ b.note }}</div>{% endif %}
       </div>
       {% endfor %}
     </div>

@@ -59,13 +59,13 @@ COURIER_HUBS = {"jita": carrier.JITA, "amarr": carrier.AMARR}
 
 
 def hauling_routes(dropoff: str, area: Optional[dict], routes: Optional[List[dict]] = None, self_haul: bool = False,
-                   settings: Optional[dict] = None) -> Dict[str, dict]:
+                   settings: Optional[dict] = None, plan: Optional[dict] = None) -> Dict[str, dict]:
     """How a purchase gets from each trade hub to the drop-off, per hub key:
       free      the drop-off is that hub;
       courier   a courier from the hub's station to the courier pickup nearest the drop-off. A tariff may
                 list only pickup -> hub; when the reverse isn't listed, the same tariff is assumed (`approx`);
       unpriced  no courier route is known: you haul it yourself and AstraCore doesn't price that."""
-    origin, origin_jumps = selling.courier_origin(dropoff, area, settings) if dropoff else (None, 0)
+    origin, origin_jumps = selling.courier_origin(dropoff, area, settings, plan) if dropoff else (None, 0)
     out: Dict[str, dict] = {}
     for key, label in HUBS:
         if dropoff and dropoff == selling.HUB_SYSTEMS[key]:
@@ -240,7 +240,7 @@ def _whole_shares(total: int, weights: List[float]) -> List[int]:
 def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float],
               books: Dict[int, dict], local: bool, dropoff: str, area: Optional[dict],
               routes: Optional[List[dict]] = None, hour_isk: float = DEFAULT_HOUR_ISK,
-              settings: Optional[dict] = None) -> dict:
+              settings: Optional[dict] = None, plan: Optional[dict] = None) -> dict:
     """What to buy where, at the lowest landed cost. The command centers are priced first; the
     optional starter stock then only adds what it costs on top of the same courier contracts.
     A home-market seller is compared including your own trip there, valued at `hour_isk`."""
@@ -250,7 +250,7 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
         books = {tid: {k: v for k, v in book.items() if k.split("_", 1)[0] in enabled}
                  for tid, book in books.items()}
     hauls = hauling_routes(dropoff, area, routes, self_haul=settings is not None and settings.get("use_self_haul") is not False,
-                           settings=settings)
+                           settings=settings, plan=plan)
     dist: dict = {}
     cc_lines = []
     for ptype, qty in sorted(cc_count.items()):
@@ -332,13 +332,19 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
             "contracts": summary(cc_contracts, "command_centers") + summary(st_contracts, "starter_stock")}
 
 
-def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], dropoff: str) -> Tuple[List[dict], List[str]]:
-    """Scale recorded source quantities, not courier contracts, to a restock or starter-stock list.
+def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], dropoff: str,
+                    plan: Optional[dict] = None) -> Tuple[List[dict], List[str]]:
+    """Scale recorded source quantities, not courier contracts, to a restock or starter-stock list. A courier
+    delivers to the pickup the solved `plan` ships from (`selling.plan_origin`), which the row then names.
 
     Saved unit costs are historical planning assumptions. Older courier quotes lack a goods/freight split;
     keep that combined amount rather than inventing components or repricing the saved plan.
     """
     rows, unresolved = [], []
+    origin, jumps = selling.plan_origin(plan, dropoff) or (None, 0)
+    staged = {"system": origin, "jumps": jumps,
+              "text": f"courier to {origin}, carry it {jumps} jump{'s' if jumps != 1 else ''} home"} \
+        if origin and origin != dropoff else None
     for item, total in need.items():
         planned = next((r for r in bought if r.get("item") == item), {})
         sources = [src for src in planned.get("sources") or [] if src.get("units_per_day", 0) > 0]
@@ -378,8 +384,8 @@ def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], drop
                          "unit_isk": round(unit, 2), "isk": goods if goods is not None else total_isk,
                          "goods_isk": goods, "haul_isk": freight or 0, "landed_isk": total_isk,
                          "haul_note": note, "combined_quote": goods is None, "plan_quote": True,
-                         "pickup": None, "trip": None, "estimated": False, "short": 0,
-                         "m3": qty * pi.volume(planned.get("type_id") or pi.by_name.get(item.lower()))})
+                         "pickup": staged if not (own or free) else None, "trip": None, "estimated": False,
+                         "short": 0, "m3": qty * pi.volume(planned.get("type_id") or pi.by_name.get(item.lower()))})
     return rows, unresolved
 
 
@@ -550,11 +556,11 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
     dropoff = plan.get("hub") or ""
     planned_need = {item: qty for item, qty in supply_need.items()
                     if any(r.get("item") == item for r in plan.get("bought") or [])}
-    planned_rows, unresolved = plan_input_rows(pi, planned_need, plan.get("bought") or [], dropoff)
+    planned_rows, unresolved = plan_input_rows(pi, planned_need, plan.get("bought") or [], dropoff, plan)
     recorded = set(planned_need) - set(unresolved)
     current_need = {item: qty for item, qty in supply_need.items() if item not in recorded}
     buy = purchases(pi, cc_count, current_need, books, local, dropoff, area, courier_routes,
-                    hour_value(settings or {}), settings=settings)
+                    hour_value(settings or {}), settings=settings, plan=plan)
     buy["stock"] += planned_rows
     command_centers, estimated = [], False
     for r in buy["cc"]:

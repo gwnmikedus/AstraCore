@@ -133,7 +133,7 @@ def _pct(share: float) -> str:
 def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool, held: int,
                 unsellable: int, sell_share: Optional[float] = None, courier_share: Optional[float] = None,
                 held_share: Optional[float] = None, yield_required: bool = True,
-                home_sale_unverified: bool = False) -> Dict[str, Any]:
+                home_sale_unverified: bool = False, unpaid: int = 0) -> Dict[str, Any]:
     """How far the income can drift from the estimate, with the reasons. Not a probability.
 
     Shares are fractions of the income (held: of all product value). `None` means unknown, for example
@@ -162,6 +162,8 @@ def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool
         part = f" (about {_pct(kept)} of product value)" if held_share is not None else ""
         add("held", f"{held} batch{'es' if held != 1 else ''} held until the courier fee is worth paying{part}",
             held_share)
+    if unpaid:   # already left out of the income, so no market weight
+        add("unpaid", f"{unpaid} batch{'es' if unpaid != 1 else ''} no courier pays to ship, not counted as income")
     if unsellable:
         add("unsellable", f"{unsellable} product{'s' if unsellable != 1 else ''} without an enabled way to sell")
     if home_sale_unverified:
@@ -191,7 +193,7 @@ def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
     """Share of the shipped income from sell orders and from couriers, and the held share of all
     product value. `None` where the batches carry no values (old saved plans)."""
     shipped = [b for b in batches if not b.get("hold")]
-    held = [b for b in batches if b.get("hold")]
+    held = [b for b in batches if b.get("hold") and not b.get("unpaid")]
     if not all(isinstance(b.get("net"), (int, float)) for b in shipped):
         return {"sell": None, "courier": None, "held": None}
     total = sum(max(0.0, float(b["net"])) for b in shipped)
@@ -251,7 +253,8 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     yield_measured = bool(y.get("calibrated")) if isinstance(y, dict) and "calibrated" in y else None
     sell_orders = any(c.endswith("_sell") for c in channels)
     courier = any(c.startswith(("jita", "amarr")) or _courier(c) for c in channels)
-    held = sum(1 for b in batches if b.get("hold"))
+    held = sum(1 for b in batches if b.get("hold") and not b.get("unpaid"))
+    unpaid = sum(1 for b in batches if b.get("unpaid"))
     unsellable = len(selling.get("unsellable") or [])
     shares = income_shares(batches)
     used = characters_used(res)
@@ -289,5 +292,6 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
         "uncertainty": uncertainty(yield_measured, sell_orders, courier, held, unsellable,
                                    sell_share=shares["sell"], courier_share=shares["courier"],
                                    held_share=shares["held"], yield_required=uses_extraction(res),
-                                   home_sale_unverified=any(b.get("channel") == "local_buy" for b in batches)),
+                                   home_sale_unverified=any(b.get("channel") == "local_buy" for b in batches),
+                                   unpaid=unpaid),
     }

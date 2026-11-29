@@ -81,6 +81,17 @@ HOME_SALE_NOTE = ("Unverified regional estimate: confirm an actual buyer's locat
                   "does not establish a sale at your drop-off. Delivery time, fuel and loss risk are not priced.")
 
 
+def batch_status(b: dict) -> str:
+    """A batch's state in words, the same on every page and export: "no courier pays, not counted as income"
+    (`unpaid`), "hold" (ships with a later batch) or its net."""
+    if b.get("unpaid"):
+        return UNPAID_STATUS
+    return "hold" if b.get("hold") else f"≈ {fmt.isk(b.get('net') or 0)} net"
+
+
+UNPAID_STATUS = "no courier pays, not counted as income"
+
+
 def home_sale_unverified(result: dict) -> bool:
     """Regional depth has no retained buyer location/range, including in older saved plans."""
     return any(b.get("channel") == "local_buy" for b in (result.get("selling") or {}).get("batches", []))
@@ -193,7 +204,7 @@ def in_home(system: str, area: Optional[dict]) -> bool:
     return markets.is_home_region(carrier.pickup_region(system))
 
 
-def courier_origin(dropoff: str, area: Optional[dict], s=None) -> Tuple[Optional[str], int]:
+def courier_origin(dropoff: str, area: Optional[dict], s=None, plan: Optional[dict] = None) -> Tuple[Optional[str], int]:
     """Courier pickup to start couriers from: the drop-off itself when a courier serves it, otherwise the
     nearest courier pickup (you stage the goods there first). The pickup is looked for in your space and,
     when it isn't there, by real gate distance up to courier_reach.MAX_STAGE_JUMPS (looked up beforehand
@@ -202,7 +213,14 @@ def courier_origin(dropoff: str, area: Optional[dict], s=None) -> Tuple[Optional
     A courier that quotes any route (#429) may pick up at the drop-off itself, but a jump-freight service charges
     a flat price per contract (about a billion ISK from deep null-sec), so a fixed pickup a few jumps away usually
     ships the same goods for a fraction of that. Then the cheaper of the two for a typical shipment wins, the
-    staging trip at your hour value included (`shipping_cost`; `s` = Settings or a saved plan's settings)."""
+    staging trip at your hour value included (`shipping_cost`; `s` = Settings or a saved plan's settings, the same
+    ones the planner used, so every page names the same pickup).
+
+    `plan` = a solved plan result for this drop-off: once a plan exists, the origin it ships from wins
+    (`plan_origin`), also when the planner switched it after the solve (service._run_plan)."""
+    chosen = plan_origin(plan, dropoff)
+    if chosen is not None:
+        return chosen
     if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values():
         return dropoff, 0   # a fixed pickup or a trade hub
     pickup = fixed_pickup(dropoff, area)
@@ -210,6 +228,19 @@ def courier_origin(dropoff: str, area: Optional[dict], s=None) -> Tuple[Optional
                                          shipping_cost(dropoff, 0, s) <= shipping_cost(pickup[0], pickup[1], s)):
         return dropoff, 0   # a courier that picks up here itself, for less than staging at a pickup
     return pickup
+
+
+def plan_origin(plan: Optional[dict], dropoff: str) -> Optional[Tuple[Optional[str], int]]:
+    """Where a solved plan (`plan`, a result) starts couriers for `dropoff` (its `selling.origin`), as
+    `courier_origin` answers; None without a plan for that drop-off."""
+    sp = (plan or {}).get("selling") or {}
+    if not dropoff or sp.get("dropoff") != dropoff or "origin" not in sp:
+        return None
+    origin = sp.get("origin") or dropoff
+    if origin != dropoff:
+        return origin, int(sp.get("origin_jumps") or 0)
+    served = dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values() or carrier.quoted_from(dropoff)
+    return (dropoff, 0) if served else (None, 0)
 
 
 def shipping_cost(origin: str, jumps: int, s=None) -> float:
@@ -246,10 +277,11 @@ def fixed_pickup(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], int
     return best or (None, 0)
 
 
-def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None) -> dict:
+def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None, plan: Optional[dict] = None) -> dict:
     """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access.
-    `buyback` is the profile's buyback (`s`) as buyback.Buyback.summary() when it is offered here, else False."""
-    origin, jumps = courier_origin(dropoff, area)
+    `buyback` is the profile's buyback (`s`) as buyback.Buyback.summary() when it is offered here, else False.
+    The courier pickup is `courier_origin`'s with the same settings, or the solved `plan`'s."""
+    origin, jumps = courier_origin(dropoff, area, s, plan)
     local = in_home(dropoff, area)
     courier = any(carrier.route(origin or dropoff, dest) for dest in (carrier.JITA, carrier.AMARR))
     bb = buyback_for(s, local) if s is not None else None

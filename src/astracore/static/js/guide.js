@@ -1361,6 +1361,7 @@ function cardFigures(step, o, r, res, rec) {
   if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
   if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
+  if (r.unpaid_batches) rows.push(['circle-x', 'No courier pays', r.unpaid_batches]);   // #473: not counted as income
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
     emptyPlan(r) ? emptyPlanNoteHTML() : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
     r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',

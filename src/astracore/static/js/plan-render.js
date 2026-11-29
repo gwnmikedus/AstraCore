@@ -115,13 +115,25 @@ function colonyNotesHTML(c) {
     `<ul class="wrap-text">${notes.map(n => `<li class="warn">${esc(n)}</li>`).join('')}</ul></details>`;
 }
 // Inputs the plan buys: what, where, how much per restock round and what it costs.
+// How the bought inputs reach the drop-off, from their sources (#476): all by courier names where it delivers, all
+// hauled yourself or all bought at home say so, and a mix says nothing here (each row's Where says it).
+function inputsArrive(res) {
+  const ways = new Set((res.bought || []).flatMap(r => (r.sources || []).filter(s => !(s.units_per_day <= 0)).map(s => {
+    const ch = s.channel || '';
+    return ch.startsWith('local') ? 'home' : ch.endsWith('_self') ? 'self' : 'courier';
+  })));
+  if (ways.size !== 1) return '';
+  const way = [...ways][0];
+  if (way === 'courier') return `, priced with the courier to ${esc((res.selling && res.selling.origin) || res.hub)}`;
+  return way === 'self' ? ', bought at the trade hub and hauled in yourself' : ', bought on the home market';
+}
 function boughtHTML(res) {
   const rows = res.bought || [];
   if (!rows.length) return '';
   const b = res.buying || {}, t = res.totals;
   const days = b.restock_days ? ` · ${num(b.restock_days, 1)} days per restock` : '';
   return `<h5>Inputs you buy <span class="muted">· ${isk(t.buy_isk_per_day)}/day${days}</span>${AC.helpFor(HELP.buy, {glossary: GLOSSARY})}</h5>
-    <p class="muted text-small">Your factories run partly on inputs from the market, priced with the courier to ${esc((res.selling && res.selling.origin) || res.hub)}.
+    <p class="muted text-small">Your factories run partly on inputs from the market${inputsArrive(res)}.
       About <b>${isk(t.capital_isk)}</b> stays tied up until the products are sold${b.budget_isk ? ` (your budget: ${isk(b.budget_isk)})` : ''};
       the plan buys at most ${Math.round((b.share || 0.1) * 100)}% of what a market trades a day. Operate lists what to buy for each restock.</p>
     <div class="scroll"><table><thead><tr><th>Input</th><th>Per day</th><th>Per restock</th><th>Where</th><th>ISK / unit</th><th>ISK / day</th></tr></thead><tbody>` +
@@ -488,7 +500,7 @@ function renderDemand(d) {
     }
     const status = regional ? estTag(label, 'Home-market sale: see Assumptions') : `<span class="status-pill ${cls}">${esc(label)}</span>`;
     h += `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span>
-        <br><span class="muted text-xs">${esc(regional ? String(r.market_label || '').replace(/\s*\(.*\)$/, '') : r.market_label)}${r.hold ? ' · held for a later batch' : ''}</span></td>
+        <br><span class="muted text-xs">${esc(regional ? String(r.market_label || '').replace(/\s*\(.*\)$/, '') : r.market_label)}${r.unpaid ? ' · no courier pays, not counted as income' : r.hold ? ' · held for a later batch' : ''}</span></td>
       <td>${num(r.qty)}</td><td class="demand-viz">${shareCell}</td><td class="demand-viz">${daysCell}</td><td>${sale}</td>
       <td>${status}${advice ? `<details class="demand-why"><summary class="muted text-xs">Why</summary><p class="muted text-xs">${esc(advice)}</p></details>` : ''}</td></tr>`;
   }

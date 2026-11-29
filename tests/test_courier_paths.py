@@ -245,3 +245,54 @@ def test_the_pickup_path_has_to_pay_for_its_trips_or_the_plan_ships_from_home(mo
     monkeypatch.setattr(service, "_price_from", lambda c, origin, jumps: c.update(origin=origin, origin_jumps=jumps))
     res = service._run_plan(ctx)
     assert solved == ["R-ARKN", HOME] and res["totals"]["isk_per_day"] == 50 * M   # 60M less 15M of trips < 50M
+
+
+# --- every page names the pickup the planner chose (QA of #476) ---------------------------------------------
+def test_every_page_names_the_planners_pickup_with_the_same_hour_value():
+    """A pilot whose hour is worth 90M (the passive goal) and a 60M flat contract from home: the trip to a pickup
+    8 jumps away costs more than it saves, so the planner ships from home. The home panel, the selling coverage,
+    the decision panel, Operate's hangar advice and the purchase checklist all say the same with the same settings,
+    not at the 40M/h floor a caller without settings would use."""
+    from astracore.modules.pi.planner import bases, checklist, haul, operate
+    from astracore.modules.pi.settings import hour_value
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {"routes": {
+        f"{a}|{b}": {"at": time.time(), "route": carrier.black_frog_route(a, b, 60 * M)}
+        for hub in (carrier.JITA, carrier.AMARR) for a, b in ((HOME, hub), (hub, HOME))}})
+    pickup_in_reach(8)
+    passive = settings(effort=0)
+    assert hour_value(passive) == 90 * M
+    # the floor would pick the pickup: that is why every caller has to pass the planner's settings
+    assert selling.courier_origin(HOME, None, None) == ("R-ARKN", 8)
+    planner = selling.courier_origin(HOME, None, passive)
+    assert planner == (HOME, 0)
+    assert "stage" not in selling.coverage(HOME, None, passive)
+    assert bases.reach(HOME, None, passive)["courier"]["system"] == HOME
+    assert checklist.hauling_routes(HOME, None, settings=passive.__dict__)["jita"]["to"] == HOME
+    g = {"location": "Fictional station", "system": HOME}
+    hauled = [{"channel": "jita_self", "m3": 1000.0, "jita_value": 50 * M}]
+    assert operate._reality(g, hauled, None, passive)["carrier"]["origin"] == HOME
+    # one hour value for the trip everywhere: the stage figure, the solve and the comparison use the floor
+    floor = settings(effort=100, hour_isk=0)
+    trip = haul.stage(staged_plan(10_000, 0), floor)
+    assert trip["isk_per_day"] == round(haul.stage_trip_isk(floor, 8) / 7) > 0
+
+
+def test_once_a_plan_exists_every_page_follows_its_origin():
+    """When the planner switched a plan to ship from home after the solve, the pages read the plan's origin
+    instead of working it out again."""
+    from astracore.modules.pi.planner import bases, checklist, operate
+    pickup_in_reach(8)
+    s = settings()
+    assert selling.courier_origin(HOME, None, s) == ("R-ARKN", 8)         # before the plan: the pickup
+    plan = {"hub": HOME, "selling": {"dropoff": HOME, "origin": HOME, "origin_jumps": 0, "batches": []}}
+    assert selling.courier_origin(HOME, None, s, plan) == (HOME, 0)
+    assert "stage" not in selling.coverage(HOME, None, s, plan)
+    assert bases.reach(HOME, None, s, plan)["courier"]["system"] == HOME
+    assert checklist.hauling_routes(HOME, None, settings=s.__dict__, plan=plan)["jita"]["to"] == HOME
+    g = {"location": "Fictional station", "system": HOME}
+    assert operate._reality(g, [{"channel": "jita_self", "m3": 1000.0, "jita_value": 50 * M}], None, s,
+                            plan)["carrier"]["origin"] == HOME
+    # a plan for another drop-off doesn't apply; a plan without any courier says so
+    assert selling.courier_origin(HOME, None, s, {"selling": {"dropoff": "Elsewhere", "origin": "Elsewhere"}}) == ("R-ARKN", 8)
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {})
+    assert selling.courier_origin(HOME, None, s, plan) == (None, 0)

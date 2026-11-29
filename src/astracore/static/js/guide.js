@@ -136,6 +136,7 @@ if (!st.home_system) answered.delete('home');
 const picks = {};          // step id -> option id chosen on this visit
 const results = {};        // step id -> {option id: what-if result}, filled card by card
 const complete = {};       // step id -> every card of its comparison is in
+const resultBasis = {};    // step id -> FLOW.answersKey of the answers its stored cards were planned with (#408)
 let seq = 0;
 let comparisonRequest = null;
 let compareOpen = false;   // the side-by-side table stays open across answers once opened
@@ -725,7 +726,7 @@ function whereAdviceHTML(data, cards) {
   if (rec.id === 'stay' && rec.why === 'best') text = `Stay at ${esc(rec.system)}. None of the other options earns more for the time it takes.`;
   else if (rec.id === 'stay') {
     const other = data.options.find(o => o.id === rec.other);
-    text = `Stay at ${esc(rec.system)}. ${esc(WHERE_TITLE[other.id](other))} (${esc(other.system)}) earns only ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}: not enough to pay for moving clones and assets.`;
+    text = `Stay at ${esc(rec.system)}. ${esc(WHERE_TITLE[other.id](other))} (${esc(other.system)}) earns only ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}: not enough to pay for moving clones and assets, by the rule of thumb below.`;
   } else if (rec.id === 'wider') text = `Keep ${esc(data.home_system)} and travel up to ${jumpsText(opt.max_jumps)}: about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, from colonies further out.`;
   else {
     const because = rec.why === 'courier_stage' ? `the courier picks up there, so there’s no ${rec.stage_jumps}-jump staging trip`
@@ -733,19 +734,23 @@ function whereAdviceHTML(data, cards) {
     text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
   }
   return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
-    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). You decide: nothing changes until you pick an option and press Continue.</p></div>`;
+    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK/day than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option and press Continue.</p></div>`;
 }
 
 function basesTableHTML(data, cards, done) {
   const stay = cards.stay && !cards.stay.error ? cards.stay : null;
+  // A fact that reads the same as staying says so, so the differences stand out instead of repeated access text (#412).
+  const stayOption = data.options.find(o => o.id === 'stay');
+  const sameAsStay = (o, text) => o.id !== 'stay' && stayOption && text(o) === text(stayOption) ? '<span class="muted">Same as staying</span>' : text(o);
   const values = data.options.map(o => cards[o.id]).filter(c => c && !c.error).map(c => c.totals.isk_per_day);
   const best = values.length && done ? Math.max(...values) : null;
   const items = data.options.map(o => {
     const card = cards[o.id], picked = pendingBase && pendingBase.id === o.id;
     const vsStay = (v, f) => stay && o.id !== 'stay' ? ` <small>${f(v)}</small>` : '';
     let figures;
-    if (!card) figures = `<p class="muted">${done ? 'Not planned' : 'Planning…'}</p>`;
-    else if (card.error) figures = `<p class="muted">${esc(card.error)}</p>`;
+    // The placeholder and an error take the four figure rows, so the facts below stay in line with the other cards.
+    if (!card) figures = `<p class="muted where-wait">${done ? 'Not planned' : 'Planning…'}</p>`;
+    else if (card.error) figures = `<p class="muted where-wait">${esc(card.error)}</p>`;
     else {
       const f = card.facts || {}, mins = f.minutes_per_week;
       const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
@@ -762,8 +767,8 @@ function basesTableHTML(data, cards, done) {
       ${figures}
       <dl class="where-figures where-facts">
         <div><dt>From home</dt><dd>${fromHomeText(o)}</dd></div>
-        <div><dt>Markets</dt><dd>${marketsText(o)}</dd></div>
-        <div><dt>Customs offices</dt><dd>${esc(o.access.text)}</dd></div>
+        <div><dt>Markets</dt><dd>${sameAsStay(o, marketsText)}</dd></div>
+        <div><dt>Customs offices</dt><dd>${sameAsStay(o, x => esc(x.access.text))}</dd></div>
       </dl>
       ${picked ? '<p class="where-picked" role="status">Picked. Press Continue to save it.</p>'
         : `<button type="button" class="outline" data-use-option="${esc(o.id)}">${o.id === 'stay' ? 'Keep this' : 'Use this'}</button>`}
@@ -833,10 +838,23 @@ async function compareBases(data, my) {
   if (end.error || end.busy) out.insertAdjacentHTML('beforeend', `<p class="muted">${esc(end.error || 'AstraCore is busy. Try again in a moment.')}</p>`);
 }
 
+// The answers a question's cards are planned with (#408, FLOW.answersKey). Cards stored for other answers (the
+// pilot changed Travel range and came back, say) are dropped before anything is drawn, never shown as current.
+function basisOf(step, base = compareBase(step)) {
+  return FLOW.answersKey(base, step.options);
+}
+function dropStaleResults(step, basis = basisOf(step)) {
+  if (resultBasis[step.id] === basis) return;
+  delete results[step.id];
+  complete[step.id] = false;
+  resultBasis[step.id] = basis;
+}
+
 function showQuestion(step) {
   if (step.id === 'home') { showHome(step); return; }
   $('q').dataset.step = step.id;
   step.options = stepOptions(step);
+  if (!routineOnly(step)) dropStaleResults(step);
   const m = step.match(st);
   $('q').innerHTML = `
     ${OPTIONAL_IDS.has(step.id) ? '<div class="eyebrow">More options</div>' : ''}
@@ -929,27 +947,36 @@ async function load(step) {
   const my = ++seq;
   comparisonRequest?.abort();
   comparisonRequest = new AbortController();
-  delete results[step.id];
-  complete[step.id] = false;
-  paint(step);
   const base = compareBase(step);
+  const basis = basisOf(step, base);
+  // Cards planned with these same answers stay on screen while they are planned again (Retry, a re-visit); cards
+  // for other answers are dropped, so no card shows figures from a previous setup (#408).
+  dropStaleResults(step, basis);
+  results[step.id] ||= {};
+  complete[step.id] = false;
+  comparisonFailed[step.id] = false;
+  paint(step);
   // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them.
   const cards = {};
-  const end = await AC.postStream(API + '/whatif', {base, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
+  const end = await AC.postStream(API + '/whatif', {base, basis, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
     {signal: comparisonRequest.signal,
      onBusy: () => { if (my === seq) setHint('AstraCore is busy, your plan is queued…'); },
      onEvent: event => {
        if (my !== seq) return;
        if (event.queue) setHint(queueText(event.queue));
        if (event.area_progress) setHint(`Comparing nearby areas: ${event.area_progress.completed} of ${event.area_progress.total} for this answer…`);
-       if (event.card) { cards[event.card.id] = event.card; results[step.id] = cards; paint(step); }
+       if (event.card && FLOW.cardMatches(event.card, basis) && resultBasis[step.id] === basis) {
+         cards[event.card.id] = event.card;
+         (results[step.id] ||= {})[event.card.id] = event.card;
+         paint(step);
+       }
      }});
   if (my !== seq || end.superseded) return;            // user moved on
   const rows = step.options.map(o => cards[o.id]).filter(Boolean);
   if (end.error || rows.length < step.options.length) {
     setHint(end.error || 'Could not compare these setups.');
-    $('advice').innerHTML = '<div class="flash warn"><span>Comparison unavailable. Your saved answers are safe.</span><button class="outline" id="retry-comparison">Retry comparison</button></div>';
-    $('retry-comparison').onclick = () => { $('advice').innerHTML = ''; load(step); };
+    comparisonFailed[step.id] = true;   // paint() shows Retry, and says which cards have no estimate yet
+    paint(step);
     return;
   }
   const coverage = rows.find(r => r.selling_coverage)?.selling_coverage;
@@ -1050,8 +1077,9 @@ function paint(step) {
     // One badge story: the picked card says "Suggested" when it is the suggestion, otherwise "Your pick".
     el.querySelector('.badges').innerHTML = id !== pick ? '' :
       (rec != null && id === rec ? '<span class="badge rec">Suggested</span>' : (step.isGoal ? '' : '<span class="badge mine">Your pick</span>'));
-    if (routineOnly(step) || !r) return;
-    if (r.error) { el.classList.add('err'); el.querySelector('.res').innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; return; }
+    if (routineOnly(step)) return;
+    if (!r) { pendingFigures(el, !!comparisonFailed[step.id]); return; }
+    if (r.error) { el.classList.add('err'); const box = el.querySelector('.res'); box.innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; pendingKind.delete(box); return; }
     const v = value(step, r), t = r.totals;
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
@@ -1089,7 +1117,11 @@ function paint(step) {
     const barWidth = Math.max(3, v / top * 100);
     el.querySelector('.bar i').style.width = `${Number.isFinite(barWidth) ? barWidth : 3}%`;
   });
-  $('advice').innerHTML = routineOnly(step) ? '' : advice(step, rec, pick);
+  // Retry stays until a comparison succeeds: a click on a card, the hour control or a streamed card repaints
+  // the advice, and must not take the button away. Picks and open details are kept through the retry.
+  $('advice').innerHTML = routineOnly(step) ? '' : (comparisonFailed[step.id] ? RETRY_HTML : '') + advice(step, rec, pick);
+  const retry = comparisonFailed[step.id] && $('retry-comparison');
+  if (retry) retry.onclick = () => load(step);
   $('compare').innerHTML = routineOnly(step) || !done ? '' : compareHTML(step, rec, pick);
   $('compare-details')?.addEventListener('toggle', e => { compareOpen = e.target.open; });
   hourControl?.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
@@ -1100,6 +1132,19 @@ function paint(step) {
 // parts whose HTML changed are replaced: the "More figures and production" toggle stays the same element, so a click
 // that lands during a repaint still opens it (#381).
 const paintedHTML = new WeakMap();
+const comparisonFailed = {};   // step id -> its last comparison ended without every card (#408)
+const RETRY_HTML = '<div class="flash warn"><span>Comparison unavailable. Your saved answers are safe.</span><button class="outline" id="retry-comparison">Retry comparison</button></div>';
+// A card with no figures for the answers on screen (yet): placeholders while it is planned, a plain note once the
+// comparison failed. Never the previous setup's figures (#408).
+const pendingKind = new WeakMap();
+function pendingFigures(el, failed) {
+  const box = el.querySelector('.res'), kind = failed ? 'failed' : 'waiting';
+  if (!box || pendingKind.get(box) === kind) return;
+  box.innerHTML = failed
+    ? '<p class="muted answer-pending">No estimate for your current answers yet. Retry the comparison below.</p>'
+    : '<div class="skel"></div><div class="skel skel-medium"></div>';
+  pendingKind.set(box, kind);
+}
 function setPart(node, html) {
   if (!node || paintedHTML.get(node) === html) return;
   node.innerHTML = html;
@@ -1114,6 +1159,7 @@ function paintAnswerFigures(el, detailsKey, o, parts) {
     setPart(el.querySelector('.answer-notes'), parts.notes);
     return;
   }
+  pendingKind.delete(res);
   const focusedSummary = el.querySelector('.answer-details > summary');
   const restoreDetailsFocus = focusedSummary && focusedSummary === document.activeElement;
   res.innerHTML = `
@@ -1136,24 +1182,28 @@ function paintAnswerFigures(el, detailsKey, o, parts) {
 
 // Own trip figures on an answer card (planner/haul.py): cargo per trip, how far the hub is (#389), and a warning
 // when the trip needs several freighter loads or the plan mostly resells bought inputs.
+// A figure with several parts wraps between them only, never inside a number and its unit (#411).
+const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="nw">${p}</span>`).join(' · ');
 function tripRow(trip) {
-  return [AC.icon('truck') + 'Haul / trip', `${m3(trip.trip_m3)}${trip.trips > 1 ? ` · ${trip.trips} loads` : ''}`];
+  return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
 // The hub and its gate distance; a labelled estimate while the distance isn't known. None for plans saved before.
 function hubRow(trip) {
   if (!trip.hub) return null;
-  return [AC.icon('map-pin') + 'Trip to hub', trip.jumps == null ? `${trip.hub} · ≈ ${trip.minutes_per_trip} min (estimate)`
-    : `${trip.hub} · ${trip.jumps} jumps`];
+  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), trip.jumps == null
+    ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`)];
 }
-// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs.
+// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
+// below counts one leg's contracts, so each number says which it covers (#411).
 function courierRow(c) {
-  return [AC.icon('truck') + 'Courier / batch', `${m3(c.trip_m3)}${c.contracts > c.legs.length ? ` · ${c.contracts} contracts` : ''}`];
+  return [AC.icon('truck') + 'Courier / batch', figureParts(m3(c.trip_m3),
+    c.contracts > c.legs.length && `${c.contracts} contracts${c.legs.length > 1 ? '</span> <span class="nw">on all legs' : ''}`)];
 }
 function tripWarningHTML(trip) {
   if (!trip) return '';
   const out = [];
   if (trip.over_capacity && trip.legs) out.push(...trip.legs.filter(l => l.contracts > 1).map(l =>
-    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts).`));
+    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts on this leg).`));
   else if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
   if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';

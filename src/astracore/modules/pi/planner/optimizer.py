@@ -568,6 +568,59 @@ def add_feeds(pi: PIData, colonies: List[dict], links: List[tuple], prices: Dict
         col["value_at_factory"] = bool(col["feeds"]) and (col["value_per_day"] <= 0 or not priced)
 
 
+VALUE_ADDED_BASIS = ("value added: output less every input at what it sells for at the drop-off, "
+                     "before customs (bought inputs at sale value, not what they cost)")
+PLAN_BASIS = ("plan: output at what it sells for at the drop-off, less own inputs at that value, "
+              "bought inputs at their quoted cost and customs; colony rows add up to the plan total")
+
+
+def plan_basis(colonies: List[dict], links: List[tuple], prices: Dict[int, float],
+               unit_cost: Dict[int, float]) -> None:
+    """Each colony's share of the plan headline (`net_per_day`), in place (#407).
+
+    `value_per_day` values every input at its drop-off price, which is the right measure for a feeder
+    chain, but bought inputs cost what the market asks, and customs are paid too: the plan total charges
+    both. Here a colony's bought inputs count at their quoted cost (`bought_cost_per_day`) and its customs
+    (`tax_per_day`) come off, so the colonies add up to `totals.isk_per_day` up to rounding and small
+    leftovers the plan doesn't sell."""
+    gap: Dict[int, float] = defaultdict(float)   # quoted cost less sale value of a colony's bought inputs
+    cost: Dict[int, float] = defaultdict(float)
+    for p, c, t, q in links:
+        if p == MARKET and q > 0:
+            cost[c] += unit_cost.get(t, 0.0) * q
+            gap[c] += (unit_cost.get(t, 0.0) - prices.get(t, 0.0)) * q
+    for col in colonies:
+        i = col["idx"]
+        col["bought_cost_per_day"] = round(cost.get(i, 0.0))
+        col["net_per_day"] = round(col["value_per_day"] - gap.get(i, 0.0) - col["tax_per_day"])
+
+
+def export_rows(res: dict) -> dict:
+    """The per-colony figures a plan export shows, with a reconciling row so they add up to the headline.
+
+    Plans saved before `net_per_day` was kept only have the value-added figure: their colony rows are
+    that less customs, and the difference to the headline (mostly bought inputs at cost rather than sale
+    value) goes in the reconciling row, which says so."""
+    cols = res.get("colonies", [])
+    has_plan_basis = bool(cols) and all("net_per_day" in c for c in cols)
+    rows = []
+    for c in cols:
+        net = c["net_per_day"] if has_plan_basis else round(c["value_per_day"] - c.get("tax_per_day", 0))
+        rows.append({"colony": c, "isk_per_day": net, "value_added_per_day": c["value_per_day"],
+                     "customs_per_day": c.get("tax_per_day", 0),
+                     "bought_inputs_per_day": c.get("bought_cost_per_day") if has_plan_basis else None})
+    total = (res.get("totals") or {}).get("isk_per_day", 0) or 0
+    rest = round(total - sum(r["isk_per_day"] for r in rows))
+    if has_plan_basis:
+        rest_label = "Not split by colony: rounding and small leftovers the plan doesn't sell"
+    else:
+        rest_label = ("Not split by colony: bought inputs at quoted cost instead of sale value, rounding "
+                      "and leftovers (this plan was saved before AstraCore kept per-colony costs)")
+    return {"rows": rows, "rest": rest, "rest_label": rest_label, "total": total,
+            "basis": PLAN_BASIS if has_plan_basis else
+            "plan, older save: value added less customs; bought-input costs are in the reconciling row"}
+
+
 # ----------------------------------------------------------------------------- public API
 def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characters: List[dict],
          prices: Dict[int, float], templates: List[dict], overrides: Optional[dict] = None,
@@ -747,13 +800,14 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                     "m3_per_week": round((produced[t] - consumed[t]) * pi.volume(t) * 7, 1)}
                    for t in produced if produced[t] - consumed[t] > 0.5), key=lambda r: -r["isk_per_day"])
     # Stage 2 may use less than stage 1 bought (a factory runs slower): scale each market's share alike.
-    bought, buy_day = [], 0.0
+    bought, buy_day, unit_cost = [], 0.0, {}
     for t, q in bought_units.items():
         chs = sources.get(t) or {}
         scale = q / (sum(chs.values()) or 1.0)
         split = {ch: v * scale for ch, v in chs.items()}
         isk_day = sum((buy or {})[t][ch] * v for ch, v in split.items())
         buy_day += isk_day
+        unit_cost[t] = isk_day / q if q > 0 else 0.0
         if q > 0.05:
             bought.append({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "units_per_day": round(q, 1),
                            "isk_per_unit": round(isk_day / q, 2), "isk_per_day": round(isk_day),
@@ -762,6 +816,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                                         "isk_per_unit": round((buy or {})[t][ch], 2)}
                                        for ch, v in sorted(split.items(), key=lambda kv: -kv[1])]})
     bought.sort(key=lambda r: -r["isk_per_day"])
+    plan_basis(colonies, links, prices, unit_cost)
 
     # per-character summary + routes
     chars_out = []

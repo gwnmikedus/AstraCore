@@ -306,8 +306,14 @@ def _migrate_v12(c: sqlite3.Connection) -> None:
               "result_json TEXT NOT NULL, PRIMARY KEY(profile_id, settings_json))")
 
 
+def _migrate_v13(c: sqlite3.Connection) -> None:
+    """Per-endpoint ESI sync status (#405): {endpoint: {"at": last success, "failed_at": last failure}}."""
+    if "sync_json" not in _cols(c, "characters"):
+        c.execute("ALTER TABLE characters ADD COLUMN sync_json TEXT NOT NULL DEFAULT '{}'")
+
+
 MIGRATIONS = [_migrate_v1, _migrate_v2, _migrate_v3, _migrate_v4, _migrate_v5, _migrate_v6, _migrate_v7, _migrate_v8,
-              _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12]
+              _migrate_v9, _migrate_v10, _migrate_v11, _migrate_v12, _migrate_v13]
 
 
 def adopt_legacy_db() -> bool:
@@ -454,7 +460,7 @@ def is_admin(profile_id: int) -> bool:
 
 # --------------------------------------------------------------------------- characters
 JSON_COLUMNS = ("skills", "colonies", "assets", "contracts", "orders", "wallet", "standings", "customs_offices")
-META_JSON = {"enabled_modules": [], "bundle_prefs": {}}
+META_JSON = {"enabled_modules": [], "bundle_prefs": {}, "sync": {}}
 
 
 def _char_row(d: dict, scopes: Optional[str]) -> dict:

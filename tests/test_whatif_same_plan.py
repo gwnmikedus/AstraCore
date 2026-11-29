@@ -129,6 +129,23 @@ def test_list_comparison_returns_corrected_cards_in_order(pilot, monkeypatch):
     assert all('same_as' not in r for r in rows[:3])
 
 
+def test_every_card_carries_the_answers_key_it_was_planned_for(pilot, monkeypatch):
+    """#408: the page drops a card planned for answers it no longer shows, so each card names its answers."""
+    client, headers = pilot
+    fake_cards(monkeypatch, {1: 50e6, 2: 80e6, 3: 95.4e6, 4: 89.7e6})
+    r = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'stream': True, 'basis': 'a1b2c3'},
+                    headers=headers)
+    cards = [json.loads(x)['card'] for x in r.text.splitlines() if '"card"' in x]
+    assert len(cards) == 5 and all(c['basis'] == 'a1b2c3' for c in cards)   # the correction too
+    assert all(not k.startswith('_') for c in cards for k in c)
+    rows = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'basis': 'a1b2c3'}, headers=headers).json()
+    assert all(row['basis'] == 'a1b2c3' for row in rows)
+    # Anything but a short plain token is not echoed (it is only ever compared by the page).
+    for odd in ('<b>x</b>', 'x' * 65, 7, None):
+        rows = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'basis': odd}, headers=headers).json()
+        assert all('basis' not in row for row in rows)
+
+
 # ----------------------------------------------------------------------------- #246
 def plan_with_batches(paid_per_day, held=False):
     return {

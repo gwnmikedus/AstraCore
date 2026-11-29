@@ -63,7 +63,7 @@ test('key figures stay visible while all remaining quantities and production rem
   context.paint({id: 'area', options: [{id: 1}]});
   const [primary, secondary] = res.innerHTML.split('<details');
   assert.match(primary, /ISK\/day/);
-  assert.match(primary, /Your time \/ week/);
+  assert.match(primary, /Time \/ week/);
   assert.match(primary, /Haul \/ week/);
   assert.doesNotMatch(primary, /Restarts|Factory planets|Transfers|Batches held/);
   for (const term of ['Restarts / week', 'Systems', 'Factory planets', 'Transfers', 'Batches held back', 'Fictional production'])
@@ -83,7 +83,7 @@ test('stream repaint preserves expanded details separately for each question and
   context.results.area[1].totals.systems = 5;
   context.paint(step);
   assert.equal(dom.details.open, true);
-  assert.match(res.innerHTML, /Systems<\/span><span>5/);
+  assert.match(res.innerHTML, /Systems<\/span><\/span><span class="metric-v">5/);
   context.paint({id: 'sell', options: [{id: 1}]});
   assert.equal(dom.details.open, false);
   context.paint(step);
@@ -114,7 +114,7 @@ test('a repaint keeps the More figures toggle element, so a click landing mid-re
   assert.equal(dom.details, toggle);
   assert.equal(dom.figures, figures);
   assert.equal(dom.more, more);
-  assert.match(res.innerHTML, /Factory planets<\/span><span>3/);
+  assert.match(res.innerHTML, /Factory planets<\/span><\/span><span class="metric-v">3/);
   assert.match(res.innerHTML, /Updated fictional production/);
   toggle.open = true;
   toggle.toggle();

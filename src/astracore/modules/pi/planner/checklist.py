@@ -90,13 +90,12 @@ def courier_cost(h: dict, m3: float, collateral: float) -> Tuple[float, int]:
     if m3 <= 0 and collateral <= 0:
         return 0.0, 0
     r = h["route"]
-    n = max(1, math.ceil(m3 / r["max_m3"])) if r.get("max_m3") else 1
+    n = carrier.contracts_needed(r, m3, collateral)
     return n * carrier.courier_fee(r, m3 / n, collateral / n), n
 
 
 def _variable(h: dict, m3: float, collateral: float) -> float:
-    r = h["route"]
-    return m3 * r["per_m3"] + collateral * r["collateral_pct"] / 100.0
+    return carrier.courier_variable(h["route"], m3, collateral)
 
 
 def offers(book: Optional[dict], qty: float, local: bool, estimate: Optional[float] = None) -> Dict[str, dict]:
@@ -322,8 +321,7 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
                         "provider_site": carrier.route_provider(r).site if carrier.route_provider(r) else "",
                         # a minimum fee above the goods' value: worth knowing you could fly it yourself
                         "self_haul_trips": math.ceil(c["m3"] / DST_M3) if c["fee"] > c["collateral"] else 0,
-                        "tariff": f"max({r['min_fee']:,.0f}, m³ × {r['per_m3']:,.0f} + {r['collateral_pct']:g}% "
-                                  f"of collateral)", "items": c["lines"]})
+                        "tariff": carrier.tariff_text(r), "items": c["lines"]})
         return out
 
     return {"hauls": hauls, "cc": rows(cc_lines, cc_choice, cc_contracts),

@@ -437,7 +437,7 @@
           <textarea class="paste" readonly aria-label="Paste list">{{ b.paste }}</textarea><button class="copy outline" data-copy="{{ b.paste }}">Copy list</button>
         {% elif b.contract %}
           <div class="kv muted">
-            <span>Type</span><span>Courier · Private · <b>{{ b.contract.assign_to }}</b></span>
+            <span>Type</span><span>Courier{% if b.contract.courier and b.contract.courier != b.contract.assign_to %} ({{ b.contract.courier }}){% endif %} · Private · <b>{{ b.contract.assign_to }}</b></span>
             <span>Route</span><span>{{ b.contract.from }} → {{ b.contract.to }}</span>
             <span>Reward</span><span><b>{{ b.contract.reward|num }}</b> <button class="copy outline" data-copy="{{ b.contract.reward }}">copy</button></span>
             <span>Collateral</span><span><b>{{ b.contract.collateral|num }}</b> <button class="copy outline" data-copy="{{ b.contract.collateral }}">copy</button></span>

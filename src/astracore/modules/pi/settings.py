@@ -19,7 +19,10 @@ UI_FIELDS = ("guide_step", "answered")
 # (area, sliders, selling channels, shipping rhythm, buying, the hour value) is a wizard answer: Operate
 # uses the one saved with the active plan, so exploring the wizard doesn't change advice for that plan.
 LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + ("poco_tax_pct", "taxes_from_skills", "sales_tax_pct", "broker_fee_pct",
-                                          "stack_yield_pct", "head_yield_per_hour", "auto_calibrate")
+                                          "stack_yield_pct", "head_yield_per_hour", "auto_calibrate",
+                                          "own_couriers")
+# Edited only through their own form (store.save_own_courier), never by a settings body or form.
+OWN_FIELDS = ("own_couriers",)
 # Server-side limits for free text a profile can store (issue #92): generous for real use, small enough
 # that a crafted request can't fill the database. Longer values are cut, extra list entries dropped.
 TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100, "self_haul_ship": 20}
@@ -62,6 +65,7 @@ class Settings:
     self_haul_anyway_fuel: bool = False  # ... but a jump freighter's isotopes still are
     use_sell_orders: bool = False    # list sell orders in Jita/Amarr (more ISK, more effort)
     ship_every_days: int = 7         # how often you ship / sell a batch
+    own_couriers: List[dict] = field(default_factory=list)   # your own courier rates (#428, carrier.clean_own)
 
     # --- Buying inputs (live) -----------------------------------------------------
     buy_inputs: bool = True          # factories may run on P1-P3 bought at Jita, Amarr or the home market
@@ -92,6 +96,9 @@ class Settings:
             for f in fields(cls):
                 if f.name in data:
                     setattr(s, f.name, data[f.name])
+            if not isinstance(s.own_couriers, list):
+                s.own_couriers = []
+            s.own_couriers = [c for c in s.own_couriers if isinstance(c, dict)]
             if "buy_inputs" not in data and int(s.guide_step or 0) >= LEGACY_BUY_STEP:
                 # Saved before Buying was introduced (#225): retain its historical index migration.
                 # The guided UI resumes by answered question IDs when Home has not been confirmed.
@@ -122,6 +129,8 @@ class Settings:
         """Apply values from a JSON body or HTML form, coercing to each field's type."""
         bools = set(data.get("__bool_fields__", []))
         for f in fields(self):
+            if f.name in OWN_FIELDS:
+                continue
             cur = getattr(self, f.name)
             if isinstance(cur, bool):
                 if f.name in data and isinstance(data[f.name], bool):

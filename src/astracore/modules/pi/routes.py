@@ -1318,7 +1318,9 @@ async def settings_page(request: Request):
                   expert_open=request.query_params.get("expert") == "1",
                   rates=[skills_mod.character_rates(c) for c in chars if c.get("skills")],
                   seller=skills_mod.best_seller(chars), poco=skills_mod.customs_rates(chars),
-                  customs_on=customs_on,
+                  customs_on=customs_on, own_max=carrier.OWN_MAX, add_open=request.query_params.get("add") == "1",
+                  own_courier_systems=sorted({*carrier.courier_origins(),
+                                              *(x["name"] for x in ((area or {}).get("systems") or {}).values())}),
                   esi_outage=outage.banner(c.get("synced_at") for c in chars))
 
 
@@ -1333,6 +1335,43 @@ async def settings_save(request: Request):
     s.update(data)
     store.save_settings(pid, s)
     return redirect(EXPERT_URL, "Saved.")
+
+
+COURIERS_URL = ASSUMPTIONS_URL + "#own-couriers"
+
+
+@router.post("/api/couriers")
+async def api_own_couriers(request: Request):
+    """Add, change (`courier`) or remove (`remove`: id) one of the pilot's own couriers (#428), from the
+    Selling step's Fine-tune. Returns the list as saved."""
+    pid = _pid(request)
+    body = await request.json()
+    notes = []
+    try:
+        if body.get("remove"):
+            service.remove_own_courier(pid, str(body["remove"]))
+        else:
+            notes = await service.save_own_courier(pid, body.get("courier") or {})
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return JSONResponse({"own_couriers": store.load_settings(pid).own_couriers, "notes": notes})
+
+
+@router.post("/plan/assumptions/couriers")
+async def own_courier_save(request: Request):
+    pid = _pid(request)
+    form = await request.form()
+    try:
+        notes = await service.save_own_courier(pid, {k: v for k, v in form.items() if k != "csrf_token"})
+    except ValueError as e:
+        return redirect(COURIERS_URL, str(e), "bad")
+    return redirect(COURIERS_URL, " ".join(["Courier saved."] + notes), "warn" if notes else "ok")
+
+
+@router.post("/plan/assumptions/couriers/{courier_id}/delete")
+async def own_courier_delete(request: Request, courier_id: str):
+    service.remove_own_courier(_pid(request), courier_id)
+    return redirect(COURIERS_URL, "Courier removed.", "ok")
 
 
 @router.get("/reset", response_class=HTMLResponse)

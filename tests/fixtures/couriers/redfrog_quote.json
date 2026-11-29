@@ -1,0 +1,6 @@
+{"origin_name":"Fictional Highsec","origin_id":30090001,"destination_name":"Jita","destination_id":30000142,
+ "collateral":1500000000,"volume":845000,"reward_base":25000000,"reward_rush":100000000,"jumps":10,
+ "days_to_complete":7,"days_expiration":7,"corporation":"Red Frog Freight","corporation_id":1495741119,
+ "calculator_url":"https://red-frog.org/red_calculator?start=Fictional+Highsec&end=Jita",
+ "route":[{"name":"Fictional Highsec","secstatus":0.8,"colour":"#47EFBF"},{"name":"Jita","secstatus":0.9,"colour":"#47EFBF"}],
+ "message":"Please continue to set 7 day expiration on contracts in case an Insurgency causes delays."}

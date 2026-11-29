@@ -79,4 +79,4 @@ def test_outside_plan_choice_persists_and_values_sales_demand_and_comparisons(br
     coverage = plan_data(page)['selling_coverage']
     assert coverage['local'] is False and coverage['courier'] is False
     guide = script('guide.js')
-    assert 'Haul to Jita / Amarr myself' in guide and 'trip estimate; fuel and loss risk are not priced' in guide
+    assert 'Haul to Jita / Amarr myself' in guide and 'The trip is estimated for your ship (under Fine-tune); loss risk is not priced.' in guide

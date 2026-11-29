@@ -52,13 +52,13 @@ const STEPS = [
    custom: st => ({id: +st.cycle_days, icon: 'map-pin', label: `Every ${st.cycle_days} days`, patch: {cycle_days: +st.cycle_days}, blurb: 'Your current setting.'})},
   {id: 'home', title: 'Home', q: 'Where are you based?', options: [], match: st => st.home_system || null,
    custom: st => ({label: st.home_system || 'Choose a home system'})},
-  {id: 'sell', title: 'Selling', extras: ['batch'], q: 'How do you want to turn products into ISK?',
+  {id: 'sell', title: 'Selling', extras: ['batch', 'ship', 'anyway'], q: 'How do you want to turn products into ISK?',
    intro: '',
    options: [
      {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
      {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
      {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
-     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your time includes a trip estimate; fuel and loss risk are not priced.'},
+     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. The trip is estimated for your ship (under Fine-tune); loss risk is not priced.'},
      {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
    match: st => {
      const k = Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null;
@@ -120,11 +120,29 @@ const EXTRAS = Object.fromEntries([
      {id: 28, icon: 'boxes', label: 'Every 4 weeks', patch: {ship_every_days: 28}, blurb: 'One big haul a month: fewer trips with more cargo.'}],
    match: st => +st.ship_every_days,
    custom: st => ({id: +st.ship_every_days, icon: 'map-pin', label: `Every ${st.ship_every_days} days`, patch: {ship_every_days: +st.ship_every_days}, blurb: 'Your current setting.'})},
+  // Your own trip (#427): shown once you haul it yourself; that answer's card is planned with them.
+  {id: 'ship', title: 'Ship', q: 'What ship do you haul it in?', when: st => !!st.use_self_haul,
+   intro: 'A freighter takes every gate to the hub. A jump freighter jumps from cyno to cyno to low-sec near the hub, then takes the last gates: far quicker from null-sec, but it burns isotopes, which the planner charges at the Jita price. Each hull burns its own isotope.',
+   options: [
+     {id: 'gate', icon: 'truck', label: 'Freighter, through gates', patch: {self_haul_ship: 'gate'}, blurb: 'About 350,000 m³ per load; every gate counts in your time.'},
+     ...['Anshar', 'Ark', 'Nomad', 'Rhea'].map(hull => ({id: hull, icon: 'ship', label: `Jump freighter: ${hull}`, patch: {self_haul_ship: hull},
+       blurb: 'About 320,000 m³ per load. Range and isotopes from EVE’s data and your skills; your cyno alt and jump fatigue are not priced.'}))],
+   match: st => ['Anshar', 'Ark', 'Nomad', 'Rhea'].includes(st.self_haul_ship) ? st.self_haul_ship : 'gate'},
+  {id: 'anyway', title: 'Trip', q: 'Do you fly to the hub anyway?', when: st => !!st.use_self_haul,
+   intro: 'If you already make this trip for other cargo, PI only takes up space: the trip’s time needn’t count against this plan. The cargo still has to fit in your loads.',
+   options: [
+     {id: 'charge', icon: 'clock', label: 'No, charge the trip', patch: {self_haul_anyway: false, self_haul_anyway_fuel: false}, blurb: 'The trip’s time (and a jump freighter’s isotopes) count against this plan.'},
+     {id: 'anyway', icon: 'route', label: 'Yes, I fly there anyway', patch: {self_haul_anyway: true, self_haul_anyway_fuel: false}, blurb: 'No trip time or fuel is charged; the cargo still has to fit.'},
+     {id: 'anyway_fuel', icon: 'route', label: 'Yes, but charge the isotopes', patch: {self_haul_anyway: true, self_haul_anyway_fuel: true}, blurb: 'No trip time is charged, but the jump freighter’s isotopes are.',
+      only: st => st.self_haul_ship && st.self_haul_ship !== 'gate'}],
+   match: st => !st.self_haul_anyway ? 'charge' : st.self_haul_anyway_fuel ? 'anyway_fuel' : 'anyway'},
 ].map(x => [x.id, x]));
 const MAIN = STEPS.map((step, i) => i);
 const RESULT = STEPS.length - 1;
 const QUESTIONS = MAIN.length - 1;
-const extrasOf = step => (step.extras || []).map(id => EXTRAS[id]);
+// A step's fine-tune settings on screen now (one with `when` only while it applies), and all it holds.
+const allExtrasOf = step => (step.extras || []).map(id => EXTRAS[id]);
+const extrasOf = step => allExtrasOf(step).filter(x => !x.when || x.when(st));
 // A result note or warning that names a fine-tune setting links to the step that holds it.
 const hostOf = id => EXTRAS[id] ? STEPS.find(s => (s.extras || []).includes(id)) : STEPS.find(s => s.id === id);
 EXTRAS.share.intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
@@ -240,7 +258,7 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 const BUY_ENOUGH = 0.9;
 const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !res[o.id].home_sale_unverified);
 const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
-const SELF_HAUL_NOTE = 'Self-haul estimates exclude fuel and loss risk. Your time includes the trip itself (the jumps to the hub and back, one round trip per freighter load), and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
+const SELF_HAUL_NOTE = 'Self-haul estimates exclude loss risk, and fuel unless you haul in a jump freighter. Your time includes the trip itself (the jumps to the hub and back, one round trip per load) unless you fly there anyway, and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -290,10 +308,10 @@ const questionPosition = () => cur + 1;
 // so the comparison always shows it. Continue saves it with the step's answer.
 const fineTuneOpen = new Set();   // step ids whose Fine-tune stays open (opened, or reached from a result link)
 const extraIntro = x => x.id === 'batch' && st.use_self_haul
-  ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each freighter load is an extra trip. Your time includes about an hour per trip; fuel and loss risk are not priced.'
+  ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each load is an extra trip in the ship you choose below.'
   : x.intro;
 function extraOptions(x) {
-  const options = [...x.options], m = x.match(st);
+  const options = x.options.filter(o => !o.only || o.only(st)), m = x.match(st);
   if (x.custom && m != null && !options.some(o => o.id === m)) options.push({...x.custom(st), isCustom: true});
   return options;
 }
@@ -470,7 +488,7 @@ async function navigate(target) {
 }
 // Leaving without Continue: the step's answer and its fine-tune settings fall back to what is saved.
 function revert(step) {
-  for (const q of [step, ...extrasOf(step)]) {
+  for (const q of [step, ...allExtrasOf(step)]) {
     for (const o of q.options) for (const k of Object.keys(o.patch)) st[k] = saved[k];
     delete picks[q.id];
   }
@@ -560,7 +578,7 @@ function cardSelling() {
 function ownTripNoteHTML(step) {
   if (!needsOwnTrip() || routineOnly(step)) return '';
   return step.id === 'sell'
-    ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. Journey time, fuel and loss risk are not priced.</p></div></div>'
+    ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. The trip is estimated for your ship (under Fine-tune); loss risk is not priced.</p></div></div>'
     : '<p class="muted own-trip-note" id="own-trip-note">No courier serves this drop-off, so these estimates assume you haul to Jita or Amarr yourself. You choose how to sell at the Selling step.</p>';
 }
 // Products and Buying start by saying which markets value their cards (#377), with the Selling answer (#425),
@@ -1180,9 +1198,14 @@ function compareHTML(step, rec, pick) {
 
 function choose(step, id) {
   if (id === null || id === undefined || !optOf(step, id)) return;
+  const shown = extrasOf(step).map(x => x.id).join();
   picks[step.id] = id;
   Object.assign(st, answerOf(step, id).patch);
   paint(step);
+  if (extrasOf(step).map(x => x.id).join() !== shown && $('fine-tune')) {   // e.g. Ship appears with your own trip
+    $('fine-tune').outerHTML = fineTuneHTML(step);
+    wireFineTune(step);
+  }
   prefetchNext(step);
 }
 
@@ -1227,7 +1250,7 @@ function paint(step) {
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
     const primary = [
-      [AC.icon('clock') + (r.self_haul_trip ? 'Your time / week (trip incl.)' : r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
+      [AC.icon('clock') + (r.self_haul_trip ? (r.self_haul_trip.anyway ? 'Your time / week (trip flown anyway)' : 'Your time / week (trip incl.)') : r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
     ];
     const rows = [
       [AC.icon('truck') + 'Haul / week', m3(t.m3_per_week)],
@@ -1240,7 +1263,7 @@ function paint(step) {
     else if (step.metric === 'buy') primary.push([AC.icon('wallet') + 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
     else primary.push(rows.shift());
     if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
-      ...[hubRow(r.self_haul_trip)].filter(Boolean));
+      ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
     else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
     if (t.transfers) rows.push([AC.icon('handshake') + 'Transfers', t.transfers]);
     if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
@@ -1342,11 +1365,20 @@ const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="n
 function tripRow(trip) {
   return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
-// The hub and its gate distance; a labelled estimate while the distance isn't known. None for plans saved before.
+// The hub and its distance: gates, or a jump freighter's cyno jumps and gates (#427); a labelled estimate while
+// the distance isn't known. None for plans saved before.
 function hubRow(trip) {
   if (!trip.hub) return null;
-  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), trip.jumps == null
-    ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`)];
+  const h = (trip.hubs || []).find(x => x.hub === trip.hub) || {};
+  const jumped = trip.ship === 'jump' && h.cyno_jumps && !h.gates_only;
+  const route = jumped ? `${h.cyno_jumps} cyno + ${h.gate_jumps} gates${h.estimated ? '</span> <span class="nw">(estimate)' : ''}`
+    : trip.jumps == null ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`;
+  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), route)];
+}
+// A jump freighter's isotopes per day, when they are charged (#427).
+function fuelRow(trip) {
+  if (trip.ship !== 'jump' || !trip.fuel_charged || !trip.fuel_isk_per_day) return null;
+  return [AC.icon('coins') + 'Isotopes / day', `≈ ${isk(trip.fuel_isk_per_day)}`];
 }
 // Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
 // below counts one leg's contracts, so each number says which it covers (#411).

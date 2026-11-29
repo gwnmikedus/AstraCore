@@ -25,7 +25,7 @@ LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + ("poco_tax_pct", "taxes_from_skills", "
 OWN_FIELDS = ("own_couriers",)
 # Server-side limits for free text a profile can store (issue #92): generous for real use, small enough
 # that a crafted request can't fill the database. Longer values are cut, extra list entries dropped.
-TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100}
+TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100, "self_haul_ship": 20}
 TEXT_MAX = 200          # any other text field
 LEGACY_BUY_STEP = 4     # Buying position before Home was added; only for pre-Buying saved setups
 LIST_MAX = 200          # entries in a list setting (constellations, excluded products, answered questions)
@@ -59,7 +59,10 @@ class Settings:
     use_jita: bool = True            # courier to Jita
     use_amarr: bool = True           # courier to Amarr
     use_local: bool = True           # home-market buy orders
-    use_self_haul: bool = False      # own trips to trade hubs; journey time/risk are not priced
+    use_self_haul: bool = False      # own trips to trade hubs; the trip is charged in the solve (planner/haul.py)
+    self_haul_ship: str = "gate"     # "gate" = a freighter through gates, else the jump freighter's hull (#427)
+    self_haul_anyway: bool = False   # you fly to the hub anyway: the trip's time isn't charged, the cargo must fit
+    self_haul_anyway_fuel: bool = False  # ... but a jump freighter's isotopes still are
     use_sell_orders: bool = False    # list sell orders in Jita/Amarr (more ISK, more effort)
     ship_every_days: int = 7         # how often you ship / sell a batch
     own_couriers: List[dict] = field(default_factory=list)   # your own courier rates (#428, carrier.clean_own)
@@ -209,7 +212,8 @@ def time_weights(s: "Settings") -> dict:
     (planner/compare.py), valued at what an hour of the pilot's time is worth, so the planner and the
     advice weigh effort the same way. Colonies themselves aren't charged: free slots get used.
     `self_haul_isk_per_m3` (per hub key) is your own trip to Jita / Amarr from the drop-off `s.hub_system`
-    (planner/haul.py, #386): charged on self-hauled products and inputs, never below a floor hour value."""
+    (planner/haul.py, #386): charged on self-hauled products and inputs, never below a floor hour value, in the
+    chosen ship (#427): a jump freighter adds its isotopes, a trip you fly anyway charges no time."""
     from .planner import compare, haul
     per_min = hour_value(s) / 60
     return {

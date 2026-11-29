@@ -27,7 +27,7 @@ from .planner import courier_reach as courier_reach_mod
 from .planner import hub_reach
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
-from .static_data import dalshooth, sde_loader, carrier
+from .static_data import dalshooth, jump_map, sde_loader, carrier
 
 log = logging.getLogger("astracore")
 REQUIRED_SCOPES = set(PI_REQUIRED.scopes)
@@ -459,6 +459,16 @@ async def hub_distance(dropoff: str, area: Optional[dict]) -> None:
         pass
 
 
+async def jump_data() -> None:
+    """Load the star map, jump freighter stats and isotope prices a jump freighter trip needs, when missing or due
+    (static_data/jump_map.py, #427). Never fails a page: without them the trip stays a labelled estimate."""
+    try:
+        async with ESIClient() as esi:
+            await jump_map.ensure(esi)
+    except esi_errors.ESIError:
+        pass
+
+
 async def planning_context(profile_id: int, s: Optional[Settings] = None, persist_default: bool = True) -> dict:
     """Everything a plan needs. `s` = settings to plan with (default: the profile's saved ones)."""
     s = s or store.load_settings(profile_id)
@@ -492,7 +502,9 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     await hub_distance(dropoff, area)
     origin, origin_jumps = selling.courier_origin(dropoff, area)
     seller = skills_mod.best_seller(chars)
-    sell_s = skills_mod.apply(s, seller)   # taxes of the character who sells
+    sell_s = skills_mod.with_jump_pilot(skills_mod.apply(s, seller), chars)   # taxes of the seller, jump skills
+    if sell_s.use_self_haul and haul.ship(sell_s) != haul.GATE:
+        await jump_data()
     solve_s = copy.deepcopy(sell_s)
     solve_s.hub_system = dropoff  # values below are computed for this drop-off
     teamwork_auto = auto_teamwork(s, sum(1 for c in chars if setups.can_plan(c)))
@@ -822,12 +834,10 @@ def _run_plan(ctx) -> dict:
             res["warnings"].append(notices.note("courier_inputs", haul.inputs_text(sent),
                                                  steps=("buy", "sell"), level="warn"))
     if res.get("self_haul"):
-        estimate = (f" Your own trips are estimated at about {trip['minutes_per_week']:g} minutes a week "
-                    f"({notices.plural(trip['trips'], 'round trip')} per batch; {haul.trip_text(trip)}), included "
-                    f"in the time estimate and charged when the plan is chosen." if trip else "")
         res["warnings"].append(notices.note(
-            "self_haul", "You haul to the trade hub yourself. Income includes sales tax, but excludes the "
-            "fuel and loss risk of that journey." + estimate,
+            "self_haul", "You haul to the trade hub yourself. Income includes sales tax. " + (
+                f"{trip['priced']} ({notices.plural(trip['trips'], 'round trip')} per batch.)" if trip else
+                "The fuel and loss risk of that journey are yours."),
             steps=("sell",), level="info"))
     n_risky = len(res["demand"]["warnings"])
     if n_risky:
@@ -1023,7 +1033,7 @@ def operate_settings(s: Settings, chars: List[dict], active: Optional[dict]) -> 
     """The settings Operate advises with: the active plan's wizard answers (see settings.LIVE_FIELDS) and the
     seller's taxes. `s` = the profile's saved settings; without an active plan Operate follows those."""
     s = s.for_plan((active or {}).get("settings"))
-    return skills_mod.apply(s, skills_mod.best_seller(chars))
+    return skills_mod.with_jump_pilot(skills_mod.apply(s, skills_mod.best_seller(chars)), chars)
 
 
 def operate_overview(pi, s: Settings, books: Dict[int, dict], chars: List[dict], area: Optional[dict],

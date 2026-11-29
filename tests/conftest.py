@@ -102,3 +102,18 @@ def offline_affiliations(monkeypatch):
 
 
 from astracore.esi.character import refresh_affiliations as REAL_REFRESH_AFFILIATIONS  # noqa: E402,F401
+
+
+@pytest.fixture(autouse=True)
+def offline_courier_reach(monkeypatch):
+    """The gate distance to a courier pickup outside the area comes from ESI's route endpoint (#376); tests never
+    reach it. They read what's cached; tests of the lookup call `REAL_COURIER_REACH` with a fake ESI."""
+    from astracore.modules.pi.planner import courier_reach
+
+    async def cached_only(esi, dropoff, area=None):
+        return courier_reach.cached(dropoff)
+
+    monkeypatch.setattr(courier_reach, "ensure", cached_only)
+
+
+from astracore.modules.pi.planner.courier_reach import ensure as REAL_COURIER_REACH  # noqa: E402,F401

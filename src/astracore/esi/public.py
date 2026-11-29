@@ -43,6 +43,14 @@ async def stargate(esi: ESIClient, gate_id: int) -> dict:
     return await esi.get(f"/universe/stargates/{gate_id}/", ttl=STATIC_TTL, stale_ok=True)
 
 
+async def route(esi: ESIClient, origin_id: int, destination_id: int) -> List[int]:
+    """The shortest gate route between two systems, origin and destination included. The gate network is
+    static universe data, so the answer is kept as long as the other universe lookups. Only at the root."""
+    data = await esi.post(f"/route/{int(origin_id)}/{int(destination_id)}", {"preference": "Shorter"},
+                          ttl=STATIC_TTL, stale_ok=True, base=ESI_ROOT)
+    return list(data.get("route") or [])
+
+
 async def constellation(esi: ESIClient, cid: int) -> dict:
     return await esi.get(f"/universe/constellations/{cid}/", ttl=STATIC_TTL, stale_ok=True)
 

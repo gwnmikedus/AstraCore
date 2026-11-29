@@ -464,11 +464,21 @@ function stepOptions(step) {
       (o.id === 'nohaul' ? SELL_COVERAGE.local : o.id === 'buyback' ? SELL_COVERAGE.buyback : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
     if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier)
       options = options.map(o => o.id === 'courier' ? {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'} : o);
+    const stage = stageText(SELL_COVERAGE.stage);
+    if (stage)
+      options = options.map(o => o.id === 'courier' || o.id === 'orders' ? {...o, blurb: `${stage} to Jita / Amarr. ${o.blurb} Your trip to the pickup counts in your time.`} : o);
   }
   const m = step.match(st);
   if (step.custom && m != null && !options.some(o => o.id === m))
     options.push({...step.custom(st), isCustom: true});
   return options;
+}
+// No courier picks up at the drop-off but one does a few jumps away (selling.coverage()["stage"]).
+function stageText(stage) {
+  if (!stage || !stage.pickup) return '';
+  const n = +stage.jumps || 0;
+  const who = stage.provider && stage.provider !== 'courier' ? `${stage.provider} courier` : 'the courier';
+  return `Stage at ${stage.pickup} (${n} jump${n === 1 ? '' : 's'}), then ${who}`;  // escaped where shown
 }
 
 // While the pilot reads this question, the server plans the next question's cards with the answer picked
@@ -552,6 +562,14 @@ function showHome(step) {
   };
 }
 
+// A card's own controls (its "More figures" toggle, "?" buttons, links) only do their own job: they never
+// pick or move the selection. Anywhere else on the card, open figures included, picks it.
+const CARD_CONTROLS = 'summary, button, a, input, select, textarea, label';
+function ownControl(card, target) {
+  const control = target?.closest?.(CARD_CONTROLS);
+  return !!control && control !== card && (!card.contains || card.contains(control));
+}
+
 function showQuestion(step) {
   if (step.id === 'home') { showHome(step); return; }
   $('q').dataset.step = step.id;
@@ -609,9 +627,9 @@ function showQuestion(step) {
       }
       choose(step, id);
     };
-    el.onclick = e => { if (!e?.target?.closest('.answer-details')) pick(); };
+    el.onclick = e => { if (!ownControl(el, e?.target)) pick(); };
     el.onkeydown = e => {
-      if (e.target?.closest('.answer-details')) return;
+      if (ownControl(el, e?.target)) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
       if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
       e.preventDefault();

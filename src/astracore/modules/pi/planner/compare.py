@@ -20,6 +20,7 @@ MIN_PER_TRANSFER = 2
 MIN_PER_BATCH = 5
 MIN_PER_PURCHASE = 5         # multibuy and a courier contract for bought inputs, once per restock round
 MIN_SELL_ORDERS_WEEK = 20
+MIN_PER_JUMP = 1.5           # align, warp and gate in a hauler
 
 # Uncertainty score, 0-100: how much of the income rests on things that can move after you plan.
 # Market exposure counts by share of income, so options that sell differently get different scores.
@@ -50,8 +51,10 @@ def characters_used(res: dict) -> int:
     return len(ids) if ids else sum(1 for ch in res.get("characters") or [] if ch.get("used"))
 
 
-def effort_minutes(totals: dict, settings: Any, characters: int) -> Optional[float]:
-    """Estimated minutes of your time per week to run a plan with these totals."""
+def effort_minutes(totals: dict, settings: Any, characters: int, stage_jumps: int = 0) -> Optional[float]:
+    """Estimated minutes of your time per week to run a plan with these totals. `stage_jumps`: the courier
+    pickup is that many jumps from the drop-off, so every batch is a round trip there (bought inputs come
+    back on the same trip)."""
     if not totals or "colonies" not in totals:
         return None
     ship = max(1.0, float(_get(settings, "ship_every_days", 7)))
@@ -66,6 +69,7 @@ def effort_minutes(totals: dict, settings: Any, characters: int) -> Optional[flo
                + int(totals.get("factories") or 0) * cycles * MIN_PER_RESTOCK
                + int(totals.get("transfers") or 0) * rounds * MIN_PER_TRANSFER
                + rounds * MIN_PER_BATCH
+               + rounds * 2 * max(0, int(stage_jumps or 0)) * MIN_PER_JUMP
                + (cycles * MIN_PER_PURCHASE if float(totals.get("buy_isk_per_day") or 0) > 0 else 0)
                + (MIN_SELL_ORDERS_WEEK if _get(settings, "use_sell_orders", False) else 0))
     return round(minutes, 1)
@@ -158,6 +162,19 @@ def uses_extraction(res: dict) -> bool:
     return not colonies or any(c.get("kind") != "factory" for c in colonies)
 
 
+def stage_jumps(res: dict) -> int:
+    """Jumps from the drop-off to the courier pickup when the plan ships or buys by courier from there."""
+    selling = res.get("selling") or {}
+    origin, dropoff = selling.get("origin"), selling.get("dropoff")
+    if not origin or origin == dropoff:
+        return 0
+    sold = any((b.get("channel") or "").startswith(("jita", "amarr")) and not b["channel"].endswith("_self")
+               and not b.get("hold") for b in selling.get("batches") or [])
+    bought = any(src.get("channel", "").startswith(("jita", "amarr")) and not src["channel"].endswith("_self")
+                 for r in res.get("bought") or [] for src in r.get("sources") or [])
+    return int(selling.get("origin_jumps") or 0) if sold or bought else 0
+
+
 def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     """Everything a comparison row needs beyond `totals`."""
     if not res or "error" in res:
@@ -177,7 +194,8 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     used = characters_used(res)
     systems = sorted({c.get("system") for c in res.get("colonies") or [] if c.get("system")})
     return {
-        "minutes_per_week": effort_minutes(totals, settings, used),
+        "minutes_per_week": effort_minutes(totals, settings, used, stage_jumps(res)),
+        "stage_jumps": stage_jumps(res),
         "characters_used": used,
         "characters_total": len(res.get("characters") or []),
         "system_names": systems,

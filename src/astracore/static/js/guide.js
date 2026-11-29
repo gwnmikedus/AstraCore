@@ -943,7 +943,8 @@ async function load(step) {
   const my = ++seq;
   comparisonRequest?.abort();
   comparisonRequest = new AbortController();
-  const base = compareBase(step), basis = basisOf(step, base);
+  const base = compareBase(step);
+  const basis = basisOf(step, base);
   // Cards planned with these same answers stay on screen while they are planned again (Retry, a re-visit); cards
   // for other answers are dropped, so no card shows figures from a previous setup (#408).
   dropStaleResults(step, basis);

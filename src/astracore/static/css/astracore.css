@@ -1534,6 +1534,7 @@ button.help-btn:hover .help-mark, button.help-btn[aria-expanded="true"] .help-ma
 .help-answer[hidden] { display: none; }
 .help-line { margin: var(--space-2) 0; }
 .page-guide .opt .same-plan { margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--ink-muted); }
+.page-guide .opt .trip-warn { margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--status-warn); }
 .glossary { max-width: 72ch; }
 .glossary dt { font-family: var(--font-display); font-size: var(--fs-xl); font-weight: 600; margin-top: var(--space-6); scroll-margin-top: 80px; }
 .glossary dt:target { color: var(--scan); }

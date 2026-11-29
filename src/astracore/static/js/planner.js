@@ -154,7 +154,7 @@ function updateSellingCoverage(coverage) {
   orders.hidden = !coverage.trade_hub && (ownTrip || !coverage.courier);
   $('use_sell_orders').disabled = orders.hidden;
   $('batch-transport-note').textContent = ownTrip
-    ? 'Bigger batches mean fewer own trips and more cargo. Journey costs are not priced.'
+    ? 'Bigger batches mean fewer own trips, but more cargo: each freighter load is an extra trip. Trip time is estimated in the plan; fuel and loss risk are not priced.'
     : "Bigger batches spread the courier's minimum fee per contract.";
   document.querySelectorAll("[data-buyback-channel]").forEach(label => {
     label.hidden = !coverage.buyback;

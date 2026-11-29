@@ -109,7 +109,7 @@ function wizard(events) {
   const timers = [];
   const context = {
     STEPS: steps, cur: 0, st: {home_system: 'Fictional Home', cycle_days: 3, max_tier: 2, selected_constellations: [1]}, seq: 0, comparisonRequest: null, saving: false,
-    results: {}, complete: {}, picks: {}, SELL_COVERAGE: {}, API: '/pi/api', AbortController, JSON, Object,
+    results: {}, complete: {}, picks: {}, saved: {}, SELL_COVERAGE: {}, API: '/pi/api', AbortController, JSON, Object,
     setTimeout: callback => timers.push(callback), clearTimeout: id => { if (id) timers[id - 1] = null; },
     $: () => ({innerHTML: '', textContent: '', set onclick(f) {}}),
     needsOwnTrip: () => false, setHint: text => hints.push(text), compareBase: () => ({...context.st}),
@@ -246,6 +246,30 @@ test('selling only offers routes available from the anchored home', () => {
   vm.runInContext(guide.slice(guide.indexOf('function needsOwnTrip()'), guide.indexOf('function ownTripNoteHTML')), context);
   assert.equal(context.needsOwnTrip(), true);
   assert.equal(context.compareBase().use_self_haul, undefined);
+});
+
+// #379: hauling yourself with bought inputs is shown next to own production only, with the Buying answer kept.
+test('selling splits the own trip into own production only and with bought inputs when Buying buys', () => {
+  const {context} = wizard([]);
+  context.SELL_COVERAGE = {courier: true};
+  context.SELL = {self: {use_self_haul: true}};
+  context.saved = {buy_inputs: true, input_budget_isk: 5e9};
+  const selling = {id: 'sell', match: () => null,
+    options: [{id: 'courier', patch: {use_jita: true}}, {id: 'self', patch: {use_self_haul: true}}]};
+  const options = context.stepOptions(selling);
+  assert.deepEqual(Array.from(options, o => o.id), ['courier', 'self_own', 'self']);
+  const byId = Object.fromEntries(options.map(o => [o.id, o]));
+  assert.equal(byId.self_own.patch.buy_inputs, false);
+  assert.equal(byId.self_own.patch.use_self_haul, true);
+  assert.equal(byId.self.patch.buy_inputs, true);
+  assert.equal(byId.self.patch.input_budget_isk, 5e9);
+  assert.equal(byId.courier.patch.buy_inputs, true);      // picking it after "own production only" restores Buying
+  assert.match(byId.self_own.label, /own production only/);
+  assert.match(byId.self.label, /with bought inputs/);
+  assert.ok(options.length <= 6);                         // routes.WHATIF_OPTIONS
+
+  context.saved = {buy_inputs: false};                    // Buying is own production already: one own trip
+  assert.deepEqual(Array.from(context.stepOptions({...selling, allOptions: undefined}), o => o.id), ['courier', 'self']);
 });
 
 test('automatic Area with no productive selling route offers an explicit own-haul preview', async () => {

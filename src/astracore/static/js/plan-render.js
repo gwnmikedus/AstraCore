@@ -212,6 +212,16 @@ function incomeCheckHTML(res) {
 // The home-sale wording comes from the server (selling.HOME_SALE_NOTE), so the exports say the same.
 const HOME_SALE_CAVEAT = (typeof PLAN_DATA === 'object' && PLAN_DATA.home_sale_note) || '';
 const SELF_HAUL_CAVEAT = 'Your own hauling trip is not priced: time, fuel and loss risk are yours.';
+// With the trip estimate (planner/haul.py, #379): cargo per trip, loads, and the time it takes at your hour value.
+function selfHaulCaveat(res) {
+  const t = res.self_haul_trip;
+  if (!t) return SELF_HAUL_CAVEAT;
+  const hours = Math.round(t.minutes_per_week / 6) / 10;
+  return `Your own trip to the trade hub: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
+    `${t.trips > 1 ? ` (${t.trips} freighter loads)` : ''}, estimated at about ${hours} h a week of your time` +
+    `${t.isk_per_day ? ` (${isk(t.isk_per_day)} ISK/day at your hour value)` : ''} and counted in the time estimate. ` +
+    'The ISK figures do not subtract it; fuel and loss risk are yours.';
+}
 // Plans saved before #368 stored the caveat at the start of each demand row's advice.
 const LEGACY_CAVEAT = /^Unverified regional estimate:.*?are not priced\.\s*/;
 function homeSaleUnverified(res) {
@@ -223,7 +233,7 @@ function estTag(label, title) {
 function assumptionsHTML(res) {
   const items = [yieldHeadline(res)];
   if (homeSaleUnverified(res) && HOME_SALE_CAVEAT) items.push(`<li>${esc(HOME_SALE_CAVEAT)}</li>`);
-  if (res.self_haul) items.push(`<li>${esc(SELF_HAUL_CAVEAT)}</li>`);
+  if (res.self_haul || res.self_haul_trip) items.push(`<li>${esc(selfHaulCaveat(res))}</li>`);
   const list = items.filter(Boolean);
   if (!list.length) return '';
   return `<section class="warnbox plan-assumptions" id="plan-assumptions" aria-labelledby="plan-assumptions-title">

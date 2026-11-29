@@ -83,14 +83,14 @@
       <label class="strong-label"><span><input type="checkbox" role="switch" id="use_amarr"> Sell at Amarr</span></label>
       <label data-local-channel {% if not selling_coverage.local %}hidden{% endif %} class="strong-label"><span><input type="checkbox" role="switch" id="use_local" {% if not selling_coverage.local %}disabled{% endif %}> Home-market buy orders ({{ home_market() }})</span></label>
       <label class="strong-label"><span><input type="checkbox" role="switch" id="use_self_haul"> Haul to the trade hub myself</span></label>
-      <p class="hint">Your journey time, fuel and loss risk are not priced. {% if not selling_coverage.courier and not selling_coverage.trade_hub %}No courier has a route from this drop-off; enable your own trip to use Jita or Amarr.{% endif %}</p>
+      <p class="hint">Your trip time is estimated in the plan (about an hour per freighter load); fuel and loss risk are not priced. {% if not selling_coverage.courier and not selling_coverage.trade_hub %}No courier has a route from this drop-off; enable your own trip to use Jita or Amarr.{% endif %}</p>
       <label data-order-channel {% if not selling_coverage.trade_hub and (s.use_self_haul or not selling_coverage.courier) %}hidden{% endif %} class="strong-label"><span><input type="checkbox" role="switch" id="use_sell_orders"> List sell orders</span></label>
       <div class="hint">Each product goes to whichever enabled option pays most after fees. Sell orders pay more but you have to list and update them.</div>
     </div>
     <div class="ctl">
       <label>Sell a batch every <output id="o-ship_every_days"></output></label>
       <input type="range" id="ship_every_days" min="1" max="28" step="1">
-      <div class="hint" id="batch-transport-note">{% if s.use_self_haul %}Bigger batches mean fewer own trips and more cargo. Journey costs are not priced.{% else %}Bigger batches spread the courier's minimum fee per contract.{% endif %}</div>
+      <div class="hint" id="batch-transport-note">{% if s.use_self_haul %}Bigger batches mean fewer own trips, but more cargo: each freighter load is an extra trip. Trip time is estimated in the plan; fuel and loss risk are not priced.{% else %}Bigger batches spread the courier's minimum fee per contract.{% endif %}</div>
     </div>
     <div class="hint space-after">Prices updated {{ prices_at|ago }} · <a href="#" id="refresh-prices">refresh now</a></div>
     <div class="ctl">

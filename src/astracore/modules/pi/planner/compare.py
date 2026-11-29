@@ -193,9 +193,15 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     shares = income_shares(batches)
     used = characters_used(res)
     systems = sorted({c.get("system") for c in res.get("colonies") or [] if c.get("system")})
+    stage = stage_jumps(res)
+    minutes = effort_minutes(totals, settings, used, stage)
+    trip = res.get("self_haul_trip") or {}
+    if minutes is not None and trip.get("minutes_per_week"):
+        minutes = round(minutes + float(trip["minutes_per_week"]), 1)   # your own trip to the hub (planner/haul.py)
     return {
-        "minutes_per_week": effort_minutes(totals, settings, used, stage_jumps(res)),
-        "stage_jumps": stage_jumps(res),
+        "minutes_per_week": minutes,
+        "stage_jumps": stage,
+        "trip_minutes_per_week": trip.get("minutes_per_week"),
         "characters_used": used,
         "characters_total": len(res.get("characters") or []),
         "system_names": systems,

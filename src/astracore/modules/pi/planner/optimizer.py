@@ -33,7 +33,7 @@ from ..static_data import dalshooth, carrier
 from ..static_data.pi_rules import HIGH_TECH_PLANETS, PLANET_TYPES
 from ..static_data.sde_loader import PIData
 from . import economics as eco
-from . import notices, operate, routing, selling, setups, skills, upkeep
+from . import dropouts, notices, operate, routing, selling, setups, skills, upkeep
 
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
@@ -724,6 +724,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             "template": st.template["file"][:-5], "template_file": st.template["file"],
             "template_url": dalshooth.file_url(st.template), "layout": st.layout, "min_ccu": st.min_ccu,
             "utilisation": round(u, 3),
+            "storage_share": dropouts.storage_share(pi, st, s.cycle_days) if st.inputs else None,
             "out_per_day": {pi.name(t): round(q, 1) for t, q in out.items()},
             "in_per_day": {pi.name(t): round(q, 1) for t, q in inp.items()},
             "value_per_day": round(sum(prices.get(t, 0) * q for t, q in out.items())
@@ -851,6 +852,16 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         "buy_isk_per_day": round(buy_day),
         "capital_isk": round(buy_day * capital_days(s)),
     }
+    # #410: name the cap that actually holds each factory below full speed (space, market, budget or inputs)
+    caps = {t: sum(v.values()) for t, v in (buy_cap or {}).items() if v}
+    saturated = {t for t, q in bought_units.items() if t in caps and caps[t] > 0 and q >= 0.99 * caps[t]}
+    budget_bound = s.input_budget_isk > 0 and buy_day * capital_days(s) >= 0.99 * float(s.input_budget_isk)
+    for col in colonies:
+        st = instances[col["idx"]]["setup"]
+        own_buy = {t: from_market.get(col["idx"], {}).get(pi.name(t), 0.0) for t in st.inputs}
+        room = col.pop("storage_share", None)
+        col["limit"] = None if col["kind"] == "miner" else dropouts.row_limit(
+            col["utilisation"], room, own_buy, saturated, budget_bound)
     free = total_slots - len(colonies)
     if free > 0:
         warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet))
@@ -862,7 +873,10 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         "colonies": colonies, "characters": chars_out, "removals": removals,
         "transfers": transfer_rows, "sold": sold, "bought": bought, "totals": totals, "warnings": warnings,
         "templates_needed": sorted({x["template_file"] for x in colonies}),
-        "tier_need": tier_need(pi, s, templates, colonies, prices, buy),
+        "tier_need": tier_need(pi, s, templates, colonies, prices, buy, buy_cap=buy_cap, characters=eligible,
+                               planet_types={p["type"] for p in planets.values()
+                                             if p["system_id"] in scope and p.get("type")},
+                               per_colony=(revenue - tax_day) / len(colonies) if colonies else None),
         "never_produce": never,     # "Never produce", as PI product names (the plan result's checkboxes)
     }
 
@@ -896,19 +910,25 @@ def step_margins(pi: PIData, s: Settings, prices: Dict[int, float],
 
 
 def tier_need(pi: PIData, s: Settings, templates: List[dict], colonies: List[dict],
-              prices: Optional[Dict[int, float]] = None, buy: Optional[BuyCosts] = None) -> dict:
+              prices: Optional[Dict[int, float]] = None, buy: Optional[BuyCosts] = None,
+              buy_cap: Optional[BuyCaps] = None, characters: Optional[List[dict]] = None,
+              planet_types: Optional[set] = None, per_colony: Optional[float] = None) -> dict:
     """Why a plan stops below the tier it may use: what one factory of each higher tier eats, in miners,
     and how much the best factory step of each tier pays over its inputs.
 
     `factory_miners[tier]` is how many of this plan's average miners one typical factory of that tier
     needs at full speed; `miners` how many miners the plan has; `margins[tier]` = step_margins. Empty
-    values where it can't be told."""
+    values where it can't be told. `dropouts[tier]` (#410, when `characters` and `planet_types` are given) says
+    where that tier's most promising candidates dropped out (planner/dropouts.py)."""
     miners = [x for x in colonies if x["kind"] == "miner"]
     p1 = sum(sum(x["out_per_day"].values()) for x in miners)
     per_miner = p1 / len(miners) if miners else 0.0
     out = {"allowed": int(s.max_tier), "used": max((x["tier"] for x in colonies), default=0),
            "miners": len(miners), "factory_miners": {}, "buying": bool(buy),
            "teamwork": bool(s.cross_character), "margins": step_margins(pi, s, prices or {}, buy)}
+    if characters is not None and planet_types is not None and out["used"] >= 1:
+        out["dropouts"] = dropouts.explain(pi, s, out["used"], templates, characters, planet_types, prices or {},
+                                           buy, buy_cap, capital_days(s), per_colony)
     if per_miner <= 0:
         return out
     for tier in range(2, 5):

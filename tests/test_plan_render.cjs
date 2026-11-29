@@ -6,10 +6,14 @@ const vm = require('node:vm');
 
 const render = readFileSync(path.join(__dirname, '../src/astracore/static/js/plan-render.js'), 'utf8');
 const helpers = render.slice(render.indexOf('function colonyValueHTML'), render.indexOf('// opts.steps'));
+// The row's limit labels (#410), as a global the helpers can read.
+const limitedBy = render.slice(render.indexOf('const LIMITED_BY'), render.indexOf('\n', render.indexOf('const LIMITED_BY')))
+  .replace('const LIMITED_BY', 'var LIMITED_BY');
 
 function load() {
   const context = {AC: {eveImg: () => '', icon: () => ''}, esc: s => String(s).replace(/</g, '&lt;'), isk: v => `${v} ISK`, num: String};
   vm.createContext(context);
+  vm.runInContext(limitedBy, context);
   vm.runInContext(helpers, context);
   return context;
 }
@@ -274,4 +278,16 @@ test('a storage-bound factory explains its pace instead of blaming inputs (#406)
   assert.doesNotMatch(bound, /limited by inputs/);
   assert.match(paceHTML({utilisation: 0.5, upkeep: {pace: {storage_bound: false}}}), /runs at 50% \(limited by inputs\)/);
   assert.equal(paceHTML({utilisation: 1}), '');
+});
+
+test('a factory row below full speed names the cap that binds, not always inputs (#410)', () => {
+  const {paceHTML} = load();
+  const row = limit => paceHTML({utilisation: 0.2, limit, upkeep: {pace: {storage_bound: false}}});
+  assert.match(row('storage'), /runs at 20% \(limited by launchpad space\)/);
+  assert.match(row('thin_book'), /\(limited by what the market sells\)/);
+  assert.match(row('budget'), /\(limited by your input budget\)/);
+  assert.match(row(undefined), /\(limited by inputs\)/);   // plans saved before #410
+  // a storage-bound pace (#406) keeps its own explanation
+  assert.match(paceHTML({utilisation: 0.34, limit: 'storage', upkeep: {pace: {storage_bound: true, text: 'runs at 34% of full speed'}}}),
+    /runs at 34% of full speed/);
 });

@@ -71,7 +71,7 @@ test('Continue saves the chosen area together with its travel answer once', asyn
   const ctx = {
     hourSave: Promise.resolve(), picks: {area: 'near'},
     answerOf: () => ({patch: {max_systems: 3, max_jumps: 3}}),
-    answered: new Set(['goal', 'cycle']),
+    answered: new Set(['goal', 'cycle']), extrasOf: () => [],
     st: {selected_constellations: [1, 2], extra_area: 'The Forge', hub_system: 'HUB'},
     saved: {}, API: '/pi/api',
     AC: {post: async (url, body) => { calls.push({url, body}); return {ok: true}; }},
@@ -184,11 +184,11 @@ test('clearing the last constellation discards a pending coverage response', asy
   assert.deepEqual(renders, []);
 });
 
-test('Continue retains an explicitly chosen own-haul preview until the Selling confirmation', async () => {
+test('Continue retains an explicitly chosen own-haul preview until Selling is answered', async () => {
   const calls = [];
   const ctx = {
     hourSave: Promise.resolve(), picks: {area: 'near'}, answered: new Set(['goal', 'cycle']),
-    OPTIONAL_IDS: new Set(['share', 'chain', 'batch']),
+    extrasOf: () => [],
     st: {selected_constellations: [1], auto_area: true, area_self_haul_preview: true, use_self_haul: true},
     SELL: {self: {use_self_haul: true, use_local: false, use_jita: true, use_amarr: true}}, saved: {},
     answerOf: () => ({patch: {max_systems: 3, max_jumps: 3}}), API: '/pi/api',
@@ -209,7 +209,7 @@ test('an earlier Area preview never overwrites a later confirmed Selling answer'
   const calls = [];
   const ctx = {
     hourSave: Promise.resolve(), picks: {area: 'near'}, answered: new Set(['goal', 'cycle', 'sell']),
-    OPTIONAL_IDS: new Set(), st: {selected_constellations: [1], auto_area: true, area_self_haul_preview: true},
+    extrasOf: () => [], st: {selected_constellations: [1], auto_area: true, area_self_haul_preview: true},
     SELL: {self: {use_self_haul: true}}, saved: {use_self_haul: false},
     answerOf: () => ({patch: {max_systems: 3, max_jumps: 3}}), API: '/pi/api',
     AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
@@ -220,4 +220,28 @@ test('an earlier Area preview never overwrites a later confirmed Selling answer'
   await ctx.save({id: 'area', isArea: true}, 3);
   assert.equal(calls[0].use_self_haul, undefined);
   assert.equal(ctx.saved.use_self_haul, false);
+});
+
+test('Continue saves the step’s fine-tune settings with its answer, and only those picked (#425)', async () => {
+  const calls = [];
+  const share = {id: 'share', options: [{id: 1, patch: {per_planet: 1}}, {id: 2, patch: {per_planet: 2}}]};
+  const ctx = {
+    hourSave: Promise.resolve(), picks: {area: 'near', share: 2}, answered: new Set(['goal', 'cycle', 'home', 'sell']),
+    extrasOf: step => (step.extras || []).map(() => share),
+    answerOf: (q, id) => q.id === 'share' ? share.options.find(o => o.id === id) : {patch: {max_systems: 3, max_jumps: 3}},
+    st: {selected_constellations: [1]}, saved: {per_planet: 1}, API: '/pi/api',
+    AC: {post: async (url, body) => { calls.push(body); return {ok: true}; }},
+  };
+  vm.createContext(ctx);
+  const start = guide.indexOf('async function save(');
+  vm.runInContext(guide.slice(start, guide.indexOf('\n}', start) + 2), ctx);
+  await ctx.save({id: 'area', isArea: true, extras: ['share']}, 5);
+  assert.equal(calls[0].per_planet, 2);
+  assert.equal(calls[0].max_jumps, 3);
+  assert.deepEqual(Array.from(calls[0].answered), ['goal', 'cycle', 'home', 'sell', 'area', 'share']);
+  assert.equal(ctx.saved.per_planet, 2);
+  assert.ok(ctx.answered.has('share'));
+  delete ctx.picks.share;
+  await ctx.save({id: 'area', isArea: true, extras: ['share']}, 5);
+  assert.equal(calls[1].per_planet, undefined);   // not touched on this visit: the saved setting stays as it is
 });

@@ -2,8 +2,8 @@ const { seg, eo, ei, eio, lerp, TextFx } = kit;
 const QS = [
   ['Step 2 of 7', 'How often can you log in to restart extractors?', ['Every day', 'Every 2 days', 'Every 3 days', 'Once a week'], 2],
   ['Step 3 of 7', 'Where are you based?', ['Choose your home system'], 0],
-  ['Step 4 of 7', 'How far from home will you travel?', ['Home system only', 'Within 3 jumps', 'Within 6 jumps'], 1],
-  ['Step 7 of 7', 'How do you want to turn products into ISK?', ['Home-market estimate', 'Courier to Jita / Amarr', 'Haul to Jita / Amarr myself'], 1],
+  ['Step 4 of 7', 'How do you want to turn products into ISK?', ['Home-market estimate', 'Courier to Jita / Amarr', 'Haul to Jita / Amarr myself'], 1],
+  ['Step 5 of 7', 'How far from home will you travel?', ['Home system only', 'Within 3 jumps', 'Within 6 jumps'], 1],
 ];
 kit.scene('questions', {
   init(kit) {
@@ -46,10 +46,10 @@ kit.scene('questions', {
         o.style.transform = on ? 'scale(' + lerp(0.96, 1, eo(seg(t, a + 0.65, a + 0.85))) + ')' : 'none';
       });
     });
-    // Logins, Home, Travel range, then Selling: the stepper sweeps past Products and Buying on the way, within the same beat
+    // Logins, Home, Selling, then Travel range: the stepper then sweeps past Products and Buying to the plan, within the same beat
     let k = 1;
-    for (let i = 1; i < 4; i++) k += (i === 3 ? 3 : 1) * eio(seg(t, i * W - 0.25, i * W + 0.05));
-    k += eio(seg(t, 4 * W - 0.25, 4 * W + 0.05));
+    for (let i = 1; i < 4; i++) k += eio(seg(t, i * W - 0.25, i * W + 0.05));
+    k += 3 * eio(seg(t, 4 * W - 0.25, 4 * W + 0.05));
     window.UI.setStep(this.kit, 'questions', k);
     const back = eio(seg(t, 4.75, 5.9));
     this.cam.transform = 'scale(' + (1.06 + 0.01 * t) + ')';

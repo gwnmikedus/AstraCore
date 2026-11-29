@@ -109,7 +109,7 @@ function wizard(events) {
   const timers = [];
   const context = {
     STEPS: steps, cur: 0, st: {home_system: 'Fictional Home', cycle_days: 3, max_tier: 2, selected_constellations: [1]}, seq: 0, comparisonRequest: null, saving: false,
-    results: {}, complete: {}, resultBasis: {}, comparisonFailed: {}, picks: {}, saved: {}, SELL_COVERAGE: {}, API: '/pi/api', AbortController, JSON, Object,
+    results: {}, complete: {}, resultBasis: {}, comparisonFailed: {}, picks: {}, saved: {}, answered: new Set(), SELL_COVERAGE: {}, API: '/pi/api', AbortController, JSON, Object,
     FLOW: require('../src/astracore/static/js/guide-flow.js'),
     setTimeout: callback => timers.push(callback), clearTimeout: id => { if (id) timers[id - 1] = null; },
     $: () => ({innerHTML: '', textContent: '', set onclick(f) {}}),
@@ -257,6 +257,9 @@ test('selling splits the own trip into own production only and with bought input
   context.saved = {buy_inputs: true, input_budget_isk: 5e9};
   const selling = {id: 'sell', match: () => null,
     options: [{id: 'courier', patch: {use_jita: true}}, {id: 'self', patch: {use_self_haul: true}}]};
+  // Selling comes before Buying (#425): until Buying is answered, its saved default splits nothing.
+  assert.deepEqual(Array.from(context.stepOptions(selling), o => o.id), ['courier', 'self']);
+  context.answered.add('buy');
   const options = context.stepOptions(selling);
   assert.deepEqual(Array.from(options, o => o.id), ['courier', 'self_own', 'self']);
   const byId = Object.fromEntries(options.map(o => [o.id, o]));
@@ -281,6 +284,7 @@ test('selling adds own production only next to the courier answer in use when Bu
                   self: {use_jita: true, use_self_haul: true},
                   orders: {use_jita: true, use_sell_orders: true, use_self_haul: false}};
   context.saved = {buy_inputs: true, input_budget_isk: 5e9};
+  context.answered.add('buy');
   const selling = {id: 'sell', match: () => null, options: [
     {id: 'nohaul', label: 'Home', patch: {use_local: true}}, {id: 'buyback', label: 'Buyback', patch: {use_buyback: true}},
     {id: 'courier', label: 'Courier to Jita / Amarr', patch: context.SELL.courier},

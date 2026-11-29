@@ -587,6 +587,7 @@ button.copy, .copy { min-height: 24px; padding: 0 var(--space-2); font-size: var
 .page-planner .controls { position: sticky; top: var(--space-2); background: var(--hull); padding: var(--space-4);
                           max-height: calc(100vh - var(--space-4)); overflow-y: auto; }
 .page-planner .controls h6 { margin: var(--space-4) 0 var(--space-3); padding-top: var(--space-3); border-top: var(--stroke-hair) solid var(--line); }
+.page-planner .controls h6.controls-first { margin-top: 0; padding-top: 0; border-top: 0; }   /* groups follow the wizard's steps (#425) */
 .page-planner .ctl { margin-bottom: var(--space-4); }
 .page-planner .ctl label { margin-bottom: var(--space-1); display: flex; justify-content: space-between; align-items: center; font-size: var(--fs-md); font-weight: 600; }
 .page-planner .ctl label output { font-family: var(--font-mono); font-weight: 500; font-size: var(--fs-sm); color: var(--ink); }
@@ -1089,6 +1090,14 @@ html { scroll-behavior: smooth; scroll-padding-top: 24px; }
 .page-guide .opt .answer-details > summary { font-size: var(--fs-xs); color: var(--ink-muted); cursor: pointer; }
 .page-guide .opt .answer-details[open] > summary { margin-bottom: 12px; }
 .page-guide .time-settings { margin-top: 24px; }
+/* Fine-tune (#425): the settings that belong to a step, folded under its answers. Orange = the setting in use. */
+.page-guide .fine-tune { margin-top: 8px; }
+.page-guide .fine-tune-part { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 16px 0 8px; min-width: 0; }
+.page-guide .fine-tune-part legend { padding: 0; font-weight: 600; color: var(--ink); }
+.page-guide .fine-tune-options { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.page-guide .fine-tune-options button { min-height: 44px; margin: 0; padding-inline: 16px; text-transform: none; letter-spacing: 0; font: 400 var(--fs-sm) var(--font-sans); }
+.page-guide .fine-tune-options button.on { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); color: var(--ink); }
+.page-guide .fine-tune-blurb { margin-top: 0; }
 .page-guide .nav { align-items: center; }
 .page-guide .nav > button { min-height: 44px; padding-inline: 24px; }
 .page-guide .chip { background: var(--void); text-transform: none; letter-spacing: 0; font: 400 var(--fs-sm) var(--font-sans); min-height: 44px; white-space: normal; }
@@ -1567,6 +1576,7 @@ html[data-theme-changing] body *::after { transition: none !important; }
 .where-facts > div:first-child { border-top: var(--stroke-hair) solid var(--line); padding-top: var(--space-2); }
 .where-option p.where-wait { grid-row: span 4; min-height: 12rem; margin: 0; }
 .where-option > button, .home-reach .where-option > p.where-picked { align-self: end; margin: 0; }
+.home-reach .where-option p.where-current { color: var(--ink-muted); }   /* staying is where the plan is now: neutral */
 @container (min-width: 460px) {
   .where-options { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .where-figures > div { grid-template-columns: minmax(0, 1fr); gap: 0; }

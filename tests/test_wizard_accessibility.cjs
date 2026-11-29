@@ -15,8 +15,8 @@ function fixture(noArea = false) {
   const options = [1, 2, 3].map(id => ({dataset: {id: JSON.stringify(id)}, tabIndex: -1,
     getAttribute() { return this.failed ? 'true' : 'false'; }, focus() { context.focused = id; }}));
   const chosen = [];
-  const context = {OPTIONAL_IDS: new Set(['share','chain','batch']), questionPosition: () => 2,
-    additionalChoicesHTML: () => '', wireAdditionalChoices() {}, backIndex: () => 0, nextIndex: () => 2,
+  const context = {questionPosition: () => 2, RESULT: 7,
+    fineTuneHTML: () => '', wireFineTune() {}, backIndex: () => 0, nextIndex: () => 2,
     $, cur: 1, QUESTIONS: 8, st: {home_system: 'Fictional Home', selected_constellations: noArea ? [] : [1]}, saving: false, results: {}, picks: {},
     SELL_COVERAGE: {local: true, courier: true, trade_hub: false}, saved: {},
     resultBasis: {}, answered: new Set(), STEP_CONTEXT: {cycle: 'Pick a rhythm'}, esc: String,

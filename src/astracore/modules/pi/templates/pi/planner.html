@@ -19,6 +19,7 @@
 <div id="busy" role="status" hidden>updating…</div>
 <div class="layout">
   <aside class="controls">
+    <h6 class="selling-label controls-first">Your routine</h6>
     <div class="ctl">
       <label>Goal</label>
       <div class="seg" id="goal">
@@ -31,11 +32,20 @@
       <div class="hint" id="h-effort"></div>
     </div>
     <div class="ctl">
-      <label>Highest product to build</label>
-      <div class="seg" id="max_tier">
-        <button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button><button data-v="4">P4</button>
-      </div>
-      <div class="hint">P1 = only miner templates (sell P1). Higher adds factory templates.</div>
+      <label>Extractor cycle <output id="o-cycle_days"></output></label>
+      <input type="range" id="cycle_days" min="1" max="7" step="1">
+      <div class="ends"><span>more ISK, more logins</span><span>fewer logins</span></div>
+    </div>
+    <h6 class="selling-label">Home and colonies</h6>
+    <div class="ctl">
+      <label><input type="checkbox" id="auto_area" {% if s.home_system %}disabled{% endif %}> Let AstraCore choose an area</label>
+      <p class="hint">Compare up to five nearby areas across your loaded space. Turn this off to use your selected constellations and drop-off.</p>
+      <label>Drop-off (where you bring products)</label>
+      <select id="hub_system" class="no-margin" {% if s.home_system %}disabled{% endif %}>
+        <option value="">Auto: nearest courier pickup within 3 jumps of the best spot, otherwise the best PI system</option>
+        {% for n in systems %}<option>{{ n }}</option>{% endfor %}
+      </select>
+      <div class="hint">Couriers pick up at {{ courier_hubs|join(', ') }}.</div>
     </div>
     <div class="ctl">
       <label>Max systems <output id="o-max_systems"></output></label>
@@ -47,36 +57,11 @@
       <input type="range" id="max_jumps" min="0" max="{{ 6 if s.home_system else 8 }}" step="1">
     </div>
     <div class="ctl">
-      <label>Extractor cycle <output id="o-cycle_days"></output></label>
-      <input type="range" id="cycle_days" min="1" max="7" step="1">
-      <div class="ends"><span>more ISK, more logins</span><span>fewer logins</span></div>
-    </div>
-    <div class="ctl">
       <label>Your colonies per planet <output id="o-per_planet"></output></label>
       <input type="range" id="per_planet" min="1" max="3" step="1">
       <div class="hint">More than 1 = your characters share planets. A 2nd/3rd colony on the same resource is counted at {{ s.stack_yield_pct|round|int }}% / {{ (s.stack_yield_pct ** 2 / 100)|round|int }}% yield (shared deposit: <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert</a>).</div>
     </div>
-    <div class="ctl">
-      <label class="strong-label"><span><input type="checkbox" role="switch" id="cross_character"> Characters supply each other</span></label>
-      <div class="hint" id="cross-hint">Lets one character's miners feed another's factory (needs contracts).{% if not s.cross_character_set %} Until you set this, it turns on by itself for Up to P3 and P4 with several characters.{% endif %}</div>
-    </div>
-    <div class="ctl">
-      <label class="strong-label"><span><input type="checkbox" role="switch" id="buy_inputs"> Buy factory inputs</span></label>
-      <label for="input_budget_b">ISK tied up in inputs at most (billion, 0 = no limit)</label>
-      <input type="number" id="input_budget_b" min="0" step="0.5" inputmode="decimal">
-      <div class="hint">Factories may run on P1-P3 bought in Jita, Amarr or the home market ({{ home_market() }}), at most 10% of what a market trades a day.</div>
-    </div>
     <h6 class="selling-label">Turning it into ISK</h6>
-    <div class="ctl">
-      <label><input type="checkbox" id="auto_area" {% if s.home_system %}disabled{% endif %}> Let AstraCore choose an area</label>
-      <p class="hint">Compare up to five nearby areas across your loaded space. Turn this off to use your selected constellations and drop-off.</p>
-      <label>Drop-off (where you bring products)</label>
-      <select id="hub_system" class="no-margin" {% if s.home_system %}disabled{% endif %}>
-        <option value="">Auto: nearest courier pickup within 3 jumps of the best spot, otherwise the best PI system</option>
-        {% for n in systems %}<option>{{ n }}</option>{% endfor %}
-      </select>
-      <div class="hint">Couriers pick up at {{ courier_hubs|join(', ') }}.</div>
-    </div>
     <div class="ctl">
       <label data-buyback-channel {% if not selling_coverage.buyback %}hidden{% endif %} class="strong-label"><span><input type="checkbox" role="switch" id="use_buyback" {% if not selling_coverage.buyback %}disabled{% endif %}> Buyback</span></label>
       <label class="strong-label"><span><input type="checkbox" role="switch" id="use_jita"> Sell at Jita</span></label>
@@ -91,6 +76,24 @@
       <label>Sell a batch every <output id="o-ship_every_days"></output></label>
       <input type="range" id="ship_every_days" min="1" max="28" step="1">
       <div class="hint" id="batch-transport-note">{% if s.use_self_haul %}Bigger batches mean fewer own trips, but more cargo: each freighter load is an extra trip. Trip time is estimated in the plan; fuel and loss risk are not priced.{% else %}Bigger batches spread the courier's minimum fee per contract.{% endif %}</div>
+    </div>
+    <h6 class="selling-label">What you make</h6>
+    <div class="ctl">
+      <label>Highest product to build</label>
+      <div class="seg" id="max_tier">
+        <button data-v="1">P1</button><button data-v="2">P2</button><button data-v="3">P3</button><button data-v="4">P4</button>
+      </div>
+      <div class="hint">P1 = only miner templates (sell P1). Higher adds factory templates.</div>
+    </div>
+    <div class="ctl">
+      <label class="strong-label"><span><input type="checkbox" role="switch" id="buy_inputs"> Buy factory inputs</span></label>
+      <label for="input_budget_b">ISK tied up in inputs at most (billion, 0 = no limit)</label>
+      <input type="number" id="input_budget_b" min="0" step="0.5" inputmode="decimal">
+      <div class="hint">Factories may run on P1-P3 bought in Jita, Amarr or the home market ({{ home_market() }}), at most 10% of what a market trades a day.</div>
+    </div>
+    <div class="ctl">
+      <label class="strong-label"><span><input type="checkbox" role="switch" id="cross_character"> Characters supply each other</span></label>
+      <div class="hint" id="cross-hint">Lets one character's miners feed another's factory (needs contracts).{% if not s.cross_character_set %} Until you set this, it turns on by itself for Up to P3 and P4 with several characters.{% endif %}</div>
     </div>
     <div class="hint space-after">Prices updated {{ prices_at|ago }} · <a href="#" id="refresh-prices">refresh now</a></div>
     <div class="ctl">

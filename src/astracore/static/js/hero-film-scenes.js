@@ -10,7 +10,7 @@
   const neb = [[-0.9, -0.4, 900, '255,106,26', 0.10], [0.8, 0.5, 1100, '79,157,255', 0.08], [0.2, -0.9, 700, '255,138,71', 0.06], [-0.4, 0.9, 1000, '79,157,255', 0.05], [1.2, -0.6, 800, '255,106,26', 0.05]];
   const WARPS = [[3.5, 950], [11, 800], [14, 450], [31, 950], [47, 1000], [51, 850], [55, 650]];
   const Z = (T) => { let z = 70 * T; for (const [c, w] of WARPS) z += w * eio(seg(T, c - 0.55, c + 0.4)); return z; };
-  const STEPS = ['Goal', 'Logins', 'Home', 'Travel range', 'Products', 'Buying', 'Selling', 'Your plan'];   // the wizard's seven main questions
+  const STEPS = ['Goal', 'Logins', 'Home', 'Selling', 'Travel range', 'Products', 'Buying', 'Your plan'];   // the wizard's seven main questions
   const LAST = STEPS.length - 1;
   window.UI = {
     grain(st, t) { const f = Math.floor(t * 24); st.transform = 'translate(' + ((f * 37) % 60) + 'px,' + ((f * 53) % 60) + 'px)'; },
@@ -384,8 +384,8 @@ const { seg, eo, ei, eio, lerp, TextFx } = kit;
 const QS = [
   ['Step 2 of 7', 'How often can you log in to restart extractors?', ['Every day', 'Every 2 days', 'Every 3 days', 'Once a week'], 2],
   ['Step 3 of 7', 'Where are you based?', ['Choose your home system'], 0],
-  ['Step 4 of 7', 'How far from home will you travel?', ['Home system only', 'Within 3 jumps', 'Within 6 jumps'], 1],
-  ['Step 7 of 7', 'How do you want to turn products into ISK?', ['Home-market estimate', 'Courier to Jita / Amarr', 'Haul to Jita / Amarr myself'], 1],
+  ['Step 4 of 7', 'How do you want to turn products into ISK?', ['Home-market estimate', 'Courier to Jita / Amarr', 'Haul to Jita / Amarr myself'], 1],
+  ['Step 5 of 7', 'How far from home will you travel?', ['Home system only', 'Within 3 jumps', 'Within 6 jumps'], 1],
 ];
 kit.scene('questions', {
   init(kit) {
@@ -428,10 +428,10 @@ kit.scene('questions', {
         o.style.transform = on ? 'scale(' + lerp(0.96, 1, eo(seg(t, a + 0.65, a + 0.85))) + ')' : 'none';
       });
     });
-    // Logins, Home, Travel range, then Selling: the stepper sweeps past Products and Buying on the way, within the same beat
+    // Logins, Home, Selling, then Travel range: the stepper then sweeps past Products and Buying to the plan, within the same beat
     let k = 1;
-    for (let i = 1; i < 4; i++) k += (i === 3 ? 3 : 1) * eio(seg(t, i * W - 0.25, i * W + 0.05));
-    k += eio(seg(t, 4 * W - 0.25, 4 * W + 0.05));
+    for (let i = 1; i < 4; i++) k += eio(seg(t, i * W - 0.25, i * W + 0.05));
+    k += 3 * eio(seg(t, 4 * W - 0.25, 4 * W + 0.05));
     window.UI.setStep(this.kit, 'questions', k);
     const back = eio(seg(t, 4.75, 5.9));
     this.cam.transform = 'scale(' + (1.06 + 0.01 * t) + ')';

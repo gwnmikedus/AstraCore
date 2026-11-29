@@ -36,7 +36,9 @@ test('the doodle layer uses tokens only, never moves and never widens the page',
   assert.doesNotMatch(layer, /#[0-9a-f]{3,8}\b|rgba?\(/i, 'colours come from tokens');
   assert.doesNotMatch(layer, /animation|transition|@keyframes/, 'nothing drifts');
   assert.doesNotMatch(layer, /inset: 0 -100vmax|width: 100vw/, 'bands never add scrollable overflow');
-  assert.match(layer, /border-image: linear-gradient\(to bottom, var\(--band-top\), var\(--band\) 280px\) fill 0 \/ 0 \/ 0 100vmax/, 'bands paint edge to edge through border-image outset');
+  assert.match(layer, /border-image: linear-gradient\(to bottom, transparent, var\(--band\) var\(--fade-in\), var\(--band\) calc\(100% - var\(--fade-out\)\), transparent\) fill 0 \/ 0 \/ 0 100vmax/, 'band light paints edge to edge through border-image outset and fades in and out, with no hard edge');
+  assert.doesNotMatch(layer, /var\(--band-top\)/, 'no hard horizon edge stacks sections like slides');
+  assert.match(layer, /\.section-heading > \.gutter-art \{ display: block; position: static;/, 'below the gutter width, scenes sit in the section heading instead of rising into the section above');
   assert.match(layer, /\.doodle \{[^}]*pointer-events: none/, 'doodles never take pointer events');
 });
 

@@ -287,12 +287,31 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
   background-image: radial-gradient(120% 90% at 0 0, var(--core-glow), transparent 60%), linear-gradient(to bottom, var(--sheen), transparent 160px); }
 .launch-panel { position: relative; padding-inline: var(--space-8); background-color: var(--hull); }
 
-/* Long landing page: every other section sits on its own full-width band, a cool step off the ground that
-   starts with a faint horizon light, so a new section reads as a new place without adding lines. The band is a
-   border-image painted out to both screen edges; border-image outset never widens the page or lets it scroll. */
+/* Long landing page: one continuous ground, not a stack of slides. Every other section gets a soft pool of
+   band light that rises out of the void and sinks back into it, so there is never a hard edge across the page.
+   The light is a border-image painted out to both screen edges; border-image outset never widens the page. */
 .page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser) {
-  position: relative; padding-block: 72px; margin-block: 0;
-  border-image: linear-gradient(to bottom, var(--band-top), var(--band) 280px) fill 0 / 0 / 0 100vmax; }
+  position: relative; padding-block: 112px; margin-block: 0;
+  --fade-in: 160px; --fade-out: 160px;
+  border-image: linear-gradient(to bottom, transparent, var(--band) var(--fade-in), var(--band) calc(100% - var(--fade-out)), transparent) fill 0 / 0 / 0 100vmax; }
+/* Lit sections that follow each other share one pool of light: no dip back into the void between them. */
+.page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser):has(+ :is(#preview, .product-proof, .directions-section, .community-teaser)) {
+  --fade-out: 0px; padding-bottom: 64px; }
+.page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser) + :is(#preview, .product-proof, .directions-section, .community-teaser) {
+  --fade-in: 0px; padding-top: 64px; }
+
+/* Section marker: a small chamfered plate with the signal core, the logo's frame in miniature. It leads the
+   eyebrow of a landing section and the title of a content section, in place of a rule above it. */
+.section-heading .eyebrow::before,
+:is(.community-page, .page-credits, .page-project, .page-logbook) .ac-section > h2::before,
+.page-project section:not(.project-intro) > h2::before, .page-credits section > h2::before {
+  content: ""; display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 10px; vertical-align: 0;
+  background: linear-gradient(var(--signal), var(--signal)) center / 4px 4px no-repeat, var(--line-strong);
+  clip-path: polygon(0 0, 65% 0, 100% 35%, 100% 100%, 35% 100%, 0 65%); }
+:is(.community-page, .page-credits, .page-project, .page-logbook) .ac-section > h2::before,
+.page-project section:not(.project-intro) > h2::before, .page-credits section > h2::before {
+  width: .36em; height: .36em; margin-right: .32em; vertical-align: .08em;
+  background-size: 34% 34%, auto; }
 
 /* Doodle placements. Small doodles use free room inside a section; gutter art fills the side margins of wide screens. */
 .faq-heading { position: relative; }
@@ -313,8 +332,7 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
 .doodle .d-beam { stroke: var(--signal); stroke-width: 1; stroke-dasharray: 6 4; }
 
 /* Gutter art (templates/_gutter_art.html). Wide screens: centred in the empty side margin beside its section.
-   Narrower screens: the scenes on banded sections rise over the band's top edge on their side, as a horizon
-   object, and the band makes room below so the art never sits on text. --gut is what is left on each side of
+   Narrower screens: the scene sits at the right end of its section heading, beside the copy. --gut is what is left on each side of
    the page shell (the container plus the 96px navigation rail). */
 .gutter-art { display: none; pointer-events: none; }
 .gutter-art > .doodle { overflow: hidden; }
@@ -326,15 +344,16 @@ html[data-film-intro="play"] .platform-hero:not(.is-live) :is(.platform-copy, .h
   .gutter-art--right { left: calc(100% + 24px + (var(--gut) - var(--w)) / 2); }
 }
 @media (max-width: 1839px) {
-  /* Rise into the empty gap above the band (88px on desktop) on the right, where no copy ends, then leave
-     the band's top free beside it, so the art never sits on text. */
-  .page-home .landing-section:is(#preview, .product-proof, .directions-section) {
-    --art: clamp(104px, 11vw, 160px); --rise: 64px; padding-top: calc(48px + var(--art) * 1.43 - var(--rise)); }
-  .page-home .landing-section:is(#preview, .product-proof, .directions-section) > .gutter-art {
-    display: block; position: absolute; top: calc(-1 * var(--rise)); right: 0; left: auto; width: var(--art); z-index: 1; }
+  /* No room in the margins: the scene joins the section heading on the right, beside the copy, so it never
+     rises into the section above or leaves an empty strip over the heading. */
+  .section-heading > .gutter-art { display: block; position: static; order: 3; flex: none; align-self: center;
+    width: clamp(92px, 8vw, 128px); margin-block: -24px; }
 }
 @media (max-width: 760px) {
-  .page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser) { padding-block: 48px; }
-  .page-home .landing-section:is(#preview, .product-proof, .directions-section) {
-    --art: 96px; --rise: 40px; padding-top: calc(32px + var(--art) * 1.43 - var(--rise)); }
+  .page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser) { padding-block: 72px; }
+  .page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser):not(:has(+ :is(#preview, .product-proof, .directions-section, .community-teaser))) { --fade-out: 96px; }
+  .page-home .landing-section:is(#preview, .product-proof, .directions-section, .community-teaser):not(:is(#preview, .product-proof, .directions-section, .community-teaser) + *) { --fade-in: 96px; }
+  .section-heading:has(> .gutter-art) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; align-items: end; }
+  .section-heading:has(> .gutter-art) > p { grid-column: 1 / -1; }
+  .section-heading > .gutter-art { grid-column: 2; grid-row: 1; width: 76px; margin-block: 0; }
 }

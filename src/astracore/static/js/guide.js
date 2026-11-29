@@ -1501,8 +1501,21 @@ async function save(step, target) {
     Object.assign(saved, o ? o.patch : {}, ...tuned.map(t => t.patch), {hour_isk: body.hour_isk});
     if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
     if (step.id === 'sell') delete st.area_self_haul_preview;
+    dropOverriddenPicks(step, o ? o.patch : {});
   }
   return result;
+}
+// An answer can set another step's fields too ("own production only" at Selling sets Buying, #431). Another step's
+// pick made earlier on this page that no longer matches is dropped, so that step reopens on the saved answer
+// instead of putting its old pick back on Continue, and its answers are listed again (the tracker names it right).
+function dropOverriddenPicks(step, patch) {
+  const fields = Object.keys(patch);
+  for (const q of [...STEPS, ...Object.values(EXTRAS)]) {
+    if (q === step || picks[q.id] === undefined || !q.match || !(q.options || []).some(o => fields.some(f => f in (o.patch || {})))) continue;
+    if (q.match(st) === picks[q.id]) continue;
+    delete picks[q.id];
+    if (STEPS.includes(q)) q.options = stepOptions(q);
+  }
 }
 
 // ---- the result -----------------------------------------------------------------------------

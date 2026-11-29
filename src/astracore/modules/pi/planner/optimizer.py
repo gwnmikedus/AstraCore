@@ -15,7 +15,10 @@ Two stages so the live sliders stay fast:
 2. Assign the colonies to characters: keep colonies that already exist, keep
    factory chains (factory + its miners) on one character where possible, and
    keep each character in as few systems as possible. Any goods that still have
-   to move between characters are listed as transfers.
+   to move between characters are listed as transfers: a character's own output
+   feeds its own factories first, so characters never swap the same goods.
+   Stage 1 has no characters, so transfers aren't priced there; with teamwork,
+   stage 2 only decides who runs what, so fewer transfers cost no ISK.
 """
 from __future__ import annotations
 
@@ -38,6 +41,9 @@ from . import dropouts, notices, operate, routing, setups, skills, upkeep
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
 BUFFER_HEADROOM = 0.99  # factories are planned to fill at most 99% of their space in one cycle
+# A bought input that only tops up your own production by less than this share of what the factories use of
+# it isn't bought: a buy order and a courier leg for a sliver. The factories it fed run that much slower.
+TOP_UP_MIN_SHARE = 0.02
 
 
 # Search steps per solve (see _solve); the time limit only guards against a stuck solver.
@@ -377,42 +383,14 @@ def _place_factories(instances: List[dict], per_planet: int, pi: PIData) -> None
         x.pop("_site", None)
 
 
-def _links(pi: PIData, instances: List[dict]) -> List[Tuple[int, int, int, float]]:
-    """Greedy producer -> consumer matching: (producer idx, consumer idx, item, units/day)."""
-    remaining = defaultdict(float)
-    producers = defaultdict(list)
-    for i, inst in enumerate(instances):
-        for t, q in inst["setup"].out.items():
-            remaining[(i, t)] = q * inst["util"]
-            producers[t].append(i)
-    links = []
-    consumers = sorted((i for i, x in enumerate(instances) if x["setup"].inputs),
-                       key=lambda i: -pi.tier(instances[i]["setup"].product))
-    for c in consumers:
-        inst = instances[c]
-        for t, q in inst["setup"].inputs.items():
-            need = q * inst["util"]
-            for p in producers[t]:
-                if need <= 1e-6:
-                    break
-                give = min(need, remaining[(p, t)])
-                if give > 1e-6:
-                    links.append((p, c, t, give))
-                    remaining[(p, t)] -= give
-                    need -= give
-    return links
-
-
-def _buy_links(pi: PIData, instances: List[dict], links: List, pool: Dict[int, float]) -> None:
-    """What each factory still lacks after its feeders comes from the bought inputs (in place):
-    links (MARKET, factory idx, item, units/day), highest tier first. `pool` is used up."""
-    got = defaultdict(float)
-    for lk in links:
-        got[(lk[1], lk[2])] += lk[3]
-    for c in sorted((i for i, x in enumerate(instances) if x["setup"].inputs),
-                    key=lambda i: -pi.tier(instances[i]["setup"].product)):
-        _draw(c, {t: q * instances[c]["util"] - got[(c, t)] for t, q in instances[c]["setup"].inputs.items()},
-              links, pool)
+def without_top_ups(instances: List[dict], pool: Dict[int, float]) -> Dict[int, float]:
+    """The bought inputs (units/day per item) less those that only top up own production by a sliver: under
+    TOP_UP_MIN_SHARE of what the planned factories use of that item. An input the plan mostly buys stays."""
+    use: Dict[int, float] = defaultdict(float)
+    for x in instances:
+        for t, q in x["setup"].inputs.items():
+            use[t] += q * x["util"]
+    return {t: q for t, q in pool.items() if q >= TOP_UP_MIN_SHARE * use.get(t, 0.0)}
 
 
 def _draw(c: int, need: Dict[int, float], links: List, pool: Dict[int, float]) -> None:
@@ -509,42 +487,174 @@ class _Slots:
                     # moving j didn't free c for i (other blocker): leave it moved, try the next
 
 
-def _assign(pi: PIData, instances: List[dict], characters: List[dict], planets: Dict[int, dict],
-            links: List[Tuple[int, int, int, float]]) -> Dict[int, int]:
-    """Cross-character mode: keep chains together where possible, otherwise split them."""
+def _assign_teamwork(pi: PIData, instances: List[dict], characters: List[dict], planets: Dict[int, dict],
+                     pool: Optional[Dict[int, float]] = None
+                     ) -> Tuple[Dict[int, int], List[Tuple[int, int, int, float]]]:
+    """Teamwork: characters may supply each other, but only for what a chain can't do on one character.
+
+    Each factory, highest tier first, goes to the character with the most free slots, which then fills its other
+    slots with that factory's feeders, one input at a time: an input made in full on the character needs no
+    transfer, while spreading every input thinly would need one for each. Colonies outside a chain go to a
+    character whose factories still lack what they make, then to systems the character already visits. Feeder
+    links are drawn only once everyone has their colonies (`_owner_links`), so a character's own output feeds
+    its own factories first and two characters never swap the same goods."""
     sl = _Slots(instances, characters, planets)
     sl.keep_existing(pi, characters)
-    parent = list(range(len(instances)))
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-    for p, c, _, _ in links:
-        parent[find(p)] = find(c)
-    groups = defaultdict(list)
-    for i in range(len(instances)):
-        groups[find(i)].append(i)
-    for g in sorted((g for g in groups.values() if len(g) > 1), key=len, reverse=True):
-        g = [i for i in g if i not in sl.owner]
-        pids = {instances[i]["planet_id"] for i in g}
-        fits = [c for c in sl.free if sl.free[c] >= len(g) and len(pids) == len(g)
-                and not (pids & sl.used_planets[c])
-                and all(sl.ccu[c] >= instances[i]["setup"].min_ccu for i in g)]
-        if fits:
-            sids = {sl.sys(i) for i in g}
-            cid = max(fits, key=lambda c: (len(sl.systems_of[c] & sids), sl.free[c]))
-            for i in g:
-                sl.place(i, cid)
+    free_out = {(i, t): q * x["util"] for i, x in enumerate(instances) for t, q in x["setup"].out.items()}
+    chain: set = set()
+    factories = sorted((i for i, x in enumerate(instances) if x["setup"].inputs),
+                       key=lambda i: (-pi.tier(instances[i]["setup"].product), i))
+    for f in factories:
+        if f in chain:
+            continue
+        if f in sl.owner:
+            cid = sl.owner[f]
         else:
-            for i in g:
-                opts = [c for c in sl.free if sl.can(i, c)]
-                if opts:
-                    sl.place(i, max(opts, key=lambda c: sl.free[c]))
-    sl.place_rest()
+            opts = [c for c in sl.free if sl.can(f, c)]
+            if not opts:
+                continue
+            cid = max(opts, key=lambda c: (sl.free[c], sl.sys(f) in sl.systems_of[c]))
+            sl.place(f, cid)
+        chain.add(f)
+        queue = [f]
+        while queue:
+            c = queue.pop(0)
+            inst = instances[c]
+            need = {t: q * inst["util"] for t, q in inst["setup"].inputs.items()}
+            mine = [p for p, o in sorted(sl.owner.items()) if o == cid and p != c]
+            for t in need:   # what the character already makes (kept colonies, earlier chains) comes first
+                for p in mine:
+                    take = min(need[t], free_out.get((p, t), 0.0))
+                    if take > 1e-6:
+                        free_out[(p, t)] -= take
+                        need[t] -= take
+                        if instances[p]["setup"].inputs and p not in chain:
+                            chain.add(p)
+                            queue.append(p)
+            for t in sorted(need, key=lambda t: (-need[t], t)):
+                while need[t] > 1e-6 and sl.free[cid] > 0:
+                    cand = [p for p in range(len(instances)) if p not in sl.owner
+                            and t in instances[p]["setup"].out and sl.can(p, cid)]
+                    if not cand:
+                        break
+                    p = max(cand, key=lambda p: (sl.sys(p) == sl.sys(f), sl.sys(p) in sl.systems_of[cid],
+                                                 free_out[(p, t)], -p))
+                    sl.place(p, cid)
+                    take = min(need[t], free_out[(p, t)])
+                    free_out[(p, t)] -= take
+                    need[t] -= take
+                    if instances[p]["setup"].inputs:
+                        chain.add(p)
+                        queue.append(p)
+    # What each character's factories still lack (> 0) or its colonies make beyond them (< 0), per item.
+    lack: Dict[Tuple[int, int], float] = defaultdict(float)
+    for i, cid in sl.owner.items():
+        x = instances[i]
+        for t, q in x["setup"].inputs.items():
+            lack[(cid, t)] += q * x["util"]
+        for t, q in x["setup"].out.items():
+            lack[(cid, t)] -= q * x["util"]
+    rest = sorted((i for i in range(len(instances)) if i not in sl.owner),
+                  key=lambda i: (sorted(instances[i]["setup"].out), sl.sys(i), instances[i]["planet_id"]))
+    for i in rest:
+        out = instances[i]["setup"].out
+        sid = sl.sys(i)
+        opts = [c for c in sl.free if sl.can(i, c)]
+        if not opts:
+            continue
+        cid = max(opts, key=lambda c: (any(lack[(c, t)] > 1e-6 for t in out), sid in sl.systems_of[c],
+                                       any(lack[(c, t)] < -1e-6 for t in out), -len(sl.systems_of[c]), sl.free[c]))
+        sl.place(i, cid)
+        for t, q in out.items():
+            lack[(cid, t)] -= q * instances[i]["util"]
+        for t, q in instances[i]["setup"].inputs.items():
+            lack[(cid, t)] += q * instances[i]["util"]
+    sl.repair(movable=lambda j: j not in chain)   # rather not pull a feeder away from its factory
     sl.repair()
-    return sl.owner
+    links = _owner_links(pi, instances, sl.owner, pool)
+    _fit_utilisation(pi, instances, links, list(sl.owner))
+    for c in [i for i in list(sl.owner) if instances[i]["setup"].inputs and instances[i]["util"] < 0.02]:
+        sl.unplace(c)   # a factory its inputs can't reach: its feeders' output is sold instead
+        links = [lk for lk in links if c not in (lk[0], lk[1])]
+    return sl.owner, [tuple(lk) for lk in links]
+
+
+def _owner_links(pi: PIData, instances: List[dict], owner: Dict[int, int],
+                 pool: Optional[Dict[int, float]] = None) -> List[List]:
+    """Feeder links [producer idx, consumer idx, item, units/day] once colonies have their characters.
+
+    Every factory first takes what its own character makes, then what other characters make beyond their own
+    factories' needs, then bought inputs (`pool`, used up; links from MARKET). A character only sends goods its
+    own factories don't use, so no two characters swap the same item. A factory short of an item takes it from
+    a character that already sends it that item, else from the one with the most to spare, so each item moves
+    between as few pairs of characters as it can."""
+    pool = dict(pool or {})
+    left: Dict[Tuple[int, int], float] = {}
+    makers: Dict[int, List[int]] = defaultdict(list)
+    for i in sorted(owner):
+        for t, q in instances[i]["setup"].out.items():
+            left[(i, t)] = q * instances[i]["util"]
+            makers[t].append(i)
+    factories = sorted((i for i in owner if instances[i]["setup"].inputs),
+                       key=lambda i: (-pi.tier(instances[i]["setup"].product), i))
+    need = {c: {t: q * instances[c]["util"] for t, q in instances[c]["setup"].inputs.items()} for c in factories}
+    links: List[List] = []
+
+    def give(p: int, c: int, t: int) -> None:
+        q = min(need[c][t], left[(p, t)])
+        if q > 1e-6:
+            links.append([p, c, t, q])
+            left[(p, t)] -= q
+            need[c][t] -= q
+
+    for c in factories:   # 1. your own colonies, the same planet's first
+        for t in need[c]:
+            for p in sorted((p for p in makers[t] if owner[p] == owner[c] and p != c),
+                            key=lambda p: (instances[p]["planet_id"] != instances[c]["planet_id"], -left[(p, t)], p)):
+                give(p, c, t)
+    sends = set()   # (from character, to character, item) already on the transfer list
+    for c in factories:   # 2. what other characters have to spare
+        for t in need[c]:
+            while need[c][t] > 1e-6:
+                spare: Dict[int, float] = defaultdict(float)
+                for p in makers[t]:
+                    if owner[p] != owner[c] and left[(p, t)] > 1e-6:
+                        spare[owner[p]] += left[(p, t)]
+                if not spare:
+                    break
+                o = max(spare, key=lambda o: ((o, owner[c], t) in sends, spare[o], -o))
+                sends.add((o, owner[c], t))
+                for p in sorted((p for p in makers[t] if owner[p] == o), key=lambda p: (-left[(p, t)], p)):
+                    give(p, c, t)
+    for c in factories:   # 3. bought inputs
+        _draw(c, need[c], links, pool)
+    return links
+
+
+def _fit_utilisation(pi: PIData, instances: List[dict], links: List[List], placed: List[int]) -> None:
+    """Bottom-up, a factory runs only as fast as its inputs arrive (in place): its utilisation drops to the
+    input it gets least of, surplus inputs are left to be sold, and what it hands upward shrinks with it."""
+    for tier in (2, 3, 4):
+        for c in [i for i in placed if instances[i]["setup"].inputs
+                  and pi.tier(instances[i]["setup"].product) == tier]:
+            st = instances[c]["setup"]
+            got = defaultdict(float)
+            for lk in links:
+                if lk[1] == c:
+                    got[lk[2]] += lk[3]
+            ratio = min((got[t] / q for t, q in st.inputs.items()), default=0.0)
+            if ratio >= instances[c]["util"] * (1 - 1e-6):
+                continue
+            new_util = min(instances[c]["util"], ratio)
+            old = instances[c]["util"] or 1.0
+            instances[c]["util"] = new_util
+            for t, q in st.inputs.items():  # surplus inputs are simply sold
+                for lk in links:
+                    if lk[1] == c and lk[2] == t:
+                        lk[3] = min(lk[3], q * new_util)
+            for lk in links:  # what this factory hands upward shrinks too
+                if lk[0] == c:
+                    lk[3] *= new_util / old
 
 
 def _assign_self_contained(pi: PIData, instances: List[dict], characters: List[dict],
@@ -601,26 +711,7 @@ def _assign_self_contained(pi: PIData, instances: List[dict], characters: List[d
                     queue.append(p)
             _draw(c, need, links, pool)
 
-    # utilisation: bottom-up, a factory runs only as fast as its inputs arrive
-    for tier in (2, 3, 4):
-        for c in [i for i in sl.owner if instances[i]["setup"].inputs
-                  and pi.tier(instances[i]["setup"].product) == tier]:
-            st = instances[c]["setup"]
-            got = defaultdict(float)
-            for lk in links:
-                if lk[1] == c:
-                    got[lk[2]] += lk[3]
-            ratio = min((got[t] / q for t, q in st.inputs.items()), default=0.0)
-            new_util = min(instances[c]["util"], ratio)
-            old = instances[c]["util"] or 1.0
-            instances[c]["util"] = new_util
-            for t, q in st.inputs.items():  # surplus inputs are simply sold
-                for lk in links:
-                    if lk[1] == c and lk[2] == t:
-                        lk[3] = min(lk[3], q * new_util)
-            for lk in links:  # what this factory hands upward shrinks too
-                if lk[0] == c:
-                    lk[3] *= new_util / old
+    _fit_utilisation(pi, instances, links, list(sl.owner))
     for c in [i for i in list(sl.owner) if instances[i]["setup"].inputs and instances[i]["util"] < 0.02]:
         sl.unplace(c)  # factory that can't be fed on one character: drop it
         links = [lk for lk in links if c not in (lk[0], lk[1])]
@@ -744,7 +835,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                                                   sell_channels)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
-    pool = {t: sum(chs.values()) for t, chs in sources.items()}
+    pool = without_top_ups(instances, {t: sum(chs.values()) for t, chs in sources.items()})
     known = {pi.name(t).lower(): pi.name(t) for t in pi.items}
     unknown = sorted(b for b in s.product_blacklist if b.strip() and b.strip().lower() not in known)
     never = sorted({known[b.strip().lower()] for b in s.product_blacklist if b.strip().lower() in known})
@@ -762,10 +853,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                    f"drop-off {hub['name']} for your answer and not used.", steps=["area"], level="info"))
 
     if s.cross_character:
-        links = [list(lk) for lk in _links(pi, instances)]
-        _buy_links(pi, instances, links, dict(pool))
-        links = [tuple(lk) for lk in links]
-        owner = _assign(pi, instances, eligible, planets, [lk for lk in links if lk[0] != MARKET])
+        owner, links = _assign_teamwork(pi, instances, eligible, planets, pool)
     else:
         owner, links = _assign_self_contained(pi, instances, eligible, planets, pool)
     by_id = {c["character_id"]: c for c in eligible}

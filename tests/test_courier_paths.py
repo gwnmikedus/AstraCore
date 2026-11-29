@@ -296,3 +296,72 @@ def test_once_a_plan_exists_every_page_follows_its_origin():
     assert selling.courier_origin(HOME, None, s, {"selling": {"dropoff": "Elsewhere", "origin": "Elsewhere"}}) == ("R-ARKN", 8)
     db.kv_set(carrier.BLACK_FROG.quotes_key, {})
     assert selling.courier_origin(HOME, None, s, plan) == (None, 0)
+
+
+# --- a home whose only courier is priced per contract (#474) ------------------------------------------------
+def flat_only_plan(price):
+    """The solve for a fictional home whose only courier is a flat-priced jump freighter (`price` a contract, both
+    ways), no pickup in reach: products valued without the courier, the contracts charged per batch."""
+    from test_courier_reach import BOOKS, HOME as AREA_HOME, METADATA, PI as P4_PI, area
+    from astracore.modules.pi.planner import optimizer
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {"routes": {
+        f"{a}|{b}": {"at": time.time(), "route": carrier.black_frog_route(a, b, price)}
+        for hub in (carrier.JITA, carrier.AMARR) for a, b in ((AREA_HOME, hub), (hub, AREA_HOME))}})
+    s = Settings(max_tier=4, effort=100, hour_isk=0, per_planet=1, cycle_days=1, max_jumps=1, max_systems=1,
+                 hub_system=AREA_HOME, use_amarr=False, use_buyback=False, use_sell_orders=False, use_local=False,
+                 use_coalition=False, ship_every_days=7)
+    origin, _ = selling.courier_origin(AREA_HOME, area(), s)
+    assert origin == AREA_HOME
+    s.contract_legs = selling.contract_legs(s, AREA_HOME, origin)
+    assert set(s.contract_legs) == {"out_jita", "in_jita"}
+    values = selling.best_values(P4_PI, s, BOOKS, AREA_HOME, local=False, origin=origin)
+    buy = selling.buy_costs(P4_PI, s, BOOKS, AREA_HOME, local=False, origin=origin)
+    chars = [{"character_id": 1, "name": "Fictional pilot", "slots": 6, "ccu_level": 5, "colonies": []}]
+    a = area()
+    return optimizer.plan(P4_PI, s, a, {1: a["systems"]["1"]}, chars, values, METADATA["templates"],
+                          head_yield=3000, buy=buy,
+                          sell_channels=selling.sell_channels(P4_PI, s, BOOKS, AREA_HOME, False, origin))
+
+
+def test_a_flat_contract_no_batch_pays_for_leaves_the_plan_empty_never_negative():
+    res = flat_only_plan(100 * BN)               # no week of this plan is worth a 100 bn contract
+    assert res["totals"]["isk_per_day"] >= 0
+    assert not [c for c in res["colonies"] if c["product_id"] == METADATA["target"]]
+    assert not res["totals"].get("contract_out_isk_per_day")
+
+
+def test_a_flat_contract_a_batch_pays_for_is_charged_once_per_batch_both_ways():
+    res = flat_only_plan(925 * M)                # a week of Sterile Conduits is worth billions: the contract pays
+    t = res["totals"]
+    assert [c for c in res["colonies"] if c["product_id"] == METADATA["target"]] and t["isk_per_day"] > 0
+    # one contract a batch on each leg, taken off the headline: products out, bought inputs back
+    assert t["contract_out_isk_per_day"] == round(925 * M / 7) == t["contract_in_isk_per_day"]
+    sales = sum(x["isk_per_day"] for x in res["sold"])
+    assert abs(t["isk_per_day"] - (sales - t["buy_isk_per_day"] - 2 * round(925 * M / 7)
+                                   - sum(c["tax_per_day"] for c in res["colonies"]))) <= 2
+
+
+def test_the_planner_never_presents_a_losing_plan_and_says_why():
+    ctx = {"dropoff": HOME, "origin": HOME, "s": settings()}
+    losing = {"colonies": [{}], "totals": {"isk_per_day": -33 * M}, "warnings": []}
+    res = service._never_negative(ctx, losing)
+    assert "error" in res and res["error"].startswith(f"Nothing pays from {HOME} with the couriers available: "
+                                                      "Black Frog charges about 800.0M a contract")
+    assert "your own courier rates" in res["error"] and res["error_steps"] == ["sell", "home", "area"]
+    empty = {"colonies": [], "totals": {"isk_per_day": 0}, "warnings": []}
+    assert "error" in service._never_negative(ctx, empty)          # empty because no flat contract pays
+    paying = {"colonies": [{}], "totals": {"isk_per_day": 5 * M}}
+    assert service._never_negative(ctx, paying) is paying
+    pickup_in_reach(8)
+    assert service._never_negative({**ctx, "origin": "R-ARKN"}, empty) is empty   # a per-m³ courier: not this case
+
+
+def test_contract_legs_charge_a_full_contract_and_per_m3_routes_none():
+    flat = carrier.black_frog_route(HOME, carrier.JITA, 925 * M)
+    assert carrier.per_contract(flat) and carrier.unit_cost(flat, 1.0, 30_000) == 0
+    assert carrier.contract_charge(flat) == {"isk": 925 * M, "load": 340_000.0, "max_collateral": 50 * BN}
+    pickup_in_reach(8)
+    hump = carrier.route("R-ARKN", carrier.JITA)
+    assert not carrier.per_contract(hump) and carrier.unit_cost(hump, 1.0, 30_000) == pytest.approx(1250 + 300)
+    assert selling.contract_legs(settings(), HOME, "R-ARKN") == {}
+    assert set(selling.contract_legs(settings(), HOME, HOME)) == {"out_jita", "out_amarr"}   # no way back quoted

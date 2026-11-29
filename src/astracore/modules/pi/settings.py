@@ -263,4 +263,6 @@ def time_weights(s: "Settings") -> dict:
         # self-haul ship's loads. `stage_jumps` is set on the solve's settings by the planner, not saved.
         "stage_trip": ({"isk": haul.stage_trip_isk(s, stage), "load": haul.capacity_m3(s)}
                        if stage > 0 and not s.use_self_haul else {}),
+        # Courier legs priced per contract (#474, selling.contract_legs), set on the solve's settings by the planner.
+        "contract_legs": dict(getattr(s, "contract_legs", None) or {}) if not s.use_self_haul else {},
     }

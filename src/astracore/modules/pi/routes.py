@@ -1280,6 +1280,8 @@ async def export_md(request: Request):
             line += f" {ex['fuel_label']}: {fmt.isk(ex['fuel'])}/day."
         if ex.get("unpaid"):
             line += f" {ex['unpaid_label']}: {fmt.isk(ex['unpaid'])}/day."
+        if ex.get("contracts"):
+            line += f" {ex['contracts_label']}: {fmt.isk(ex['contracts'])}/day."
         out += [line, ""]
     sp = res.get("selling")
     if sp:
@@ -1343,6 +1345,8 @@ async def export_csv(request: Request):
             w.writerow(["", "", "", "", ex["fuel_label"], "", "", "", ex["fuel"]] + blank + [ex["basis"]])
         if ex.get("unpaid"):
             w.writerow(["", "", "", "", ex["unpaid_label"], "", "", "", ex["unpaid"]] + blank + [ex["basis"]])
+        if ex.get("contracts"):
+            w.writerow(["", "", "", "", ex["contracts_label"], "", "", "", ex["contracts"]] + blank + [ex["basis"]])
         w.writerow(["", "", "", "", "Plan total (ISK/day headline)", "", "", "", ex["total"]] + blank
                    + ["sum of the rows above"])
     return Response(buf.getvalue(), media_type="text/csv",

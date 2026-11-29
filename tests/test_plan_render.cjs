@@ -297,6 +297,17 @@ test('the home-sale caveat appears once: in Assumptions, with short tags elsewhe
     text: '≈ 2 trips of 8 jumps a week in a freighter'}});
   assert.equal(staged.split('≈ 2 trips of 8 jumps a week in a freighter').length - 1, 1);
   assert.match(staged, /Take the goods to Fictional pickup and collect bought inputs there: .* \(about 100 out and 50 back every 7 days\), counted in your time\./);
+  // #473: a batch no courier pays for shows why, and no contract to make or pickup to move it to
+  const contract = {type: 'Courier', assign_to: 'Fictional Freight', from: 'Fictional pickup', to: 'Jita', reward: 5000000,
+    collateral: 1125408, expiration: '7 days', completion: '3 days', move_first: 'Move it to Fictional pickup first.'};
+  const unpaid = {channel: 'jita_buy', label: 'Courier → Jita', speed: '~3 days', items: {}, m3: 112, net: -4e6, hold: true,
+    unpaid: true, note: 'No courier pays for this batch.', contract};
+  const shown = context.renderSelling({...res, selling: {...res.selling, batches: [unpaid]}});
+  assert.match(shown, /no courier pays/);
+  assert.match(shown, /No courier pays for this batch\./);
+  assert.doesNotMatch(shown, /Contract: Courier|5000000|Move it to Fictional pickup/);
+  const held = context.renderSelling({...res, selling: {...res.selling, batches: [{...unpaid, unpaid: false}]}});
+  assert.match(held, /Contract: Courier/);
 });
 
 // #432: a saved trip to Jita and Amarr names both hubs and counts two trips, not two freighter loads.

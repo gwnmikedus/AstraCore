@@ -296,6 +296,26 @@ def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None, p
     return out
 
 
+def contract_legs(s: Settings, dropoff: str, origin: Optional[str]) -> Dict[str, dict]:
+    """The courier legs from `origin` priced per contract (#474), which the solve charges per contract: "out_<market>"
+    for products to each courier market, "in_<hub>" for inputs from Jita / Amarr; each carrier.contract_charge."""
+    origin = origin or dropoff
+    if s.use_self_haul or not origin:
+        return {}
+    routes = carrier.routes_cached()
+    out: Dict[str, dict] = {}
+    for key, dest in courier_dests(routes):
+        on = getattr(s, f"use_{key}") if key in HUB_SYSTEMS else coalition_on(s)
+        r = carrier.route(origin, dest, routes) if on else None
+        if carrier.per_contract(r) and origin != HUB_SYSTEMS.get(key, dest) and dropoff != HUB_SYSTEMS.get(key, dest):
+            out[f"out_{key}"] = carrier.contract_charge(r)
+    for key, station in (("jita", carrier.JITA), ("amarr", carrier.AMARR)):
+        r = carrier.route(station, origin, routes) if getattr(s, f"use_{key}") else None
+        if carrier.per_contract(r) and dropoff != HUB_SYSTEMS[key]:
+            out[f"in_{key}"] = carrier.contract_charge(r)
+    return out
+
+
 def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int, dropoff: str,
                    routes: Optional[List[dict]] = None, local: bool = True,
                    origin: Optional[str] = None, self_haul: bool = False,
@@ -333,7 +353,7 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
                     out[f"{hub_key}_self"] = b[f"{hub_key}_buy"] * (1 - tax)
                 continue
             coll = jita_buy or b.get(f"{hub_key}_buy", 0.0)
-            cost = carrier.courier_variable_per_unit(r, vol, coll)
+            cost = carrier.unit_cost(r, vol, coll)
         if b.get(f"{hub_key}_buy"):
             out[f"{hub_key}_buy"] = b[f"{hub_key}_buy"] * (1 - tax) - cost
         if s.use_sell_orders and b.get(f"{hub_key}_sell") and not sell_order_gap(b, history, type_id, hub_key):
@@ -345,7 +365,7 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
             price = b.get(f"{m.key}_buy")
             r = carrier.route(origin, m.system, routes) if price else None
             if r and dropoff != m.system:
-                out[f"{m.key}_buy"] = price * (1 - tax) - carrier.courier_variable_per_unit(r, vol, jita_buy or price)
+                out[f"{m.key}_buy"] = price * (1 - tax) - carrier.unit_cost(r, vol, jita_buy or price)
     return {k: v for k, v in out.items() if v > 0}
 
 
@@ -428,7 +448,7 @@ def buy_channels(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int, 
             else:
                 r = carrier.route(src, origin, routes)
                 if r:
-                    out[f"{hub_key}{suffix}"] = price + carrier.courier_variable_per_unit(r, vol, price)
+                    out[f"{hub_key}{suffix}"] = price + carrier.unit_cost(r, vol, price)
     if s.use_local and local:
         for suffix, price in prices("home").items():
             out[f"local{suffix}"] = price

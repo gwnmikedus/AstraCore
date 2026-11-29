@@ -314,8 +314,9 @@
 {% set rb = restock_buy %}
 <div class="box" id="input-purchases">
   <h5>{{ icon('wallet') }} Inputs to buy for each restock</h5>
-  <p class="muted compact-copy">{% if rb.stage %}Every {{ rb.cycle_days|num(1) }} days, have these inputs couriered to {{ rb.stage.pickup }}
-    and carry them {{ rb.stage.jumps }} jumps home to {{ rb.dropoff }} ({{ rb.stage.text }}, with the products going out).
+  <p class="muted compact-copy">{% if rb.stage %}Buy these every {{ rb.cycle_days|num(1) }} days (one restock round) and have them
+    couriered to {{ rb.stage.pickup }}. You carry them {{ rb.stage.jumps }} jumps home to {{ rb.dropoff }} on your trips to the pickup,
+    with the products going out: {{ rb.stage.text }}.
     {% else %}Every {{ rb.cycle_days|num(1) }} days, bring these inputs to {{ rb.dropoff }}.{% endif %}
     Purchase and delivery allowance: ≈ {{ rb.landed|isk }} per round{% if rb.hauling %}, including {{ rb.hauling|isk }} of recorded or quoted freight{% endif %}.
     {% if rb.combined_quotes %}Some older source quotes combine goods and freight without recording their split.{% endif %}

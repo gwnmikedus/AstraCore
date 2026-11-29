@@ -91,10 +91,15 @@ def test_pickups_beyond_the_cap_give_no_courier():
     assert reach(FakeESI({"R-ARKN": 15, "O4T-Z5": 22})) == (None, 0)   # cached answer stands
 
 
-def test_esi_failure_stores_nothing_so_the_next_plan_asks_again():
+def test_esi_failure_is_retried_after_a_while_not_on_every_plan():
     assert reach(FakeESI({}, fail=True)) == (None, 0)
-    assert db.kv_get(courier_reach._key(HOME)) is None
+    row = db.kv_get(courier_reach._key(HOME))
+    assert row["failed_at"] and not courier_reach._checked(row)          # nothing learned, only when it failed
+    soon = FakeESI({"R-ARKN": 8, "O4T-Z5": 9})
+    assert reach(soon) == (None, 0) and soon.calls == []                # an outage doesn't slow every plan down
+    db.kv_set(courier_reach._key(HOME), {**row, "failed_at": row["failed_at"] - courier_reach.RETRY_AFTER - 1})
     assert reach(FakeESI({"R-ARKN": 8, "O4T-Z5": 9})) == ("R-ARKN", 8)
+    assert "failed_at" not in db.kv_get(courier_reach._key(HOME))
 
 
 def test_answers_are_kept_per_pickup_so_a_changed_courier_list_asks_only_for_new_pickups(monkeypatch):

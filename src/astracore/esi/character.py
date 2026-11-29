@@ -441,14 +441,22 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
     # --- wallet: balance + ISK that came in from PI sales / buybacks -------------------------
     balance = await _safe(esi.get(f"/characters/{cid}/wallet/", token=token, owner=cid), None)
     if balance is not None:
-        tx = await _safe(esi.get(f"/characters/{cid}/wallet/transactions/", token=token, owner=cid), [])
-        journal = await _safe(esi.get(f"/characters/{cid}/wallet/journal/", token=token, owner=cid), [])
+        tx = await _safe(esi.get(f"/characters/{cid}/wallet/transactions/", token=token, owner=cid), None)
+        journal = await _safe(esi.get(f"/characters/{cid}/wallet/journal/", token=token, owner=cid), None)
+        # Operate says when a figure is incomplete: a failed request is not "no trades" (#407)
+        complete = {"transactions": tx is not None, "journal": journal is not None}
+        tx, journal = tx or [], journal or []
+
+        def trades(bought: bool) -> List[dict]:
+            return [{"date": t["date"], "type_id": t["type_id"], "qty": t["quantity"],
+                     "unit_price": t["unit_price"], "location_id": t["location_id"],
+                     "transaction_id": t.get("transaction_id")}
+                    for t in tx if bool(t.get("is_buy")) == bought and t["type_id"] in pi_types and _recent(t["date"])]
         extra["wallet"] = {
             "balance": balance,
-            "sales": [{"date": t["date"], "type_id": t["type_id"], "qty": t["quantity"],
-                       "unit_price": t["unit_price"], "location_id": t["location_id"],
-                       "transaction_id": t.get("transaction_id")}
-                      for t in tx if not t.get("is_buy") and t["type_id"] in pi_types and _recent(t["date"])],
+            "complete": complete,
+            "sales": trades(False),
+            "purchases": trades(True),   # PI goods bought (factory inputs): Operate charges them to the sales
             "journal": [{"date": j["date"], "ref_type": j["ref_type"], "amount": j.get("amount", 0.0),
                          "context_id": j.get("context_id"), "description": j.get("description", "")}
                         for j in journal if _recent(j["date"]) and j["ref_type"] in (

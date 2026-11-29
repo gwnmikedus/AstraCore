@@ -99,12 +99,16 @@ def _market_items(upkeep: dict, stock: Optional[List[dict]], consolidated: Optio
                   pipe: Optional[dict]) -> List[dict]:
     out = []
     ship = (upkeep.get("tracks") or {}).get("ship") or {}
-    value = (consolidated or {}).get("total_value") or sum(g.get("jita_value") or 0 for g in stock or [])
-    if stock and value and (ship.get("due") or value >= STOCK_ISK):
-        top = stock[0]          # hangar_stock sorts by value: the biggest stack first
-        how = ((consolidated or {}).get("advice") or [{}])[0].get("label")
-        whos = sorted({g["character"] for g in stock})
-        where = top["location"] if len(stock) == 1 else f"{top['location']} + {len(stock) - 1} more"
+    # Only stock that can be sold from where it is: not a structure EVE says you can't dock in, and not a
+    # location that hasn't resolved (#404). Those stay visible under Sell, with what to do about them.
+    ready = [g for g in stock or [] if g.get("actionable", True)]
+    value = sum(g.get("jita_value") or 0 for g in ready)
+    if ready and value and (ship.get("due") or value >= STOCK_ISK):
+        top = ready[0]          # hangar_stock sorts by value: the biggest stack first
+        how = next((a.get("label") for a in (consolidated or {}).get("advice") or []
+                    if a.get("channel") not in ("no_access", "unresolved")), None)
+        whos = sorted({g["character"] for g in ready})
+        where = top["location"] if len(ready) == 1 else f"{top['location']} + {len(ready) - 1} more"
         out.append(_item("ship", MARKET, f"Sell {fmt.isk(value)} in hangars" + (f" · {how}" if how else ""),
                          "#consolidate", where=where, system=top.get("system") or "",
                          character=whos[0] if len(whos) == 1 else _plural(len(whos), "character", "characters"),

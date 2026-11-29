@@ -392,7 +392,7 @@
   {% set c = consolidated %}
   <div class="cards">
     <div class="card"><div class="v">{{ c.total_m3|m3 }}</div><div class="l">PI products in {{ c.locations }} hangar{{ 's' if c.locations != 1 }}</div></div>
-    <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value</div></div>
+    <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value{% if c.actionable_value is defined and c.actionable_value != c.total_value %}; {{ c.actionable_value|isk }} of it can be sold from where it is{% endif %}</div></div>
     <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}, before your own hauling{% endif %}</div></div>
   </div>
   {% if c.seller %}
@@ -425,7 +425,7 @@
     <div class="haul-group">
       <p class="compact-copy"><b>{{ g.character }}</b> · {{ g.location }}{% if g.system %} <span class="muted">{{ g.system }}</span>{% endif %}
         <span class="muted">· {{ g.m3|m3 }} · Jita buy value {{ g.jita_value|isk }}</span></p>
-      {% if g.plan.no_access %}<div class="muted warn indented">{{ g.plan.note }}</div>{% endif %}
+      {% if g.plan.no_access or g.plan.unresolved %}<div class="muted warn indented">{{ g.plan.note }}</div>{% endif %}
       {% for b in g.plan.batches %}
       <div class="haul-detail">
         <b>{{ b.label }}</b> <span class="muted">{{ b.m3|m3 }} · {% if b.hold %}hold{% else %}≈ {{ b.net|isk }} net{% endif %}</span>

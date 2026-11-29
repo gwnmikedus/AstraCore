@@ -80,7 +80,7 @@ def colonies_status(pi: PIData, characters: List[dict], area: Optional[dict]) ->
         for col in ch.get("colonies", []):
             pn = colony_name(names, col)
             pins = col.get("pins", [])
-            ready = pickup_stock(pi, col)
+            ready = {} if col.get("details_missing") else pickup_stock(pi, col)
             for p in pins:
                 ex = p.get("extractor_details")
                 if ex:
@@ -401,6 +401,9 @@ def progress_against(pi: Optional[PIData], plan: dict, characters: List[dict],
         if col is None:
             c["action"] = "new"
             continue
+        if col.get("details_missing"):
+            c["action"] = "unknown"         # ESI hasn't returned this colony's layout: built or not isn't known yet
+            continue
         want = _plan_product(pi, c)
         made = existing_product(pi, col) if pi else None
         if pi is None or want is None or made == want:
@@ -417,8 +420,8 @@ def progress_against(pi: Optional[PIData], plan: dict, characters: List[dict],
         if ch["character_id"] not in in_plan:
             continue                        # a character the plan doesn't know: see plan_drift
         for col in ch.get("colonies", []):
-            if (ch["character_id"], col["planet_id"]) in planned:
-                continue
+            if (ch["character_id"], col["planet_id"]) in planned or col.get("details_missing"):
+                continue                    # (a colony whose layout ESI hasn't returned isn't judged)
             made = existing_product(pi, col) if pi else None
             pn = colony_name(names, col)
             removals.append({"character": ch["name"], "character_id": ch["character_id"],
@@ -481,4 +484,5 @@ def build_progress(plan: Optional[dict]) -> Optional[dict]:
     for c in plan["colonies"]:
         acts[c["action"]] += 1
     return {"done": acts["keep"], "todo": acts["new"] + acts["rebuild"], "total": len(plan["colonies"]),
-            "removals": len(plan.get("removals", [])), "rebuild": acts["rebuild"], "new": acts["new"]}
+            "removals": len(plan.get("removals", [])), "rebuild": acts["rebuild"], "new": acts["new"],
+            "unknown": acts["unknown"]}

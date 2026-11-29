@@ -360,7 +360,14 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
             pn = colony_name(names, col)
             plan_col = planned.get((ch.get("character_id"), pid))
             u = colony_upkeep(pi, col, plan_col, now)
-            u.update(character=ch["name"], planet=pn["name"], system=pn["system"],
+            if col.get("details_missing"):
+                # ESI returned the colony but not its layout (#405): no visit, output or shortage conclusions
+                u.update(output=None, shortages=[], issues=[], next=None, next_hours=None, state="ok",
+                         restart_hours=None, restock_hours=None, collect_hours=None, program_days=None,
+                         capacity_m3=None, fill_pct=None, fill_days=None, visit_every_days=None, restock={},
+                         has_extractors=False, has_imports=False, idle=False, route_issues=0)
+            u.update(details_missing=bool(col.get("details_missing")), details_stale=bool(col.get("details_stale")),
+                     character=ch["name"], planet=pn["name"], system=pn["system"],
                      value_per_day=(plan_col or {}).get("value_per_day") or 0)
             rows.append(u)
             shortages += [{**x, "character": ch["name"], "planet": pn["name"], "system": pn["system"],
@@ -370,6 +377,7 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
                 updates.append(u["last_update"])
         synced = ch.get("synced_at") or 0
         freshness.append({"character": ch["name"], "synced_at": synced,
+                          "details_missing": sum(bool(c.get("details_missing")) for c in ch.get("colonies", [])),
                           "sync_stale": not synced or now - synced > SYNC_STALE_H * 3600,
                           "colony_update": min(updates) if updates else None,
                           "colony_stale": bool(updates and now - min(updates) > COLONY_STALE_H * 3600)})

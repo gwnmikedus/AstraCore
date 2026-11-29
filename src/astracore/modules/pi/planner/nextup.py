@@ -85,6 +85,10 @@ def _data_items(upkeep: dict, now: float) -> List[dict]:
         if not synced or now - synced > STALE_DATA_H * 3600:
             out.append(_item("refresh", DATA, "Refresh ESI data", "#freshness", character=f["character"],
                              when=f"updated {fmt.ago(synced)}" if synced else "never read", level="bad"))
+        elif f.get("details_missing"):
+            n = f["details_missing"]
+            out.append(_item("refresh", DATA, "Refresh ESI data", "#upkeep", character=f["character"],
+                             when=f"EVE didn't return the details of {_plural(n, 'colony', 'colonies')}", level="bad"))
         elif f.get("colony_update") and now - f["colony_update"] > STALE_DATA_H * 3600:
             out.append(_item("view", DATA, "Open colonies in EVE so ESI updates them", "#upkeep",
                              character=f["character"], when=f"colony data {fmt.ago(f['colony_update'])}"))

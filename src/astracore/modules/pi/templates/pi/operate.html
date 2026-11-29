@@ -155,7 +155,7 @@
       <div class="scroll"><table><caption>Command centers to buy</caption><thead><tr><th>Item</th><th>Qty</th><th>Where</th><th>Each</th><th>Goods</th><th>Hauling</th><th>Landed</th></tr></thead><tbody>
       {% for c in k.command_centers %}
       <tr><td>{{ structure_img('command_center', 16) }}{{ c.name }}</td><td>{{ c.qty }}</td>
-        <td>{{ buy_where(c) }}</td>
+        <td class="where">{{ buy_where(c) }}</td>
         <td>{{ c.unit_isk|isk }}{% if c.estimated %} <span class="muted">est.</span>{% endif %}</td><td>{{ c.isk|isk }}</td>
         <td>{{ haul_cell(c) }}</td><td>{{ c.landed_isk|isk }}</td></tr>
       {% endfor %}</tbody></table></div>
@@ -174,7 +174,7 @@
       <div class="scroll"><table><caption>Factory starter stock to buy</caption><thead><tr><th>Item</th><th>Qty</th><th>Where</th><th>Goods</th><th>Hauling</th><th>Landed</th></tr></thead><tbody>
       {% for s in k.supplies %}
       <tr><td>{{ eve_img(s.item, 16) }}{{ s.item }}<br><span class="muted">for {{ s['for']|join(', ') }}</span></td><td>{{ s.qty|num }}</td>
-        <td>{{ buy_where(s) if s.where else '–' }}</td><td>{% if s.combined_quote %}Included in combined quote{% else %}{{ s.isk|isk if s.where else '–' }}{% endif %}</td>
+        <td class="where">{{ buy_where(s) if s.where else '–' }}</td><td>{% if s.combined_quote %}Included in combined quote{% else %}{{ s.isk|isk if s.where else '–' }}{% endif %}</td>
         <td>{{ haul_cell(s) if s.where else '–' }}</td><td>{{ s.landed_isk|isk if s.where else '–' }}</td></tr>
       {% endfor %}</tbody></table></div>
       <textarea class="paste" readonly aria-label="Multibuy list: factory starter stock">{{ k.supplies_multibuy }}</textarea>
@@ -329,7 +329,7 @@
   <div class="scroll"><table><caption>Inputs to buy per restock round</caption><thead><tr><th>Item</th><th>Qty</th><th>Where</th><th>Goods</th><th>Hauling</th><th>Landed</th></tr></thead><tbody>
   {% for s in rb.rows %}
   <tr><td>{{ eve_img(s.item, 16) }}{{ s.item }}</td><td>{{ s.qty|num }}</td>
-    <td>{{ buy_where(s) if s.where else '–' }}</td><td>{% if s.combined_quote %}Included in combined quote{% else %}{{ s.isk|isk if s.where else '–' }}{% endif %}</td>
+    <td class="where">{{ buy_where(s) if s.where else '–' }}</td><td>{% if s.combined_quote %}Included in combined quote{% else %}{{ s.isk|isk if s.where else '–' }}{% endif %}</td>
     <td>{{ haul_cell(s) if s.where else '–' }}</td><td>{{ s.landed_isk|isk if s.where else '–' }}</td></tr>
   {% endfor %}</tbody></table></div>
   <textarea class="paste" readonly aria-label="Multibuy list: inputs per restock round">{{ rb.multibuy }}</textarea>

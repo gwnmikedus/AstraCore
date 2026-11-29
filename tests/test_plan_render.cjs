@@ -229,10 +229,17 @@ test('richness on the result is one short button until opened, labelled like the
   const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];
   const html = richnessToggleHTML({planet_id: 4001, planet: 'Gas <I>', richness: 1.22}, LABELS);
   assert.match(html, /<button type="button" class="rich-toggle[^"]*" data-richness-open="4001"/);
-  assert.match(html, />Richness 1\.22× \(estimate\)<\/button>$/);
+  // two unbreakable parts, so a narrow Planet cell wraps the label between them, never past the cell's edge
+  assert.match(html, /><span>Richness 1\.22×<\/span> <span>\(estimate\)<\/span><\/button>$/);
   assert.match(html, /aria-label="Gas &lt;I>: Richness 1\.22× \(estimate\)\. Set what the in-game scan showed"/);
   assert.doesNotMatch(html, /Not scanned/);
   assert.doesNotMatch(html, /<option|<select/);
+  const scanned = richnessToggleHTML({planet_id: 1, planet: 'X', richness: 1.25, richness_source: 'scan'}, LABELS);
+  assert.match(scanned, /><span>Richness good, 1\.25×<\/span> <span>\(scanned\)<\/span><\/button>$/);
+  const css = readFileSync(path.join(__dirname, '../src/astracore/static/css/plan.css'), 'utf8');
+  assert.match(css, /\.rich-toggle > span \{ white-space: nowrap; \}/);
+  // icons count at their fixed size when a table sizes its columns (max-width: 100% would count them as 0 px)
+  assert.match(css, /\.who \.cellimg > img, \.pilot-face \{ max-width: none; flex: none; \}/);
   assert.equal(richnessLabel({richness: 1.25, richness_source: 'scan'}, LABELS), 'Richness good, 1.25× (scanned)');
   assert.equal(richnessLabel({richness: 1.3, richness_source: 'scan'}, LABELS), 'Richness 1.3× (scanned)');
   assert.equal(richnessLabel({richness: 0.9, richness_source: 'extractors'}, LABELS), 'Richness 0.9× (your extractors)');
@@ -430,4 +437,13 @@ test('all character cards share one layout, also a card of miners only', () => {
   const fresh = (id, n) => ({...miner(id, n), upkeep: {visit_every_days: 30, restart_every_days: 3, capacity_m3: 22000}});
   for (const card of renderPlan({...res, colonies: [fresh(1, 1), fresh(2, 2)]}).split('<div class="who">').slice(1))
     assert.match(card.slice(0, card.indexOf('</div>')), /restart every 3 days · collect at least every 30 days: 22000 m³ storage/);
+});
+
+test('the "Where" to buy column keeps a readable width in its scroll box, on the plan and on Operate', () => {
+  const css = readFileSync(path.join(__dirname, '../src/astracore/static/css/astracore.css'), 'utf8');
+  assert.match(css, /^td\.where \{ min-width: 12rem; \}$/m);
+  assert.match(render, /<td class="where">\$\{esc\(r\.where \|\| '–'\)\}<\/td>/);
+  const operate = readFileSync(path.join(__dirname, '../src/astracore/modules/pi/templates/pi/operate.html'), 'utf8');
+  assert.equal((operate.match(/<td class="where">\{\{ buy_where\(/g) || []).length, 3);
+  assert.doesNotMatch(operate, /<td>\{\{ buy_where\(/);
 });

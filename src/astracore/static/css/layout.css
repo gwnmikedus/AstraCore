@@ -78,12 +78,28 @@
 .page-admin .stat-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-3xl); line-height: 1.1; color: var(--ink); }
 .page-admin .stat-label { font-size: var(--fs-sm); color: var(--ink-muted); }
 .page-admin .stat-heading { margin: var(--space-4) 0 var(--space-2); }
-.page-admin .stat-chart { display: block; width: 100%; max-width: 480px; height: auto; }
-.page-admin .stat-axis { stroke: var(--line); stroke-width: 1; }
+.page-admin .stat-chart { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); max-width: 520px; margin: 0 0 var(--space-3); padding: 0;
+  list-style: none; }
+.page-admin .stat-col { position: relative; display: flex; flex-direction: column; align-items: stretch; margin: 0; padding: 26px 6px var(--space-1); outline: none; cursor: default; }
+.page-admin .stat-col:hover, .page-admin .stat-col:focus-visible { background: color-mix(in srgb, var(--scan) 10%, transparent); }
+.page-admin .stat-col:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.page-admin .stat-plot { display: block; width: calc(100% + 12px); height: 120px; margin: 0 -6px; padding: 0 6px; overflow: visible;
+  border-bottom: var(--stroke-hair) solid var(--line-strong); }
 .page-admin .stat-bar { fill: var(--scan); }
-.page-admin .stat-bar.partial { fill-opacity: .55; }
-.page-admin .stat-hit { fill: transparent; }
-.page-admin .stat-month:hover .stat-bar { fill-opacity: .8; }
-.page-admin .stat-num, .page-admin .stat-tick { text-anchor: middle; font-family: var(--font-mono); font-size: var(--fs-sm); fill: var(--ink-muted); }
-.page-admin .stat-num { fill: var(--ink); }
+.page-admin .stat-col.partial .stat-bar { fill: var(--scan); fill-opacity: .16; stroke: var(--scan); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.page-admin .stat-num { text-anchor: middle; font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); fill: var(--ink); }
+.page-admin .stat-col.empty .stat-num { fill: var(--ink-faint); }
+.page-admin .stat-tick { display: flex; min-height: calc(2 * 1.3em); padding-top: 6px; flex-direction: column; align-items: center;
+  font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.3; color: var(--ink-muted); }
+.page-admin .stat-tick small { font-size: var(--fs-xs); color: var(--ink-faint); }
+.page-admin .stat-tip { position: absolute; top: 26px; left: calc(100% + 6px); z-index: var(--z-menu); display: grid; gap: 2px; width: max-content; max-width: 200px;
+  padding: 8px 12px; background: var(--hull-raised); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line-strong), var(--shadow-lift);
+  font: 400 var(--fs-sm)/18px var(--font-sans); opacity: 0; visibility: hidden; transform: translateX(-4px);
+  transition: opacity .12s linear, transform .2s ease-out, visibility 0s linear .12s; pointer-events: none; }
+/* Beside the month, toward the middle of the chart, so it never covers a label or runs off the card. */
+.page-admin .stat-col:nth-last-child(-n+3) .stat-tip { left: auto; right: calc(100% + 6px); transform: translateX(4px); }
+.page-admin .stat-tip strong { font: 600 var(--fs-xs)/16px var(--font-display); letter-spacing: .12em; text-transform: uppercase; color: var(--ink-muted); }
+.page-admin .stat-tip b { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.page-admin .stat-col:focus-visible .stat-tip { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; }
+@media (hover: hover) { .page-admin .stat-col:hover .stat-tip { opacity: 1; visibility: visible; transform: none; transition-delay: 0s; } }
 .page-admin .stat-table td:last-child:not([colspan]) { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }

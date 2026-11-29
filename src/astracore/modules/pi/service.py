@@ -628,7 +628,9 @@ def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
     if _honest_isk(*tried[best]) - first <= max(1.0, REPLAN_MIN_GAIN * abs(first)):   # not just rounding
         best = 0
     kept, used = tried[best]
-    over = _overcounted(kept, used)
+    # a batch no courier pays for (#476) comes off the headline in its own step, with its own note
+    unpaid = {r["type_id"] for r in kept["demand"]["rows"] if r.get("unpaid")}
+    over = {t: v for t, v in _overcounted(kept, used).items() if t not in unpaid}
     if not over and best == 0:
         return kept
     # what each product counts at: the values it was solved with, lowered where its batch fetches less still

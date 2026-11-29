@@ -319,6 +319,23 @@ def test_the_first_mix_is_kept_when_replanning_earns_less_but_never_counted_at_t
     assert [r["item"] for r in res["demand"]["replanned"]] == ["Fictional Gel"] and res["demand"]["dropped"] == []
 
 
+def test_a_batch_no_courier_pays_for_is_left_to_its_own_step():
+    """An unpaid batch (#476) is worth 0 to the re-plan, but if the kept plan still sells it, its value comes off
+    the headline in service.unpaid_off, with its own note: the re-plan doesn't take it off a second time."""
+    calls, quoted, solve_with = _shifting_plan([{1}])
+
+    def unpaid(values):
+        r = solve_with(values)
+        for row in r["demand"]["rows"]:
+            row.update(status="ok", unpaid=True)
+        return r
+    first = unpaid(dict(quoted))
+    res = service.demand_replan(_Names(), unpaid, first, dict(quoted))
+    assert len(calls) == 2 and calls[1][1] == 0.0          # the re-plan tried it without that product
+    gel = next(x for x in res["sold"] if x["type_id"] == 1)
+    assert gel["isk_per_day"] == 100_000                    # every mix sells it here: unpaid_off takes it off
+
+
 def test_a_plan_without_flagged_products_solves_once():
     calls, quoted, solve_with = _shifting_plan([set()])
     first = solve_with(dict(quoted))

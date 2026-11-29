@@ -136,6 +136,7 @@ if (!st.home_system) answered.delete('home');
 const picks = {};          // step id -> option id chosen on this visit
 const results = {};        // step id -> {option id: what-if result}, filled card by card
 const complete = {};       // step id -> every card of its comparison is in
+const resultBasis = {};    // step id -> FLOW.answersKey of the answers its stored cards were planned with (#408)
 let seq = 0;
 let comparisonRequest = null;
 let compareOpen = false;   // the side-by-side table stays open across answers once opened
@@ -833,10 +834,23 @@ async function compareBases(data, my) {
   if (end.error || end.busy) out.insertAdjacentHTML('beforeend', `<p class="muted">${esc(end.error || 'AstraCore is busy. Try again in a moment.')}</p>`);
 }
 
+// The answers a question's cards are planned with (#408, FLOW.answersKey). Cards stored for other answers (the
+// pilot changed Travel range and came back, say) are dropped before anything is drawn, never shown as current.
+function basisOf(step, base = compareBase(step)) {
+  return FLOW.answersKey(base, step.options);
+}
+function dropStaleResults(step, basis = basisOf(step)) {
+  if (resultBasis[step.id] === basis) return;
+  delete results[step.id];
+  complete[step.id] = false;
+  resultBasis[step.id] = basis;
+}
+
 function showQuestion(step) {
   if (step.id === 'home') { showHome(step); return; }
   $('q').dataset.step = step.id;
   step.options = stepOptions(step);
+  if (!routineOnly(step)) dropStaleResults(step);
   const m = step.match(st);
   $('q').innerHTML = `
     ${OPTIONAL_IDS.has(step.id) ? '<div class="eyebrow">More options</div>' : ''}
@@ -929,27 +943,35 @@ async function load(step) {
   const my = ++seq;
   comparisonRequest?.abort();
   comparisonRequest = new AbortController();
-  delete results[step.id];
+  const base = compareBase(step), basis = basisOf(step, base);
+  // Cards planned with these same answers stay on screen while they are planned again (Retry, a re-visit); cards
+  // for other answers are dropped, so no card shows figures from a previous setup (#408).
+  dropStaleResults(step, basis);
+  results[step.id] ||= {};
   complete[step.id] = false;
+  comparisonFailed[step.id] = false;
   paint(step);
-  const base = compareBase(step);
   // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them.
   const cards = {};
-  const end = await AC.postStream(API + '/whatif', {base, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
+  const end = await AC.postStream(API + '/whatif', {base, basis, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
     {signal: comparisonRequest.signal,
      onBusy: () => { if (my === seq) setHint('AstraCore is busy, your plan is queued…'); },
      onEvent: event => {
        if (my !== seq) return;
        if (event.queue) setHint(queueText(event.queue));
        if (event.area_progress) setHint(`Comparing nearby areas: ${event.area_progress.completed} of ${event.area_progress.total} for this answer…`);
-       if (event.card) { cards[event.card.id] = event.card; results[step.id] = cards; paint(step); }
+       if (event.card && FLOW.cardMatches(event.card, basis) && resultBasis[step.id] === basis) {
+         cards[event.card.id] = event.card;
+         (results[step.id] ||= {})[event.card.id] = event.card;
+         paint(step);
+       }
      }});
   if (my !== seq || end.superseded) return;            // user moved on
   const rows = step.options.map(o => cards[o.id]).filter(Boolean);
   if (end.error || rows.length < step.options.length) {
     setHint(end.error || 'Could not compare these setups.');
-    $('advice').innerHTML = '<div class="flash warn"><span>Comparison unavailable. Your saved answers are safe.</span><button class="outline" id="retry-comparison">Retry comparison</button></div>';
-    $('retry-comparison').onclick = () => { $('advice').innerHTML = ''; load(step); };
+    comparisonFailed[step.id] = true;   // paint() shows Retry, and says which cards have no estimate yet
+    paint(step);
     return;
   }
   const coverage = rows.find(r => r.selling_coverage)?.selling_coverage;
@@ -1050,8 +1072,9 @@ function paint(step) {
     // One badge story: the picked card says "Suggested" when it is the suggestion, otherwise "Your pick".
     el.querySelector('.badges').innerHTML = id !== pick ? '' :
       (rec != null && id === rec ? '<span class="badge rec">Suggested</span>' : (step.isGoal ? '' : '<span class="badge mine">Your pick</span>'));
-    if (routineOnly(step) || !r) return;
-    if (r.error) { el.classList.add('err'); el.querySelector('.res').innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; return; }
+    if (routineOnly(step)) return;
+    if (!r) { pendingFigures(el, !!comparisonFailed[step.id]); return; }
+    if (r.error) { el.classList.add('err'); const box = el.querySelector('.res'); box.innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; pendingKind.delete(box); return; }
     const v = value(step, r), t = r.totals;
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
@@ -1089,7 +1112,11 @@ function paint(step) {
     const barWidth = Math.max(3, v / top * 100);
     el.querySelector('.bar i').style.width = `${Number.isFinite(barWidth) ? barWidth : 3}%`;
   });
-  $('advice').innerHTML = routineOnly(step) ? '' : advice(step, rec, pick);
+  // Retry stays until a comparison succeeds: a click on a card, the hour control or a streamed card repaints
+  // the advice, and must not take the button away. Picks and open details are kept through the retry.
+  $('advice').innerHTML = routineOnly(step) ? '' : (comparisonFailed[step.id] ? RETRY_HTML : '') + advice(step, rec, pick);
+  const retry = comparisonFailed[step.id] && $('retry-comparison');
+  if (retry) retry.onclick = () => load(step);
   $('compare').innerHTML = routineOnly(step) || !done ? '' : compareHTML(step, rec, pick);
   $('compare-details')?.addEventListener('toggle', e => { compareOpen = e.target.open; });
   hourControl?.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
@@ -1100,6 +1127,19 @@ function paint(step) {
 // parts whose HTML changed are replaced: the "More figures and production" toggle stays the same element, so a click
 // that lands during a repaint still opens it (#381).
 const paintedHTML = new WeakMap();
+const comparisonFailed = {};   // step id -> its last comparison ended without every card (#408)
+const RETRY_HTML = '<div class="flash warn"><span>Comparison unavailable. Your saved answers are safe.</span><button class="outline" id="retry-comparison">Retry comparison</button></div>';
+// A card with no figures for the answers on screen (yet): placeholders while it is planned, a plain note once the
+// comparison failed. Never the previous setup's figures (#408).
+const pendingKind = new WeakMap();
+function pendingFigures(el, failed) {
+  const box = el.querySelector('.res'), kind = failed ? 'failed' : 'waiting';
+  if (!box || pendingKind.get(box) === kind) return;
+  box.innerHTML = failed
+    ? '<p class="muted answer-pending">No estimate for your current answers yet. Retry the comparison below.</p>'
+    : '<div class="skel"></div><div class="skel skel-medium"></div>';
+  pendingKind.set(box, kind);
+}
 function setPart(node, html) {
   if (!node || paintedHTML.get(node) === html) return;
   node.innerHTML = html;
@@ -1114,6 +1154,7 @@ function paintAnswerFigures(el, detailsKey, o, parts) {
     setPart(el.querySelector('.answer-notes'), parts.notes);
     return;
   }
+  pendingKind.delete(res);
   const focusedSummary = el.querySelector('.answer-details > summary');
   const restoreDetailsFocus = focusedSummary && focusedSummary === document.activeElement;
   res.innerHTML = `

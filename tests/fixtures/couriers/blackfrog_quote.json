@@ -1,0 +1,5 @@
+{"origin_name":"Fictional Null","origin_id":30090002,"destination_name":"Jita","destination_id":30000142,
+ "collateral":1000000000,"volume":340000,"reward_base":600000000,"distance":30.5,"days_to_complete":7,
+ "days_expiration":7,"has_incursion":false,"is_sov_contract":true,"corporation":"Black Frog Logistics",
+ "corporation_id":384667640,"calculator_url":"https://red-frog.org/black_calculator?start=Fictional+Null&end=Jita&collateral=1000000000",
+ "service_list_url":"https://sites.google.com/site/blackfroglogistics/citadel-service"}

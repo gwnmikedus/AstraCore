@@ -341,6 +341,111 @@ async def courier_reach(dropoff: str, area: Optional[dict]) -> None:
         pass   # ESI not answering only means no courier yet: the next plan asks again
 
 
+async def courier_quotes(dropoff: str) -> None:
+    """Ask the public couriers that quote any route (Red Frog, Black Frog, PushX, #429) for their price from the
+    drop-off to Jita and Amarr, at most once a day per route. Never fails a page: without an answer the recorded
+    routes stand."""
+    if not dropoff:
+        return
+    try:
+        await carrier.refresh_quotes([dropoff])
+    except Exception:  # noqa: BLE001 - a courier's calculator must never break a plan
+        log.exception("courier quotes for %s", dropoff)
+
+
+def _hub_system(name: str) -> str:
+    """The solar system of a market hub station (Jita 4-4 -> Jita); other names unchanged."""
+    return carrier.MARKET_HUBS[name]["label"] if name in carrier.MARKET_HUBS else name
+
+
+async def _own_courier_lookups(entry: dict, previous: Optional[dict], spell: bool = False) -> List[str]:
+    """Fill in what an own courier needs from EVE (in place): the systems' exact spelling when the universe
+    list isn't loaded (`spell`), the gate jumps when it charges per jump and no jump count was typed, and the
+    corporation's id for contract recognition. Returns notes for the pilot; raises ValueError when a system
+    doesn't exist or the jumps can't be found (the pilot can type them)."""
+    from astracore.esi import public
+    notes: List[str] = []
+    same_corp = previous and (previous.get("corp_name") or "").casefold() == entry["corp_name"].casefold()
+    if entry["corp_name"] and same_corp and previous.get("corp_id"):
+        entry["corp_id"] = int(previous["corp_id"])
+    for k in ("pickup", "dest"):          # spelled when it was saved before
+        if previous and entry[k].casefold() == str(previous.get(k) or "").casefold():
+            entry[k] = previous[k]
+    unspelled = [k for k in ("pickup", "dest") if spell and entry[k] not in carrier.MARKET_HUBS
+                 and not (previous and entry[k] == previous.get(k))]
+    spelled = False
+    need_jumps = entry["per_jump"] > 0 and entry["jumps"] is None
+    need_corp = bool(entry["corp_name"]) and not entry["corp_id"]
+    if not unspelled and not need_jumps and not need_corp:
+        return notes
+    try:
+        async with ESIClient() as esi:
+            if unspelled:
+                found = await public.resolve_names(esi, [entry[k] for k in unspelled])
+                names = {s["name"].casefold(): s["name"] for s in found.get("systems", [])}
+                for k in unspelled:
+                    if entry[k].casefold() not in names:
+                        raise ValueError(f"No solar system called {entry[k]}. Check the spelling.")
+                    entry[k] = names[entry[k].casefold()]
+                spelled = True
+            if need_jumps:
+                ends = [_hub_system(entry["pickup"]), _hub_system(entry["dest"])]
+                ids = await courier_reach_mod._system_ids(esi, ends)
+                a, b = (ids.get(n.casefold()) for n in ends)
+                path = await public.route(esi, a, b) if a and b else None
+                if not path:
+                    raise ValueError(f"Couldn’t find a gate route from {ends[0]} to {ends[1]}. Enter the number of jumps.")
+                entry["jumps"] = len(path) - 1
+            if need_corp:
+                found = await public.resolve_names(esi, [entry["corp_name"]])
+                corp = next((c for c in found.get("corporations", [])
+                             if c.get("name", "").casefold() == entry["corp_name"].casefold()), None)
+                if corp:
+                    entry["corp_name"], entry["corp_id"] = corp["name"], int(corp["id"])
+                else:
+                    notes.append(f"EVE knows no corporation called {entry['corp_name']}: its contracts aren’t recognised.")
+    except esi_errors.ESIError:
+        if need_jumps and entry["jumps"] is None:
+            raise ValueError("EVE didn’t answer, so the jumps couldn’t be looked up. Enter the number of jumps.") from None
+        if need_corp and not entry["corp_id"]:
+            notes.append(f"EVE didn’t answer, so contracts to {entry['corp_name']} aren’t recognised yet. Save it again later.")
+        if unspelled and not spelled:
+            notes.append("EVE didn’t answer, so the system names are saved as you typed them.")
+    return notes
+
+
+async def save_own_courier(profile_id: int, data: dict) -> List[str]:
+    """Add or change one of the pilot's own couriers (#428). Returns notes for the pilot; raises ValueError
+    with a sentence when the entry can't be saved."""
+    from .static_data import universe
+    systems = universe.cached()
+    entry = carrier.clean_own(data, systems)
+    s = store.load_settings(profile_id)
+    previous = next((c for c in s.own_couriers if c.get("id") == entry["id"]), None)
+    if previous is None and len(s.own_couriers) >= carrier.OWN_MAX:
+        raise ValueError(f"You can keep up to {carrier.OWN_MAX} own couriers. Remove one first.")
+    notes = await _own_courier_lookups(entry, previous, spell=not systems)
+    s = store.load_settings(profile_id)     # what is saved now (the lookups can take a moment)
+    if any(c.get("id") == entry["id"] for c in s.own_couriers):
+        s.own_couriers = [entry if c.get("id") == entry["id"] else c for c in s.own_couriers]
+    else:
+        s.own_couriers = s.own_couriers + [entry]
+    store.save_settings(profile_id, s)
+    carrier.use_own(s.own_couriers)
+    return notes
+
+
+def remove_own_courier(profile_id: int, courier_id: str) -> bool:
+    s = store.load_settings(profile_id)
+    kept = [c for c in s.own_couriers if c.get("id") != courier_id]
+    if len(kept) == len(s.own_couriers):
+        return False
+    s.own_couriers = kept
+    store.save_settings(profile_id, s)
+    carrier.use_own(kept)
+    return True
+
+
 async def hub_distance(dropoff: str, area: Optional[dict]) -> None:
     """Look up the gate distance from the drop-off to Jita and Amarr once (hub_reach.ensure), so a self-haul
     trip is timed and charged by the real route (#389, #386). Never fails a page: without ESI the trip stays
@@ -357,6 +462,7 @@ async def hub_distance(dropoff: str, area: Optional[dict]) -> None:
 async def planning_context(profile_id: int, s: Optional[Settings] = None, persist_default: bool = True) -> dict:
     """Everything a plan needs. `s` = settings to plan with (default: the profile's saved ones)."""
     s = s or store.load_settings(profile_id)
+    carrier.use_own(s.own_couriers)    # the couriers these settings price with (#428)
     chars = planning_characters(profile_id)
     outage = esi_errors.Outage()     # what couldn't be refreshed: pages show a banner, not an error
     pi, tpl = await load_static()
@@ -381,6 +487,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     hub = optimizer.resolve_hub(area, s, systems, overrides) if area and systems else None
     dropoff = hub["name"] if hub else ""
     local = selling.in_home(dropoff, area)
+    await courier_quotes(dropoff)
     await courier_reach(dropoff, area)
     await hub_distance(dropoff, area)
     origin, origin_jumps = selling.courier_origin(dropoff, area)
@@ -1055,6 +1162,7 @@ async def refresh_profile(profile_id: int, only: Optional[int] = None,
     from astracore.esi import character as esi_char
     from astracore.esi import sso
     problems: Dict[str, str] = {}
+    store.load_settings(profile_id)     # contracts to the pilot's own couriers count too (#428)
     async with ESIClient() as esi:
         for c in characters(profile_id):
             if only and c["character_id"] != only or ids is not None and c["character_id"] not in ids:

@@ -1,0 +1,25 @@
+{# A pilot's own courier rates (#428): the form fields, shared by Add and Edit on the assumptions page. #}
+{% macro courier_fields(c, key) -%}
+{% set v = c or {} %}
+<div class="grid own-courier-grid">
+  <label>Name<input name="name" value="{{ v.name or '' }}" maxlength="60" required autocomplete="off" placeholder="e.g. Corp freight"></label>
+  <label>Pickup system<input name="pickup" value="{{ v.pickup or '' }}" maxlength="100" required autocomplete="off" spellcheck="false" list="own-courier-systems"></label>
+  <label>Destination<input name="dest" value="{{ v.dest or '' }}" maxlength="100" required autocomplete="off" spellcheck="false" list="own-courier-markets"
+    aria-describedby="own-dest-help-{{ key }}"><small id="own-dest-help-{{ key }}">Jita or Amarr; plans sell there.</small></label>
+  <label>Minimum fee (ISK)<input type="text" inputmode="decimal" name="min_fee" value="{{ v.min_fee|int if v.min_fee else '' }}" autocomplete="off" placeholder="0"></label>
+  <label>ISK per m³<input type="text" inputmode="decimal" name="per_m3" value="{{ v.per_m3|round(2) if v.per_m3 else '' }}" autocomplete="off" placeholder="0"></label>
+  <label>Collateral fee %<input type="text" inputmode="decimal" name="collateral_pct" value="{{ v.collateral_pct if v.collateral_pct else '' }}" autocomplete="off" placeholder="0"></label>
+  <label>Maximum m³ per contract<input type="text" inputmode="decimal" name="max_m3" value="{{ v.max_m3|int if v.max_m3 else '' }}" required autocomplete="off" placeholder="e.g. 60000"></label>
+  <label>Price per jump (ISK, optional)<input type="text" inputmode="decimal" name="per_jump" value="{{ v.per_jump|int if v.per_jump else '' }}" autocomplete="off" placeholder="0"
+    aria-describedby="own-jump-help-{{ key }}"><small id="own-jump-help-{{ key }}">Added once per contract for every gate jump.</small></label>
+  <label>Jumps (optional)<input type="text" inputmode="numeric" name="jumps" value="{{ v.jumps if v.jumps is not none and v.per_jump else '' }}" autocomplete="off"
+    aria-describedby="own-jumps-help-{{ key }}"><small id="own-jumps-help-{{ key }}">Empty: looked up from the shortest gate route.</small></label>
+  <label>Corporation (optional)<input name="corp_name" value="{{ v.corp_name or '' }}" maxlength="60" autocomplete="off"
+    aria-describedby="own-corp-help-{{ key }}"><small id="own-corp-help-{{ key }}">Who contracts go to. Contracts to it are recognised on Operate. Empty: the courier’s name.</small></label>
+</div>
+<label><input type="checkbox" role="switch" name="both_ways" {% if c is none or v.both_ways %}checked{% endif %}> Also hauls from the destination back to the pickup, at the same rates (for bought inputs)</label>
+{%- endmacro %}
+
+{% macro courier_summary(c) -%}
+{{ c.pickup }} {{ '⇄' if c.both_ways else '→' }} {{ c.dest }}: {% if c.min_fee %}minimum {{ c.min_fee|isk }}, {% endif %}{{ c.per_m3|num }} ISK/m³{% if c.per_jump %} + {{ c.per_jump|isk }} per jump × {{ c.jumps }}{% endif %}{% if c.collateral_pct %} + {{ c.collateral_pct|pct }} of collateral{% endif %}, up to {{ c.max_m3|num }} m³
+{%- endmacro %}

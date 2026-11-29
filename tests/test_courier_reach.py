@@ -97,10 +97,22 @@ def test_esi_failure_stores_nothing_so_the_next_plan_asks_again():
     assert reach(FakeESI({"R-ARKN": 8, "O4T-Z5": 9})) == ("R-ARKN", 8)
 
 
-def test_a_changed_courier_list_forgets_the_old_answer(monkeypatch):
+def test_answers_are_kept_per_pickup_so_a_changed_courier_list_asks_only_for_new_pickups(monkeypatch):
     reach(FakeESI({"R-ARKN": 8, "O4T-Z5": 9}))
-    monkeypatch.setattr(config, "COURIERS", ["humpback", "voc"])
+    monkeypatch.setattr(config, "COURIERS", ["voc"])          # another set of pickups: none looked up yet
     assert courier_reach.cached(HOME) == (None, 0)
+    voc = FakeESI({"7G-QIG": 4, "E3OI-U": 30, "Q-02UL": 30, "RF-K9W": 30})
+    IDS.update({"7G-QIG": 30004001, "E3OI-U": 30004002, "Q-02UL": 30004003, "RF-K9W": 30004004})
+    try:
+        assert reach(voc) == ("7G-QIG", 4)
+        monkeypatch.setattr(config, "COURIERS", ["humpback", "voc"])
+        again = FakeESI({})
+        assert reach(again) == ("7G-QIG", 4) and again.calls == []   # both sets were looked up before
+        monkeypatch.setattr(config, "COURIERS", ["humpback"])
+        assert courier_reach.cached(HOME) == ("R-ARKN", 8)           # a profile without VOC still has its answer
+    finally:
+        for name in ("7G-QIG", "E3OI-U", "Q-02UL", "RF-K9W"):
+            IDS.pop(name, None)
 
 
 def test_a_closer_pickup_inside_the_area_still_wins():

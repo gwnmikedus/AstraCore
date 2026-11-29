@@ -85,6 +85,33 @@ terms again).
 | Attribution | Couriers page, Credits, Community and the footer; a quote is not a booking or a guarantee |
 | Open points | **Ask Dracarys / Humpback for consent** to read the route table automatically (#263) |
 
+## Red Frog Freight and Black Frog Logistics: review
+
+Both are priced from one public calculator and API at red-frog.org (the old Black Frog domains no longer resolve). The maintainer confirmed that public information may be used with every source credited; the maintainer is informing the owners (AstraCore is in beta).
+
+| | |
+|---|---|
+| Owner / contact | Red Frog Freight (corp 1495741119) and Black Frog Logistics (corp 384667640), Red-Frog alliance; red-frog.org, in-game Which Frog |
+| URLs | `https://red-frog.org/api/public/v1/calculator/red/?origin=&destination=` and `…/black/?origin=&destination=&collateral=1000000000` (public API, spec `https://red-frog.org/openapi/redfrog.public.1.1.0.yaml`); `https://red-frog.org/red_calculator`, `https://red-frog.org/black_calculator`, `https://sites.google.com/site/blackfroglogistics/instructions` (links) |
+| Basis | Published service information. The API specification is licensed BSD-2-Clause and asks callers for a User-Agent (AstraCore sends its own). Names and service details remain theirs (THIRD_PARTY_NOTICES.md) |
+| What we use | Red Frog: the reward per contract and jumps for a route (flat, up to 845,000 m³ and 1.5 bn collateral). Black Frog: the route's reward at 1 bn collateral; the surcharge above it (+25M per bn to 5 bn, then +20M per bn, in the calculator's collateral steps, up to 50 bn and 340,000 m³) was read from the calculator's answers on 29 November 2026, it isn't published as a formula. Rush, incursion and sov notes aren't priced |
+| Refresh | Per drop-off: drop-off → Jita and Amarr, asked at most once a day per route (`carrier.refresh_quotes`) and kept for both directions (checked: the calculator prices a route the same both ways). Fallback routes recorded by hand on 29 November 2026 |
+| Privacy | Only system names are sent. Quoted routes reveal pilots' drop-offs, so the Couriers page shows only the recorded routes |
+| Attribution | Couriers page (sources listed per service), Credits, Community, THIRD_PARTY_NOTICES.md; a quote is not a booking or a guarantee |
+| Open points | Confirmation from Which Frog that automated quotes are welcome |
+
+## PushX: review
+
+| | |
+|---|---|
+| Owner / contact | Push Industries (corp 98079862), pushx.net |
+| URLs | `https://api.pushx.net/api/quote/json/?startSystemName=&endSystemName=&volume=10000&collateral=1000000000&apiClient=AstraCore` (quote API, documented at `https://api.pushx.net/`, invited "for spreadsheets, programs, etc."); `https://www.pushx.net/rates.php` (published rates, link) |
+| Basis | Published rates and the public quote API. No licence stated; AstraCore identifies itself with `apiClient`. Names and service details remain theirs |
+| What we use | From a quote: the route's warps (high-sec) or cynos (jump freight). The price itself follows the published rates page (29 November 2026): high-sec 1.5M per warp up to 62,500 m³ and 2.25M (2.5M from 31 warps) per warp up to 950,000 m³, each with its collateral multipliers; jump freight 200M + 100M per cyno with its collateral fee above 5 bn; at least 4.5M. Low-sec small ships, Thera, Pochven, Zarzakh, rush and discounts aren't priced |
+| Refresh | As for the Frogs: once a day per drop-off route, kept for both directions; the API allows 100 calls refilling one per 6 s. Fallback routes recorded by hand on 29 November 2026 |
+| Attribution | Couriers page (sources listed), Credits, Community, THIRD_PARTY_NOTICES.md |
+| Open points | Confirmation from PushX that automated quotes are welcome |
+
 ## VOC Hauling: inactive
 
 VOC stopped in November 2026. It stays in the courier list (`carrier.VOC`, inactive) so older contracts keep counting and it can be switched back on with `ASTRACORE_COURIERS=humpback,voc`. Its buyback is a built-in buyback (`buyback.VOC`, inactive), switched on with `ASTRACORE_BUYBACKS=voc`.
@@ -99,6 +126,10 @@ VOC stopped in November 2026. It stays in the courier list (`carrier.VOC`, inact
 | Refresh | Tariff page is re-read periodically (`voc.refresh_routes`); quotes show the tariff's date |
 | Attribution | Named wherever a VOC route, quote or buyback is shown; a quote is not a booking or a guarantee |
 | Open points | Confirm VOC is happy with the tariff being read automatically; make other couriers possible (#73) |
+
+## A pilot's own couriers: not a third party
+
+Pilots can add their own courier rates (#428: name, pickup, destination, fees, limits, optional price per jump and corporation). They are the pilot's own data: kept in their profile's PI settings, priced only in their plans (`carrier.use_own` binds them per request), never shown to other pilots or on the Couriers page. AstraCore reads nothing from the courier itself; it only asks ESI for the corporation's id (`/universe/ids/`, for contract recognition) and, when the pilot leaves the jump count empty, the shortest gate route (`/route/`).
 
 ## Buybacks (#430)
 

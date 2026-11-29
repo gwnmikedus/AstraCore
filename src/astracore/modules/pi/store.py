@@ -12,6 +12,7 @@ from astracore import db
 from .planner import notices
 from .planner.compare import plan_facts
 from .settings import ADMIN_FIELDS, GOAL_EFFORT, Settings
+from .static_data import carrier
 
 MODULE_ID = "pi"
 MAX_PLANS = 30
@@ -24,11 +25,13 @@ def admin_defaults() -> Dict:
 
 
 def load_settings(profile_id: int) -> Settings:
-    """Profile preferences, with the instance-wide admin values on top."""
+    """Profile preferences, with the instance-wide admin values on top. Also prices couriers for the rest of
+    this request with the profile's own courier rates (carrier.use_own)."""
     raw = db.module_settings(profile_id, MODULE_ID)
     s = Settings.from_json(json.dumps(raw) if raw else None)
     for k, v in admin_defaults().items():
         setattr(s, k, v)
+    carrier.use_own(s.own_couriers)
     return s
 
 

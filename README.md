@@ -185,8 +185,13 @@ Command Center Upgrades (nullsec miners CCU 4, lowsec miners 5, factories 2–3)
   Plans use every active provider and, per route, the cheapest. Contracts of every known provider count on Operate.
 - **Humpback Whale Logistic** (Dracarys.) is active: routes read at most daily from the Dracarys courier calculator,
   Jita daily, Amarr weekly, 5M minimum. Courier fee = max(min fee, m³ × rate + collateral × col%). No buyback.
+- **Red Frog Freight**, **Black Frog Logistics** and **PushX** (#429) are public services that pick up wherever they
+  serve: AstraCore asks their public calculators for the price from the drop-off to Jita and Amarr at most once a day
+  per route (`carrier.refresh_quotes`) and keeps dated, hand-recorded routes for when they don't answer. They are
+  priced by jumps, volume and collateral tiers (`tiers`, `max_collateral`); a shipment above a contract limit is split.
 - **VOC Hauling** stopped in November 2026 and is inactive. Switch providers without a code change with
   `ASTRACORE_COURIERS=humpback,voc` (comma-separated ids; empty = each provider's default).
+- Pilots can add their own courier rates for their profile (#428, Selling → Fine-tune or Plan assumptions).
 - **Buybacks** are their own list (`modules/pi/static_data/buyback.py`, #430): built-in public buybacks (VOC's, inactive;
   `ASTRACORE_BUYBACKS=voc`) and the alliance or corp buyback a pilot enters for their profile at the Selling step or in
   Plan assumptions (name, station or system, % of Jita buy for P1 and P2–P4, refused tiers, contract-to, link). Its terms
@@ -277,6 +282,6 @@ Bug reports, testing and ideas are acknowledged
 alongside the source contributors, with a link to the public discussion.
 
 Astracore © 2026 is its own fan-made product; `/credits` thanks everything it builds on: ESI, EVE SSO and the Image Server
-(Fenris Creations), DalShooth's templates, Fuzzwork's SDE, Humpback Whale Logistic and VOC Hauling, Lucide, Barlow, IBM Plex Mono, FastAPI, PuLP/CBC and more.
+(Fenris Creations), DalShooth's templates, Fuzzwork's SDE, Humpback Whale Logistic, Red Frog Freight, Black Frog Logistics, PushX and VOC Hauling, Lucide, Barlow, IBM Plex Mono, FastAPI, PuLP/CBC and more.
 EVE Online material is used under the EVE Developer License: © 2014 CCP hf. All rights reserved. "EVE", "EVE Online",
 "CCP", and all related logos and images are trademarks or registered trademarks of CCP hf.

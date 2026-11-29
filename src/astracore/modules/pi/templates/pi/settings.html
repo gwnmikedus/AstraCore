@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_artwork.html" import artwork %}
 {% from "pi/_fields.html" import num, check, text %}
+{% from "pi/_own_couriers.html" import courier_fields, courier_summary %}
 {% block content %}
 <header class="ac-page-header context-header">
 {% with here='assumptions' %}{% include "pi/_plan_subview.html" %}{% endwith %}
@@ -9,8 +10,6 @@
 {{ artwork('pi-orbit', '(max-width: 760px) 120px, 320px', 'context-art') }}
 </header>
 {% set yield_live = s.auto_calibrate and calibrated %}
-<form method="post" action="/pi/plan/assumptions">
-<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <article>
   <header><strong>Selling &amp; taxes</strong></header>
   <p class="muted">Courier fees are shared site assumptions. See <a href="/couriers">Couriers</a> for the credited tariff reference.</p>
@@ -30,6 +29,51 @@
   {% endif %}
 </article>
 
+<article id="own-couriers">
+  <header><strong>Your own couriers</strong></header>
+  <p>Add the rates of a courier AstraCore doesn’t list, such as your corp’s or alliance’s freight service or a friend’s jump freighter.
+    Plans use them next to the <a href="/couriers">listed couriers</a>, for your profile only; per route the cheapest one wins, and the plan names it.
+    You can also add them at the Selling step, under Fine-tune.</p>
+  {% if s.own_couriers %}
+  <ul class="own-couriers">
+    {% for c in s.own_couriers %}
+    <li><strong>{{ c.name }}</strong>{% if c.corp_name %} <span class="muted">· contracts to {{ c.corp_name }}{% if not c.corp_id %} (not recognised yet){% endif %}</span>{% endif %}
+      <div class="muted">{{ courier_summary(c) }}</div>
+      <details class="own-courier-edit"><summary>Edit {{ c.name }}</summary>
+        <form method="post" action="/pi/plan/assumptions/couriers">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="id" value="{{ c.id }}">
+          {{ courier_fields(c, c.id) }}
+          <button>Save <span class="eve-name">{{ c.name }}</span></button>
+        </form>
+      </details>
+      <form method="post" action="/pi/plan/assumptions/couriers/{{ c.id }}/delete" class="own-courier-remove"
+            data-confirm="Remove {{ c.name }} from your couriers?">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button class="outline secondary">Remove <span class="eve-name">{{ c.name }}</span></button>
+      </form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="muted">No own couriers yet.</p>
+  {% endif %}
+  {% if s.own_couriers|length < own_max %}
+  <details class="own-courier-edit" {{ 'open' if not s.own_couriers and add_open }}><summary>Add a courier</summary>
+    <form method="post" action="/pi/plan/assumptions/couriers">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      {{ courier_fields(none, 'new') }}
+      <button>Add courier</button>
+    </form>
+  </details>
+  {% endif %}
+  <datalist id="own-courier-markets"><option value="Jita"><option value="Amarr"></datalist>
+  <datalist id="own-courier-systems">{% for n in own_courier_systems %}<option value="{{ n }}">{% endfor %}</datalist>
+  <p class="muted"><small>Fee: the higher of the minimum fee or m³ × ISK per m³ + jumps × price per jump + collateral × collateral fee,
+    split into several contracts above the maximum m³. Rates you enter are yours: check them with the courier before you contract.</small></p>
+</article>
+
+<form method="post" action="/pi/plan/assumptions">
+<input type="hidden" name="csrf_token" value="{{ csrf_token }}">
 <article id="buyback">
   <header><strong>Your buyback</strong></header>
   <p>Many alliances and corps buy their members’ PI at a share of the Jita buy price. Enter yours and the Selling step offers it;

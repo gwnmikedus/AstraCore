@@ -297,11 +297,84 @@ function extraOptions(x) {
   if (x.custom && m != null && !options.some(o => o.id === m)) options.push({...x.custom(st), isCustom: true});
   return options;
 }
+// Your own couriers (#428): saved for the profile at once (also editable on Plan assumptions), then the cards are
+// planned again with them. The server never takes them from a settings body, only from this form.
+let ownCourierOpen = false;
+const ownCouriers = () => st.own_couriers || [];
+function ownCourierLine(c) {
+  const parts = [c.min_fee ? `minimum ${AC.isk(c.min_fee)}` : '', `${AC.num(c.per_m3)} ISK/m³`,
+    c.per_jump ? `${AC.isk(c.per_jump)} per jump × ${c.jumps}` : '', c.collateral_pct ? `${AC.pct(c.collateral_pct)} of collateral` : ''].filter(Boolean);
+  return `${c.pickup} ${c.both_ways ? '⇄' : '→'} ${c.dest}: ${parts.join(' + ')}, up to ${AC.num(c.max_m3)} m³`;
+}
+function ownCouriersHTML() {
+  const list = ownCouriers();
+  const field = (name, label, attrs = '') => `<label>${label}<input name="${name}" autocomplete="off" ${attrs}></label>`;
+  return `<fieldset class="fine-tune-part own-couriers-part" data-own-couriers>
+    <legend>Your own couriers</legend>
+    <p>Add a courier AstraCore doesn’t list, such as your corp’s freight service or a friend’s jump freighter. It is saved for your profile and the cards are planned again with it; per route the cheapest courier wins.</p>
+    ${list.length ? `<ul class="own-couriers">${list.map(c => `<li><strong>${esc(c.name)}</strong>${c.corp_name ? ` <span class="muted">· contracts to ${esc(c.corp_name)}</span>` : ''}
+      <div class="muted">${esc(ownCourierLine(c))}</div>
+      <button type="button" class="outline secondary" data-remove-courier="${esc(c.id)}">Remove <span class="eve-name">${esc(c.name)}</span></button></li>`).join('')}</ul>` : ''}
+    <details class="own-courier-edit" id="own-courier-add" ${ownCourierOpen ? 'open' : ''}><summary>Add a courier</summary>
+      <form id="own-courier-form">
+        <div class="grid own-courier-grid">
+          ${field('name', 'Name', 'maxlength="60" required placeholder="e.g. Corp freight"')}
+          ${field('pickup', 'Pickup system', `maxlength="100" required spellcheck="false" value="${esc(st.home_system || '')}"`)}
+          <label>Destination<select name="dest"><option>Jita</option><option>Amarr</option></select></label>
+          ${field('min_fee', 'Minimum fee (ISK)', 'inputmode="decimal" placeholder="0"')}
+          ${field('per_m3', 'ISK per m³', 'inputmode="decimal" placeholder="0"')}
+          ${field('collateral_pct', 'Collateral fee %', 'inputmode="decimal" placeholder="0"')}
+          ${field('max_m3', 'Maximum m³ per contract', 'inputmode="decimal" required placeholder="e.g. 60000"')}
+          ${field('per_jump', 'Price per jump (optional)', 'inputmode="decimal" placeholder="0"')}
+          ${field('jumps', 'Jumps (optional, else looked up)', 'inputmode="numeric"')}
+          ${field('corp_name', 'Corporation (optional, for contracts)', 'maxlength="60"')}
+        </div>
+        <label><input type="checkbox" role="switch" name="both_ways" checked> Also hauls back to the pickup at the same rates (for bought inputs)</label>
+        <p class="bad" id="own-courier-error" role="status"></p>
+        <button type="submit">Add courier</button>
+      </form>
+    </details>
+    <p class="muted"><small>Fee: the higher of the minimum fee or m³ × ISK per m³ + jumps × price per jump + collateral × collateral fee. <a href="${esc(SETTINGS_URL)}#own-couriers">Edit your couriers on Plan assumptions</a>.</small></p>
+  </fieldset>`;
+}
+async function saveOwnCourier(step, body) {
+  const result = await AC.post(API + '/couriers', body);
+  if (result.superseded) return;
+  if (result.error) {
+    if ($('own-courier-error')) $('own-courier-error').textContent = result.error;
+    else setHint(result.error);
+    return;
+  }
+  st.own_couriers = saved.own_couriers = result.own_couriers || [];
+  ownCourierOpen = false;
+  fineTuneOpen.add(step.id);
+  $('fine-tune').outerHTML = fineTuneHTML(step);
+  wireFineTune(step);
+  setHint([body.remove ? 'Courier removed.' : 'Courier saved.', ...(result.notes || [])].join(' '));
+  load(step);   // the cards are planned again with the courier
+}
+function wireOwnCouriers(step, box) {
+  const add = box.querySelector('#own-courier-add');
+  if (add) add.addEventListener('toggle', () => { ownCourierOpen = add.open; });
+  box.querySelectorAll('[data-remove-courier]').forEach(button => button.onclick = () => {
+    if (!saving) saveOwnCourier(step, {remove: button.dataset.removeCourier});
+  });
+  const form = box.querySelector('#own-courier-form');
+  if (form) form.onsubmit = event => {
+    event.preventDefault();
+    if (saving) return;
+    const courier = Object.fromEntries(new FormData(form));
+    courier.both_ways = !!form.querySelector('[name="both_ways"]').checked;
+    saveOwnCourier(step, {courier});
+  };
+}
+
 function fineTuneHTML(step) {
   const extras = extrasOf(step);
   if (!extras.length) return '';
+  const own = step.id === 'sell' ? ` · Own couriers: ${ownCouriers().length ? ownCouriers().map(c => esc(c.name)).join(', ') : 'none'}` : '';
   return `<details class="question-explainer fine-tune" id="fine-tune" ${fineTuneOpen.has(step.id) ? 'open' : ''}>
-    <summary>Fine-tune <span class="muted">· ${extras.map(x => `${esc(x.title)}: ${esc(labelOf(x))}`).join(' · ')}</span></summary>
+    <summary>Fine-tune <span class="muted">· ${extras.map(x => `${esc(x.title)}: ${esc(labelOf(x))}`).join(' · ')}${own}</span></summary>
     ${extras.map(x => {
       const now = x.match(st), options = extraOptions(x), current = options.find(o => o.id === now);
       return `<fieldset class="fine-tune-part" data-extra="${esc(x.id)}">
@@ -315,12 +388,14 @@ function fineTuneHTML(step) {
         ${stepHelp(x)}
       </fieldset>`;
     }).join('')}
+    ${step.id === 'sell' ? ownCouriersHTML() : ''}
   </details>`;
 }
 function wireFineTune(step) {
   const box = $('fine-tune');
   if (!box || !box.addEventListener) return;
   box.addEventListener('toggle', () => { if (box.open) fineTuneOpen.add(step.id); else fineTuneOpen.delete(step.id); });
+  if (step.id === 'sell') wireOwnCouriers(step, box);
   box.querySelectorAll('[data-extra-option]').forEach(button => button.onclick = () => {
     if (saving) return;
     const x = EXTRAS[button.closest('[data-extra]').dataset.extra], id = JSON.parse(button.dataset.extraOption);
@@ -1566,8 +1641,21 @@ async function save(step, target) {
     Object.assign(saved, o ? o.patch : {}, ...tuned.map(t => t.patch), {hour_isk: body.hour_isk});
     if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
     if (step.id === 'sell') delete st.area_self_haul_preview;
+    dropOverriddenPicks(step, o ? o.patch : {});
   }
   return result;
+}
+// An answer can set another step's fields too ("own production only" at Selling sets Buying, #431). Another step's
+// pick made earlier on this page that no longer matches is dropped, so that step reopens on the saved answer
+// instead of putting its old pick back on Continue, and its answers are listed again (the tracker names it right).
+function dropOverriddenPicks(step, patch) {
+  const fields = Object.keys(patch);
+  for (const q of [...STEPS, ...Object.values(EXTRAS)]) {
+    if (q === step || picks[q.id] === undefined || !q.match || !(q.options || []).some(o => fields.some(f => f in (o.patch || {})))) continue;
+    if (q.match(st) === picks[q.id]) continue;
+    delete picks[q.id];
+    if (STEPS.includes(q)) q.options = stepOptions(q);
+  }
 }
 
 // ---- the result -----------------------------------------------------------------------------

@@ -111,8 +111,11 @@
 /* Answer-card figures stay inside the card at every width and at 200% zoom (#411). A label may wrap; a figure with
    several parts (cargo · contracts, hub · trip time) wraps between its parts only, never inside a number and its unit.
    One that still can't fit stacks under its label, and the card's own text breaks long words instead of overflowing. */
-.page-guide .metrics { grid-template-columns: minmax(0, 1fr) minmax(min-content, max-content); }
+/* The label keeps at least ~8.5em (or half a narrow card), so a long figure wraps between its parts instead of
+   squeezing the label to one letter per line; labels break only between words, or inside one too long to fit. */
+.page-guide .metrics { grid-template-columns: minmax(min(8.5em, 50%), max-content) minmax(min-content, 1fr); }
 .page-guide .metrics > span { min-width: 0; }
+.page-guide .metrics > span:nth-child(odd) { overflow-wrap: break-word; }
 .page-guide .metrics > span:nth-child(even):has(.nw) { white-space: normal; text-align: right; }
 .page-guide .metrics .nw { white-space: nowrap; }
 .page-guide .opt .res, .page-guide .opt .answer-notes { overflow-wrap: anywhere; }

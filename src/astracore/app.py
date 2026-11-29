@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import config, db
-from .core import auth, community, crypto, logbook, pages, releases, sessions
+from .core import analytics, auth, community, crypto, logbook, pages, releases, sessions
 from .core.assets import REVALIDATE, CacheHeaders, VersionedStatic
 from .core.compress import Compress
 from .core.ratelimit import RequestLimitMiddleware
@@ -54,11 +54,13 @@ class SecurityHeaders:
             return await self.app(scope, receive, send)
         nonce = secrets.token_urlsafe(16)
         scope.setdefault("state", {})["nonce"] = nonce
+        frame = analytics.dashboard_origin() if scope["path"] == "/admin" else None
         csp = ("default-src 'self'; "
                f"script-src 'self' 'nonce-{nonce}'; "
                f"style-src 'self' 'nonce-{nonce}'; style-src-attr 'none'; "
                "img-src 'self' data: https://images.evetech.net https://avatars.githubusercontent.com; "
                "connect-src 'self'; "
+               + (f"frame-src {frame}; " if frame else "") +
                "form-action 'self' https://login.eveonline.com; "
                "frame-ancestors 'none'; base-uri 'self'; object-src 'none'")
         if not config.PRODUCTION and scope["path"].startswith(("/docs", "/openapi")):
@@ -179,6 +181,7 @@ def create_app() -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(pages.router)
+    app.include_router(analytics.router)
     app.include_router(community.router)
     app.include_router(logbook.router)
     app.include_router(pi_router)

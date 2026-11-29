@@ -81,6 +81,8 @@ Never commit them (`.env*` is gitignored) and keep them `chmod 600`. Keys (see `
 | `ASTRACORE_COURIERS` | courier providers to plan with, e.g. `humpback,voc` (empty = provider defaults; see Selling) |
 | `ASTRACORE_HOME_REGIONS` | regions whose market counts as the home (local) market, e.g. `Paragon Soul,Esoteria` (the default); `Name:region_id` for others |
 | `ASTRACORE_ALLOWED_CHARACTERS` / `_CORPS` / `_ALLIANCES` | invite list (production); more can be added on `/admin` without a restart |
+| `ASTRACORE_PLAUSIBLE_SCRIPT` | production only: the site's Plausible script address (`https://plausible.io/js/pa-….js`, from Plausible's Site installation). Turns on cookieless visit counts, served through `/stats/` on this site; admin pilots aren't counted. Empty = off. |
+| `ASTRACORE_PLAUSIBLE_DASHBOARD` | the Plausible shared link (no password, so it can be embedded); `/admin` → Usage shows it |
 | `ASTRACORE_SOLVE_CONCURRENCY` | plans solved at the same time (default: half the CPU cores, at least 2 and at most 4) |
 | `CLOUDFLARE_TUNNEL_TOKEN` | production only; from the Cloudflare dashboard. Never printed or logged. |
 

@@ -14,7 +14,7 @@ from fastapi.templating import Jinja2Templates
 
 from astracore import config
 
-from . import fmt, registry
+from . import analytics, fmt, registry
 from . import eveimg
 from .assets import asset
 from .icons import icon
@@ -76,6 +76,7 @@ def render(request: Request, name: str, *, module_id: Optional[str] = None, stat
         local_mode=not config.PRODUCTION, csrf_token=(sess or {}).get("csrf"),
         primary_nav=PRIMARY_NAV, navigation_section=section,
         nonce=getattr(request.state, "nonce", ""),
+        plausible=analytics.counts(user),
         flash=ctx.get("flash") or _flash(request),
         flash_kind=ctx.get("flash_kind") or (request.query_params.get("kind") if _flash(request) else None),
     )

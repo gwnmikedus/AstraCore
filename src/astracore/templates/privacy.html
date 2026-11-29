@@ -33,9 +33,18 @@
   <p>Queued reports remain private to you and the administrator until GitHub confirms publication. You can withdraw a report while
     it is still queued. A report whose delivery is unconfirmed may already exist on GitHub; contact the maintainer before removal.
     <strong>Published feedback stays on GitHub after you reset your profile:</strong> withdrawing only works before publication.</p>
+  {% if visit_counts %}<h3>Visit counts</h3>
+  <p>To see how many pilots use AstraCore (for example as evidence for the EVE Partnership Program), page views are counted with
+    {{ external_link('https://plausible.io/data-policy', 'Plausible Analytics') }}, an EU-hosted, cookieless service. Your browser
+    sends the page address, the referring site, and your browser and screen type to this site, which passes them on with your IP
+    address. Plausible derives a country from the IP address and turns IP address and browser into a visitor code that is changed and deleted every day, and stores no IP
+    address, no cookie and nothing that identifies you, your profile or your characters. Only the maintainer sees the totals.
+    A content or tracker blocker stops the count; the site works the same.</p>
+  {% endif %}
   <h3>What we don't do</h3>
   <ul>
-    <li>No tracking, no analytics, no advertising, no third-party scripts.</li>
+    <li>No advertising, no tracking across sites, {% if visit_counts %}no third-party scripts (the counter is served from this
+      site).{% else %}no analytics and no third-party scripts.{% endif %}</li>
     <li>No selling of data. Public feedback is shared only after your explicit confirmation.</li>
     <li>One cookie to keep you signed in: <code>__Host-ac_session</code> on the hosted site, <code>ac_session</code> on a local copy. Your theme choice, your preference for showing technical release details and the easter eggs you found while signed out are kept in your browser.</li>
   </ul>

@@ -2,6 +2,8 @@
 
 Design-only follow-up to [#112](https://github.com/gwnmikedus/AstraCore/issues/112). **No collection, migration, metric export, privacy change or contact with the EVE team is enabled by this document.** The current [Privacy template](../src/astracore/templates/privacy.html) promises no tracking or analytics. Calling future measurement “first-party” does not make it compatible with that wording: the maintainer must decide, accurately revise the notice and communicate the change before any collection begins.
 
+> **Update 29 November 2026 ([#440](https://github.com/gwnmikedus/AstraCore/issues/440)):** the maintainer chose Plausible visit counts, served through this site's `/stats/` paths, with the dashboard on `/admin` and the Privacy page describing it while it is on. Plausible's visitor code rotates daily, so its monthly visitors are reach, not deduplicated monthly users. The first-party monthly-active-profiles design below is still the candidate for that number.
+
 ## Partner requirement, checked 13 October 2026
 
 The rendered official [EVE Partnership Program page](https://www.eveonline.com/partners) lists a developer minimum of 1,000 monthly users verified by metrics, plus evidence of sustained project maintenance. Acceptance remains discretionary. Its metrics FAQ asks for audience/activity evidence from previous months and offers help selecting an evidence format.

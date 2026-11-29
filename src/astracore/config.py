@@ -132,6 +132,10 @@ def solve_concurrency(setting: str, cpus: Optional[int]) -> int:
     return max(1, int(setting)) if setting.strip() else default_solve_concurrency(cpus)
 
 
+# Plausible visitor counts (#440): off unless the site's script URL is set, and never in local mode.
+# The script and its events go through this site's /stats/ paths (see core/analytics.py).
+PLAUSIBLE_SCRIPT = env("ASTRACORE_PLAUSIBLE_SCRIPT").strip()        # e.g. https://plausible.io/js/pa-XXXX.js
+PLAUSIBLE_DASHBOARD = env("ASTRACORE_PLAUSIBLE_DASHBOARD").strip()  # the site's shared link, shown on /admin
 SOLVE_CONCURRENCY = solve_concurrency(env("ASTRACORE_SOLVE_CONCURRENCY"), os.cpu_count())
 SECURE_COOKIES = PUBLIC_URL.startswith("https://")
 

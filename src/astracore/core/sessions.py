@@ -242,6 +242,9 @@ async def csrf_protect(request: Request) -> None:
     if request.method == "POST" and request.url.path == "/api/community/github/webhook":
         # This machine-to-machine endpoint validates GitHub's signed raw body instead.
         return
+    if request.method == "POST" and request.url.path == "/stats/event":
+        # Plausible page views (core/analytics.py) change nothing here; they are only passed on.
+        return
     sess = request.state.session
     sent = request.headers.get("x-csrf-token")
     if not sent:

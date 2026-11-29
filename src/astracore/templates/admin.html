@@ -8,6 +8,19 @@
   {{ stats.sessions }} signed-in browsers · solves running {{ stats.solving }}, waiting {{ stats.waiting }}</p>
 </header>
 
+<article id="usage">
+  <header><strong>Usage</strong> <span class="muted">· Plausible visitor counts</span></header>
+  {% if usage.counting %}<p><span class="pill">Counting visits</span> Every page view except admin pilots' is counted, without
+    cookies. A pilot who comes back on another day counts again: monthly visitors are reach, not unique pilots.</p>
+  {% elif usage.configured %}<p><span class="pill">Not counting</span> {{ 'Visits are only counted on the production site.' if mode != 'production' else 'ASTRACORE_PLAUSIBLE_SCRIPT must be the https address of the site’s Plausible script (…/js/pa-….js).' }}</p>
+  {% else %}<p><span class="pill">Off</span> Set <code>ASTRACORE_PLAUSIBLE_SCRIPT</code> to the site’s Plausible script address in the
+    production env file and restart to start counting visits.</p>{% endif %}
+  {% if usage.dashboard %}<iframe class="usage-dashboard" src="{{ usage.dashboard }}" title="Plausible dashboard for AstraCore"
+    loading="lazy" referrerpolicy="no-referrer"></iframe>
+  <p class="muted"><a href="{{ usage.dashboard }}" target="_blank" rel="noopener noreferrer">Open the dashboard on its own page</a></p>
+  {% else %}<p class="muted">Add the dashboard’s shared link as <code>ASTRACORE_PLAUSIBLE_DASHBOARD</code> to show it here.</p>{% endif %}
+</article>
+
 <article>
   <header><strong>Who can log in</strong> {% if not gate %}<span class="muted">(the invite gate is off in local mode; this list applies in production)</span>{% endif %}</header>
   <form method="post" action="/admin/access/open" class="inline">

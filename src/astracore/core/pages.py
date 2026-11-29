@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from astracore import config, db
 
-from . import accounts, contributors, freshness, registry, releases, sessions
+from . import accounts, analytics, contributors, freshness, registry, releases, sessions
 from .auth import bundle_active, missing_required
 from .web import redirect, render
 
@@ -378,7 +378,7 @@ async def credits(request: Request):
 async def privacy(request: Request):
     from astracore.esi.sso import AUTHORIZED_APPS_URL
     return render(request, "privacy.html", page="privacy", page_title="Privacy", modules=registry.MODULES,
-                  authorized_apps_url=AUTHORIZED_APPS_URL)
+                  authorized_apps_url=AUTHORIZED_APPS_URL, visit_counts=analytics.enabled())
 
 
 # --------------------------------------------------------------------------- admin
@@ -408,7 +408,9 @@ async def admin(request: Request):
                   me=_admin(request)["id"], admin_ids=sorted(config.ADMIN_CHARACTER_IDS),
                   stats={"profiles": n_profiles, "characters": n_chars, "sessions": n_sessions,
                          "solving": GATE.running, "waiting": GATE.waiting},
-                  routes=carrier.routes_cached(), routes_info=carrier.routes_info(), mode=config.MODE)
+                  routes=carrier.routes_cached(), routes_info=carrier.routes_info(), mode=config.MODE,
+                  usage={"counting": analytics.enabled(), "configured": bool(config.PLAUSIBLE_SCRIPT),
+                         "dashboard": analytics.dashboard_url()})
 
 
 async def _entity_names(ids) -> dict:

@@ -50,6 +50,9 @@
   {% set quick_feedback = user is defined and user and page != 'feedback' %}
   {% if quick_feedback %}<link rel="stylesheet" href="{{ asset('css/quick-feedback.css') }}">
   <script src="{{ asset('js/quick-feedback.js') }}" defer></script>{% endif %}
+  {% if plausible %}{# Plausible visitor counts (core/analytics.py), served from this site; see Privacy. #}
+  <script nonce="{{ nonce }}">window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=plausible.init||function(i){plausible.o=i||{}};plausible.init({endpoint:"/stats/event"})</script>
+  <script async src="/stats/script.js"></script>{% endif %}
   {% block head %}{% endblock %}
 </head>
 <body class="page-{{ page or 'default' }}">

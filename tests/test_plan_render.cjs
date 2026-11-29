@@ -183,6 +183,20 @@ test('isotopes for a trip that only brings inputs are paid apart from the batche
   assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /isotopes/);
 });
 
+test('the inputs intro says how the inputs really arrive: courier, your own trip, home, or nothing for a mix', () => {
+  const context = load();
+  Object.assign(context, {HELP: {}, GLOSSARY: ''});
+  context.AC.helpFor = () => '';
+  const plan = channels => ({hub: 'Fictional home', selling: {origin: 'Fictional pickup'}, totals: {buy_isk_per_day: 1, capital_isk: 1},
+    bought: channels.map((ch, i) => ({item: `Fictional P${i}`, tier: 1, units_per_day: 1, sources: [{channel: ch, units_per_day: 1}]}))});
+  const intro = channels => context.boughtHTML(plan(channels)).match(/inputs from the market([^.]*)\./)[1];
+  assert.equal(intro(['amarr_order', 'jita']), ', priced with the courier to Fictional pickup');
+  assert.equal(intro(['jita_self', 'amarr_order_self']), ', bought at the trade hub and hauled in yourself');
+  assert.equal(intro(['local']), ', bought on the home market');
+  assert.equal(intro(['jita_self', 'amarr']), '');            // a mix: each row's Where says how it arrives
+  assert.doesNotMatch(context.boughtHTML(plan(['jita_self'])), /courier/);
+});
+
 test('products no courier pays to ship are named apart from held-back batches, not as paying out later', () => {
   const {incomeCheckHTML} = load();
   const html = incomeCheckHTML({income_check: {paid: 0, plan: -33e6, customs: 9e6, inputs: 24e6, held: 0, fuel: 0, unpaid: 74e6, other: 0}});

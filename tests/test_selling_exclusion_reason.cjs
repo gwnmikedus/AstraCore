@@ -55,6 +55,15 @@ test('a jump freighter trip names its cyno jumps and what it leaves unpriced (#4
   assert.match(guess.text, /about 77 min per round trip, the star map isn’t loaded yet/);
 });
 
+test('a trip to each hub names both hubs and their jumps (#432)', () => {
+  const both = {hub: 'Amarr', jumps: 33, estimated: false, minutes_per_trip: 128,
+    hubs: [{hub: 'Jita', jumps: 42, out_m3: 24444, in_m3: 0}, {hub: 'Amarr', jumps: 33, out_m3: 0, in_m3: 183622}]};
+  assert.match(FLOW.exclusionReason({self_haul: true, self_haul_trip: both}).text,
+    /Your time does include the trip \(42 jumps to Jita and 33 jumps to Amarr\)\.$/);
+  const guess = FLOW.exclusionReason({self_haul: true, self_haul_trip: {...both, jumps: null, estimated: true}});
+  assert.match(guess.text, /the trip to Jita and Amarr is an estimate/);
+});
+
 test('every reason is listed, and a higher figure says it earns more than the suggestion', () => {
   const why = FLOW.exclusionReason({self_haul: true, self_haul_trip: estimate, home_sale_unverified: true},
     {higherThan: 'Courier to Jita / Amarr'});

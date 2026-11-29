@@ -107,6 +107,21 @@ test('a self-haul card shows the jumps to the hub, or a labelled estimate', () =
   assert.equal(ctx.hubRow({trip_m3: 12000, trips: 1}), null);      // saved before the distance was known
 });
 
+// #432: selling in Jita and buying in Amarr is a trip to each hub: the card names both with their own cargo and
+// distance, and only a hub whose cargo is past a load says "loads".
+test('a self-haul card names each hub trip with its own cargo and jumps', () => {
+  const ctx = cardFixture();
+  const trip = {trip_m3: 183622, trips: 2, every_days: 7, over_capacity: false, hub: 'Amarr', jumps: 33, minutes_per_trip: 123,
+    hubs: [{hub: 'Jita', jumps: 42, out_m3: 24444, in_m3: 0, trips: 1, minutes_per_trip: 141},
+           {hub: 'Amarr', jumps: 33, out_m3: 0, in_m3: 183622, trips: 1, minutes_per_trip: 114}]};
+  assert.equal(plain(ctx.tripRow(trip)[1]), 'Jita 24444 m3 · Amarr 183622 m3');
+  assert.doesNotMatch(ctx.tripRow(trip)[1], /loads/);
+  assert.deepEqual([ctx.hubRow(trip)[0], plain(ctx.hubRow(trip)[1])], ['!Trips to hubs', 'Jita 42 jumps · Amarr 33 jumps']);
+  const full = {...trip, trips: 3, over_capacity: true, hubs: [trip.hubs[0], {...trip.hubs[1], in_m3: 700000, trips: 2}]};
+  assert.equal(plain(ctx.tripRow(full)[1]), 'Jita 24444 m3 · Amarr 700000 m3 (2 loads)');
+  assert.equal(plain(ctx.tripWarningHTML(full)), '! Amarr: about 700000 m3 every 7 days, 2 freighter loads.');
+});
+
 // #390: a courier card shows the fullest leg per batch and warns per leg past the route's maximum per contract.
 test('a courier card shows m³ per batch and warns for each leg that needs several contracts', () => {
   const ctx = cardFixture();

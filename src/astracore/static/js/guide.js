@@ -1362,18 +1362,29 @@ function exclusionNoteHTML(step, o, r, res, rec) {
 // when the trip needs several freighter loads or the plan mostly resells bought inputs.
 // A figure with several parts wraps between them only, never inside a number and its unit (#411).
 const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="nw">${p}</span>`).join(' · ');
+// A batch that sells at one hub and buys at the other is a trip to each (#432): each hub is named with its own
+// cargo and distance, and "loads" only counts one hub's cargo past a load.
+const hubCargo = h => Math.max(+h.out_m3 || 0, +h.in_m3 || 0);
+const tripHubs = trip => (trip.hubs || []).filter(h => hubCargo(h) > 0);
 function tripRow(trip) {
+  const hubs = tripHubs(trip);
+  if (hubs.length > 1) return [AC.icon('truck') + 'Haul / trip', figureParts(...hubs.map(h =>
+    `${esc(h.hub)} ${m3(hubCargo(h))}${h.trips > 1 ? ` (${h.trips} loads)` : ''}`))];
   return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
-// The hub and its distance: gates, or a jump freighter's cyno jumps and gates (#427); a labelled estimate while
-// the distance isn't known. None for plans saved before.
+// One hub's distance: gates, or a jump freighter's cyno jumps and gates (#427); a labelled estimate while unknown.
+function hubRoute(trip, h, sep = ' ') {
+  if (trip.ship === 'jump' && h.cyno_jumps && !h.gates_only)
+    return `${h.cyno_jumps} cyno + ${h.gate_jumps} gates${h.estimated ? `${sep}(estimate)` : ''}`;
+  return h.jumps == null ? `≈ ${h.minutes_per_trip} min${sep}(estimate)` : `${h.jumps} jumps`;
+}
+// The hub (or each hub) and its distance. None for plans saved before the distance was known.
 function hubRow(trip) {
   if (!trip.hub) return null;
-  const h = (trip.hubs || []).find(x => x.hub === trip.hub) || {};
-  const jumped = trip.ship === 'jump' && h.cyno_jumps && !h.gates_only;
-  const route = jumped ? `${h.cyno_jumps} cyno + ${h.gate_jumps} gates${h.estimated ? '</span> <span class="nw">(estimate)' : ''}`
-    : trip.jumps == null ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`;
-  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), route)];
+  const hubs = tripHubs(trip);
+  if (hubs.length > 1) return [AC.icon('map-pin') + 'Trips to hubs', figureParts(...hubs.map(h => `${esc(h.hub)} ${hubRoute(trip, h)}`))];
+  const h = {minutes_per_trip: trip.minutes_per_trip, ...((trip.hubs || []).find(x => x.hub === trip.hub) || {}), jumps: trip.jumps};
+  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), hubRoute(trip, h, '</span> <span class="nw">'))];
 }
 // A jump freighter's isotopes per day, when they are charged (#427).
 function fuelRow(trip) {
@@ -1391,7 +1402,11 @@ function tripWarningHTML(trip) {
   const out = [];
   if (trip.over_capacity && trip.legs) out.push(...trip.legs.filter(l => l.contracts > 1).map(l =>
     `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts on this leg).`));
-  else if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
+  else if (trip.over_capacity) {
+    const full = tripHubs(trip).filter(h => h.trips > 1), ship = trip.ship === 'jump' ? 'jump freighter' : 'freighter';
+    out.push(full.length ? full.map(h => `${h.hub}: about ${m3(hubCargo(h))} every ${num(trip.every_days)} days, ${h.trips} ${ship} loads.`).join(' ')
+      : `About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
+  }
   if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';
 }

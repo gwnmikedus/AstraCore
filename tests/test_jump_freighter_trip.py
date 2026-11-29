@@ -222,3 +222,33 @@ def test_star_map_refresh_stores_the_built_map(monkeypatch):
     run(jump_map.refresh_map(force=True))
     m = jump_map.loaded()
     assert m and set(m["by_name"]) == {"one", "two"} and m["adj"] == {1: [2], 2: [1]}
+
+
+# #432: products sold in Jita and inputs bought in Amarr are two trips, one per hub, each named with its own
+# distance and cargo; "loads" only counts one hub's cargo past a load.
+def _two_hubs(in_m3):
+    res = _res(24_444.0)
+    res["bought"] = [{"units_per_day": 1, "m3_per_week": 7.0, "sources": [{"channel": "amarr_self", "units_per_day": in_m3 / 7}]}]
+    return res
+
+
+def test_a_batch_that_sells_in_one_hub_and_buys_in_the_other_names_both_trips():
+    db.kv_set(hub_reach._key(DROP), {"jumps": {"jita": 42, "amarr": 33}})
+    t = haul.trip(_two_hubs(183_622.0), Settings(effort=50, ship_every_days=7))
+    assert t["trips"] == 2 and not t["over_capacity"]
+    assert [(h["hub"], h["jumps"], h["out_m3"], h["in_m3"], h["trips"]) for h in t["hubs"]] == [
+        ("Jita", 42, 24_444, 0, 1), ("Amarr", 33, 0, 183_622, 1)]
+    text = t["priced"]
+    assert "Jita 42 jumps each way" in text and "Amarr 33 jumps each way" in text
+    assert ("Every 7 days: 24,444 m³ of products to Jita; 183,622 m³ of inputs from Amarr. "
+            "That's 2 round trips (1 to Jita, 1 to Amarr).") in text
+    assert "2 loads" not in text and "freighter loads" not in text
+    # one hub past a load: that hub says its loads, the warning names it
+    big = haul.trip(_two_hubs(700_000.0), Settings(effort=50, ship_every_days=7))
+    assert big["over_capacity"] and big["trips"] == 3
+    assert "That's 3 round trips (1 to Jita, 2 to Amarr)." in big["priced"]
+    warning = haul.volume_text(big)
+    assert "Amarr about 700,000 m³, 2 loads" in warning and "Jita" not in warning
+    # one hub only: its loads are loads
+    single = haul.trip(_res(700_000.0), Settings(effort=50, ship_every_days=7))
+    assert "That's 2 round trips (2 loads of up to 350,000 m³)." in single["priced"]

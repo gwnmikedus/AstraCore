@@ -161,7 +161,7 @@ def warm_gate(monkeypatch):
     monkeypatch.setattr(service, 'planning_context', context)
     monkeypatch.setattr(service, 'run_plan', run_plan)
     monkeypatch.setattr(service, 'plan_key', lambda pid, s: f'{pid}:{int(s.cycle_days)}')
-    monkeypatch.setattr(routes, 'PREFETCH_POLL', 0.01)
+    monkeypatch.setattr(service, 'REFRESH_POLL', 0.01)
     return gate, solved
 
 

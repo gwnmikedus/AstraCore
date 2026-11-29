@@ -31,7 +31,7 @@ from astracore.core import fmt, freshness
 from astracore.core.registry import SCOPE_TEXT
 from astracore.core.auth import bundle_active
 from astracore.core.sessions import require_user
-from astracore.core.solvegate import GATE, Busy, Skipped, Superseded, cache_key
+from astracore.core.solvegate import GATE, Busy, Superseded, cache_key
 from astracore.core.web import redirect
 from astracore.core.web import render as core_render
 from astracore.esi import errors as esi_errors
@@ -610,7 +610,7 @@ async def api_buyback(request: Request):
 
 WHATIF_OPTIONS = 7          # answer cards per question at most (Selling with bought inputs: two own-production cards)
 PREFETCH_PATIENCE = 20.0    # seconds background warming waits for an idle planner before giving up
-PREFETCH_POLL = 0.5
+REFRESH_PATIENCE = 60.0     # seconds a comparison's outdated cards wait for idle slots to re-plan (#452)
 QUEUE_UPDATE = 1.0          # seconds between queue-position updates on a streamed comparison
 _BACKGROUND: set = set()    # running prefetch / stream tasks (the event loop only keeps weak references)
 
@@ -628,12 +628,56 @@ def _whatif_settings(base: Settings, opt: dict) -> Settings:
     return ss
 
 
+def _card_row(pid: int, opt: dict, ss: Settings, res: dict) -> dict:
+    """A card from a plan. One priced with an older market snapshot says so: "stale", the time of its order books
+    ("priced_at") and "refreshing" while it is being planned again (#452)."""
+    row = {"id": opt.get("id"), "_comparison_stamp": res.get("comparison_stamp"), **service.whatif_summary(res, ss)}
+    if not service.is_current(pid, res):
+        row.update(stale=True, refreshing=True, priced_at=(res.get("priced") or {}).get("books_at"))
+    return row
+
+
 async def _whatif_card(pid: int, base: Settings, opt: dict, progress=None) -> dict:
-    """One answer card. The full plan is cached (shared with the plan result), the card shows its summary."""
+    """One answer card. The full plan is cached (shared with the plan result), the card shows its summary. A
+    plan cached before the last market refresh is shown at once, marked stale (see `_refresh_cards`)."""
     ss = _whatif_settings(base, opt)
-    res = await service.solve(pid, ss, progress=progress, gate=GATE)
-    return {"id": opt.get("id"), "_comparison_stamp": res.get("comparison_stamp"),
-            **service.whatif_summary(res, ss)}
+    res = await service.solve(pid, ss, progress=progress, gate=GATE, allow_stale=True)
+    return _card_row(pid, opt, ss, res)
+
+
+async def _refresh_cards(pid: int, base: Settings, options: list, rows: list, generation: int, send=None) -> list:
+    """Plan the stale cards again with today's market data, at low priority (service.refresh_plan: only in a slot
+    nobody waits for), outside the pilot's request slot so it never holds up their next click. Each fresh card goes
+    to `send` as soon as it is in. Stops when a newer comparison from the pilot starts, or after REFRESH_PATIENCE
+    seconds of a busy planner: the cards not yet refreshed keep their label and go to `send` once more with
+    "refreshing": false. Returns the rows, refreshed ones replaced."""
+    deadline = time.monotonic() + REFRESH_PATIENCE
+    out = list(rows)
+    for i, (opt, row) in enumerate(zip(options, rows)):
+        if not row.get("stale"):
+            continue
+        ss = _whatif_settings(base, opt)
+        wanted = lambda: GATE.is_current(pid, "whatif", generation)   # noqa: E731
+        res = await service.refresh_plan(pid, ss, wanted, deadline, gate=GATE)
+        if res is None:
+            if wanted():          # the planner stayed busy: say these cards are no longer being updated
+                for j in range(i, len(out)):
+                    if out[j].get("stale"):
+                        out[j] = {**out[j], "refreshing": False}
+                        if send is not None:
+                            await send(out[j])
+            break
+        out[i] = _card_row(pid, opt, ss, res)
+        if send is not None:
+            await send(out[i])
+    return out
+
+
+async def _refresh_quietly(pid: int, base: Settings, options: list, rows: list, generation: int) -> None:
+    try:
+        await _refresh_cards(pid, base, options, rows, generation)
+    except Exception:  # noqa: BLE001 - background re-planning must never surface; the next request plans anyway
+        log.warning("card refresh for profile %s failed", pid, exc_info=True)
 
 
 @router.post("/api/whatif")
@@ -651,7 +695,11 @@ async def api_whatif(request: Request):
     * "prefetch": true -> 202 at once; the cards are planned into the cache in the background, only while
       the planner has a free slot nobody is waiting for (see `_prefetch`).
     * "basis": the page's key for the answers this comparison is planned with (guide-flow.js answersKey). Every
-      card comes back with it, so the page can drop a card planned for answers it no longer shows (#408)."""
+      card comes back with it, so the page can drop a card planned for answers it no longer shows (#408).
+    * Market data refreshes on a clock (#452): a card whose plan was cached before the last refresh comes at once
+      with "stale": true and "priced_at" (its order books' time). The stream then sends {"ready": true} (every
+      card is in), re-plans those cards at low priority and sends each again, current, before "done". The list
+      returns the stale cards and re-plans them in the background."""
     pid = _pid(request)
     body = await request.json()
     base = _apply(store.load_settings(pid), body.get("base", {}))
@@ -666,8 +714,11 @@ async def api_whatif(request: Request):
                                  headers={"X-Accel-Buffering": "no", "Cache-Control": "no-cache, no-transform"})  # proxies (Cloudflare) mustn't buffer or compress the stream
     try:
         async with GATE.request(pid, "whatif"):
+            generation = GATE.generation(pid, "whatif")
             rows = list(await asyncio.gather(*[_whatif_card(pid, base, o) for o in options]))
             fixed = {c["id"]: c for c in service.reconcile_plan_cards(pid, base, options, rows, gate=GATE)}
+        if any(r.get("stale") for r in rows):
+            _background(_refresh_quietly(pid, base, options, rows, generation))
     except service.PlanningDataChanged:
         return data_changed_response()
     except Busy:
@@ -705,12 +756,24 @@ async def _whatif_stream(pid: int, base: Settings, options: list, basis: str = "
         await events.put({"card": _public_card(row, basis)})
         return row
 
+    async def send(row):
+        await events.put({"card": _public_card(row, basis)})
+
     async def work():
         try:
             async with GATE.request(pid, "whatif"):
-                rows = await asyncio.gather(*[card(o) for o in options])
-                for row in service.reconcile_plan_cards(pid, base, options, list(rows), gate=GATE):
-                    await events.put({"card": _public_card(row, basis)})      # corrections once every card is in
+                generation = GATE.generation(pid, "whatif")
+                rows = list(await asyncio.gather(*[card(o) for o in options]))
+                stale = any(r.get("stale") for r in rows)
+                if not stale:
+                    for row in service.reconcile_plan_cards(pid, base, options, rows, gate=GATE):
+                        await send(row)      # corrections once every card is in
+            if stale:   # outside the request slot: the pilot's next click never waits for this (#452)
+                await events.put({"ready": True})
+                rows = await _refresh_cards(pid, base, options, rows, generation, send)
+                if GATE.is_current(pid, "whatif", generation):
+                    for row in service.reconcile_plan_cards(pid, base, options, rows, gate=GATE):
+                        await send(row)
             final = {"done": True}
         except service.PlanningDataChanged:
             final = {"error": "Planning data changed while comparing. Retry with the latest data.", "retryable": True}
@@ -744,42 +807,16 @@ async def _whatif_stream(pid: int, base: Settings, options: list, basis: str = "
 
 async def _prefetch(pid: int, base: Settings, options: list, generation: int) -> None:
     """Warm the next question's cards while the pilot reads this one. Low priority: a card is only solved in
-    a slot that is free with nobody waiting (GATE.warm); a newer prefetch from the same pilot stops this one
-    before its next card; after PREFETCH_PATIENCE seconds of a busy planner it gives up. Never raises."""
+    a slot that is free with nobody waiting (GATE.warm, via service.refresh_plan); a newer prefetch from the same
+    pilot stops this one before its next card; after PREFETCH_PATIENCE seconds of a busy planner it gives up. A
+    card cached before the last market refresh is planned again. Never raises."""
     deadline = time.monotonic() + PREFETCH_PATIENCE
     try:
         for opt in options:
-            ss = _whatif_settings(base, opt)
-            while GATE.is_current(pid, "prefetch", generation):
-                key = service.plan_key(pid, ss)
-                if service.cached_plan(GATE, key) is not None:
-                    break
-                fallback = store.plan_fallback(pid, ss, service.fallback_stamp(pid))
-                if fallback is not None:
-                    GATE.remember(key, fallback)
-                    break
-                if GATE.idle():
-                    ctx = await service.planning_context(pid, ss, persist_default=False)
-                    if not GATE.is_current(pid, "prefetch", generation):
-                        return
-                    try:
-                        key = service.plan_key(pid, ss)
-                        stamp = service.fallback_stamp(pid)
-                        await GATE.warm(key, service.run_plan, ctx)
-                        if not GATE.is_current(pid, "prefetch", generation) or service.fallback_stamp(pid) != stamp:
-                            GATE.discard(key)
-                            return
-                        result = GATE.get_cached(key)
-                        if result is not None:
-                            result["comparison_stamp"] = stamp
-                        break
-                    except Skipped:
-                        pass         # a pilot's request took the slot meanwhile: wait for the next one
-                if time.monotonic() > deadline:
-                    return
-                await asyncio.sleep(PREFETCH_POLL)
-            else:
-                return               # superseded
+            res = await service.refresh_plan(pid, _whatif_settings(base, opt),
+                                             lambda: GATE.is_current(pid, "prefetch", generation), deadline, gate=GATE)
+            if res is None:
+                return               # superseded, or the planner stayed busy
     except Exception:  # noqa: BLE001 - background warming must never surface; the real request will retry
         log.warning("prefetch for profile %s failed", pid, exc_info=True)
 

@@ -352,3 +352,20 @@ test('Area never offers hauling as a fix for unusable templates or missing marke
     assert.doesNotMatch(nodes.advice?.innerHTML || '', /Preview with my own hauling/);
   }
 });
+
+test('stale cards (#452): the question is answered at "ready"; refreshed cards replace them afterwards', async () => {
+  const {context, steps, painted, chosen, release} = wizard([
+    {card: {id: 3, totals: {isk_per_day: 1}, stale: true, refreshing: true, priced_at: 1}},
+    {card: {id: 1, totals: {isk_per_day: 2}, stale: true, refreshing: true, priced_at: 1}},
+    {ready: true},
+    {card: {id: 3, totals: {isk_per_day: 5}}},
+  ]);
+  const loading = context.load(steps[0]);
+  release();
+  await loading;
+  assert.deepEqual(chosen, [3]);                              // suggested once every card was in, at "ready"
+  assert.equal(context.complete.cycle, true);
+  assert.equal(context.results.cycle[3].totals.isk_per_day, 5);   // the refreshed card replaced the stale one
+  assert.ok(!context.results.cycle[3].stale && context.results.cycle[1].stale);
+  assert.equal(painted.at(-1), '["1","3"] done');
+});

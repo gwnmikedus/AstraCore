@@ -950,7 +950,7 @@ function basesTableHTML(data, cards, done) {
       const f = card.facts || {}, mins = f.minutes_per_week;
       const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
       figures = `<dl class="where-figures">
-        <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day)}/day${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
+        <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day)}/day${card.stale ? ' <small>older prices, updating</small>' : ''}${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
         <div><dt>Your time</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_per_week || 0), minutesDiff)}</dd></div>
         <div><dt>Haul</dt><dd>${m3(card.totals.m3_per_week)} a week</dd></div>
         <div><dt>How sure</dt><dd>${esc(f.uncertainty?.label || '–')}</dd></div>
@@ -1049,6 +1049,7 @@ async function compareBases(data, my) {
   basesRequest?.abort();
   basesRequest = new AbortController();
   const cards = {}, out = $('bases-result'), button = $('compare-bases');
+  let ready = false;
   const draw = done => {
     if (my !== homeReachSeq || !out.isConnected) return;
     out.innerHTML = basesTableHTML(data, cards, done);
@@ -1059,7 +1060,11 @@ async function compareBases(data, my) {
   const options = data.options.map(o => ({id: o.id, patch: o.patch}));
   const end = await AC.postStream(API + '/whatif', {base: compareBase(), options},
     {signal: basesRequest.signal,
-     onEvent: event => { if (event.card) { cards[event.card.id] = event.card; draw(false); } }});
+     // "ready": every card is in; stale ones (#452) are sent again with the latest prices before the end.
+     onEvent: event => {
+       if (event.card) { cards[event.card.id] = event.card; draw(ready); }
+       if (event.ready) { ready = true; draw(true); button.disabled = false; }
+     }});
   if (my !== homeReachSeq || end.superseded) return;
   draw(true);
   button.disabled = false;
@@ -1184,22 +1189,35 @@ async function load(step) {
   complete[step.id] = false;
   comparisonFailed[step.id] = false;
   paint(step);
-  // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them.
+  // Each card is drawn as soon as its plan is ready; the suggestion and advice wait for all of them. Cards planned
+  // before the last market refresh come first, marked stale; {"ready": true} says every card is in, and each stale
+  // one is sent again once it is planned with the new prices (#452).
   const cards = {};
+  let settled = false;
   const end = await AC.postStream(API + '/whatif', {base, basis, options: step.options.map(o => ({id: o.id, patch: o.patch}))},
     {signal: comparisonRequest.signal,
      onBusy: () => { if (my === seq) setHint('AstraCore is busy, your plan is queued…'); },
      onEvent: event => {
        if (my !== seq) return;
-       if (event.queue) setHint(queueText(event.queue));
-       if (event.area_progress) setHint(`Comparing nearby areas: ${event.area_progress.completed} of ${event.area_progress.total} for this answer…`);
+       if (event.queue && !settled) setHint(queueText(event.queue));
+       if (event.area_progress && !settled) setHint(`Comparing nearby areas: ${event.area_progress.completed} of ${event.area_progress.total} for this answer…`);
        if (event.card && FLOW.cardMatches(event.card, basis) && resultBasis[step.id] === basis) {
          cards[event.card.id] = event.card;
          (results[step.id] ||= {})[event.card.id] = event.card;
          paint(step);
        }
+       if (event.ready && !settled) {
+         settled = true;
+         settleComparison(step, base, cards, {});
+       }
      }});
   if (my !== seq || end.superseded) return;            // user moved on
+  if (settled) { paint(step); return; }                // answered at "ready"; the refreshed cards are painted
+  settleComparison(step, base, cards, end);
+}
+
+// Every card of the comparison is in (the stream's end, or "ready" when stale cards are planned again after it).
+function settleComparison(step, base, cards, end) {
   const rows = step.options.map(o => cards[o.id]).filter(Boolean);
   if (end.error || rows.length < step.options.length) {
     setHint(end.error || 'Could not compare these setups.');
@@ -1248,7 +1266,8 @@ function compareHTML(step, rec, pick) {
   const rows = step.options.filter(o => res[o.id] && !res[o.id].error).map(o => ({
     label: o.label, totals: res[o.id].totals, facts: res[o.id].facts, current: o.id === pick,
     note: [o.id === pick ? (o.id === rec ? 'Your pick · suggested' : 'Your pick') : (o.id === rec ? 'Suggested' : ''),
-           res[o.id].same_as != null && optOf(step, res[o.id].same_as) ? `same plan as ${optOf(step, res[o.id].same_as).label}` : '']
+           res[o.id].same_as != null && optOf(step, res[o.id].same_as) ? `same plan as ${optOf(step, res[o.id].same_as).label}` : '',
+           res[o.id].stale ? 'older prices' : '']
       .filter(Boolean).join(' · '),
     income: value(step, res[o.id]), incomeUnit: res[o.id].home_sale_unverified ? 'ISK/day · regional estimate' : sell ? 'ISK/day paid out' : 'ISK/day',
   }));
@@ -1337,7 +1356,7 @@ function paint(step) {
     if (r.holds) rows.push([AC.icon('pause') + 'Batches held back', r.holds]);
     const detailsKey = JSON.stringify([step.id, id]);
     const parts = {
-      figures: `<div class="isk">${isk(v)} <small>ISK/day${r.home_sale_unverified ? ' · regional estimate' : step.metric === 'sell' ? ' paid out' : ''}</small>${iskHelp.button}</div>
+      figures: `<div class="isk">${isk(v)} <small>ISK/day${r.home_sale_unverified ? ' · regional estimate' : step.metric === 'sell' ? ' paid out' : ''}${r.stale ? ' · older prices' : ''}</small>${iskHelp.button}</div>
         <div class="bar"><i></i></div>
         <div class="metrics">${primary.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>`,
       more: `<div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
@@ -1352,7 +1371,7 @@ function paint(step) {
   });
   // Retry stays until a comparison succeeds: a click on a card, the hour control or a streamed card repaints
   // the advice, and must not take the button away. Picks and open details are kept through the retry.
-  $('advice').innerHTML = routineOnly(step) ? '' : (comparisonFailed[step.id] ? RETRY_HTML : '') + advice(step, rec, pick);
+  $('advice').innerHTML = routineOnly(step) ? '' : (comparisonFailed[step.id] ? RETRY_HTML : '') + staleNoteHTML(step, res) + advice(step, rec, pick);
   const retry = comparisonFailed[step.id] && $('retry-comparison');
   if (retry) retry.onclick = () => load(step);
   $('compare').innerHTML = routineOnly(step) || !done ? '' : compareHTML(step, rec, pick);
@@ -1365,6 +1384,16 @@ function paint(step) {
 // parts whose HTML changed are replaced: the "More figures and production" toggle stays the same element, so a click
 // that lands during a repaint still opens it (#381).
 const paintedHTML = new WeakMap();
+// Cards planned with order books from before the last refresh say so, once for the question (#452).
+function staleNoteHTML(step, res) {
+  const stale = step.options.map(o => res[o.id]).filter(r => r && r.stale);
+  if (!stale.length) return '';
+  const at = Math.min(...stale.map(r => r.priced_at || Infinity));
+  const when = Number.isFinite(at) ? ` from ${AC.ago(at)}` : ' from before the latest refresh';
+  return `<p class="muted text-small stale-note" role="status">Cards marked “older prices” use order books${when}. ${stale.some(r => r.refreshing)
+    ? 'They are being planned again with the latest prices and update by themselves.'
+    : 'Newer prices came in after they were planned. Continue plans your choice with the latest prices.'}</p>`;
+}
 const comparisonFailed = {};   // step id -> its last comparison ended without every card (#408)
 const RETRY_HTML = '<div class="flash warn"><span>Comparison unavailable. Your saved answers are safe.</span><button class="outline" id="retry-comparison">Retry comparison</button></div>';
 // A card with no figures for the answers on screen (yet): placeholders while it is planned, a plain note once the

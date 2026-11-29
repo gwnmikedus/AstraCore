@@ -108,6 +108,10 @@ class SolveGate:
             if self._gen[key] != generation:
                 raise Superseded()
 
+    def generation(self, profile_id: int, kind: str) -> int:
+        """The profile's current generation of `kind` requests (inside `request`: this request's own)."""
+        return self._gen[(profile_id, kind)]
+
     def supersede(self, profile_id: int, kind: str) -> int:
         """Start a new generation of `kind` work for the profile (older work of that kind stops)."""
         self._gen[(profile_id, kind)] += 1
@@ -181,27 +185,37 @@ class SolveGate:
         eta = math.ceil((solves / max(1, self.concurrency) + 1) * self.solve_seconds)
         return {"ahead": len(pilots), "solves": solves, "eta": eta}
 
-    async def cached(self, key: Hashable, fn: Callable, *args: Any, **kwargs: Any) -> Any:
-        return await self._cached(key, self.run, fn, args, kwargs)
+    async def cached(self, key: Hashable, fn: Callable, *args: Any, accept: Optional[Callable[[Any], bool]] = None,
+                     **kwargs: Any) -> Any:
+        """The cached result of `key`, or solve it. `accept(result)`: whether a cached (or shared) result is still
+        good; one it rejects (a plan priced with older market data) is solved again and replaced."""
+        return await self._cached(key, self.run, fn, args, kwargs, accept)
 
-    async def warm(self, key: Hashable, fn: Callable, *args: Any, **kwargs: Any) -> bool:
-        """Low priority: solve `key` into the cache if a slot is free. False if it was there already."""
-        if key in self._cache or key in self._inflight:
+    async def warm(self, key: Hashable, fn: Callable, *args: Any, accept: Optional[Callable[[Any], bool]] = None,
+                   **kwargs: Any) -> bool:
+        """Low priority: solve `key` into the cache if a slot is free. False if it was there already (and
+        `accept`ed) or someone is solving it right now."""
+        if key in self._inflight or key in self._cache and (accept is None or accept(self._cache[key])):
             return False
-        await self._cached(key, self.run_low, fn, args, kwargs)
+        await self._cached(key, self.run_low, fn, args, kwargs, accept)
         return True
 
-    async def _cached(self, key: Hashable, runner: Callable, fn: Callable, args: tuple, kwargs: dict) -> Any:
+    async def _cached(self, key: Hashable, runner: Callable, fn: Callable, args: tuple, kwargs: dict,
+                      accept: Optional[Callable[[Any], bool]] = None) -> Any:
+        good = accept or (lambda _result: True)
         while True:
             self._check_current()
-            if key in self._cache:
+            if key in self._cache and good(self._cache[key]):
                 self._cache.move_to_end(key)
                 return self._cache[key]
             pending = self._inflight.get(key)
             if pending is None:
                 break
             try:   # someone is solving exactly this: wait for their result instead of solving it twice
-                return await asyncio.shield(pending)
+                shared = await asyncio.shield(pending)
+                if good(shared):
+                    return shared
+                continue           # solved with older data: the cache check above rejects it too, so solve it here
             except asyncio.CancelledError:
                 if not pending.cancelled():
                     raise          # this caller was cancelled
@@ -251,7 +265,7 @@ class SolveGate:
         for kind in list(self._gen):
             if kind[0] == profile_id:
                 self._gen[kind] += 1
-        # PI keys use cache_key(data_stamp(profile), settings, kind); other cache entries stay intact.
+        # PI keys use cache_key(<stamp starting with the profile id>, settings, kind); other cache entries stay intact.
         for key in list(self._cache):
             try:
                 stamp = json.loads(key)[0]

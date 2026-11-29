@@ -731,7 +731,7 @@ def test_no_access_structure_is_not_hauled_or_counted_in_the_hand_over(pi, monke
     from astracore.esi.character import unknown_location
     citadel, station = 1_000_000_000_001, 60_000_001
     monkeypatch.setattr(operate, "locations", lambda: {
-        citadel: unknown_location(citadel), station: {"name": "Station", "system": "Konora"}})
+        citadel: unknown_location(citadel, "denied"), station: {"name": "Station", "system": "Konora"}})
     seller = {"character_id": 1, "name": "Seller", "skills": {"Accounting": 5}, "assets": []}
     holder = {"character_id": 2, "name": "Holder", "skills": {"Accounting": 0}, "assets": [
         {"type_id": 2396, "qty": 1000, "location_id": citadel, "flag": "Hangar"}]}
@@ -740,7 +740,7 @@ def test_no_access_structure_is_not_hauled_or_counted_in_the_hand_over(pi, monke
     assert "seller_gain" not in stock[0]["plan"]
     c = operate.consolidate(stock)
     assert c["net"] == 0 and c["seller_gain"] == 0 and c["handover"] == [] and not c["self_haul"]
-    assert c["advice"][0]["channel"] == "no_access" and "asset safety" in c["advice"][0]["label"]
+    assert c["advice"][0]["channel"] == "no_access" and "asset safety" in c["advice"][0]["label"].lower()
     assert "Haul it" not in str(c["advice"])
 
     holder["assets"].append({"type_id": 2396, "qty": 1000, "location_id": station, "flag": "Hangar"})

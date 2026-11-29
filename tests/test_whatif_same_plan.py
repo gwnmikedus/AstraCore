@@ -162,7 +162,7 @@ def plan_with_batches(paid_per_day, held=False):
 def test_income_check_adds_up_the_two_daily_figures():
     c = service.income_check(plan_with_batches(94_000_000, held=True))
     assert c == {'paid': 94_000_000, 'plan': 80_000_000, 'customs': 5_000_000, 'inputs': 10_000_000,
-                 'held': 5_000_000, 'fuel': 0, 'unpaid': 0, 'other': 4_000_000}
+                 'held': 5_000_000, 'fuel': 0, 'unpaid': 0, 'contracts_in': 0, 'other': 4_000_000}
     assert c['paid'] == c['plan'] + c['customs'] + c['inputs'] - c['held'] + c['other']
     c = service.income_check(plan_with_batches(95_000_000))
     assert c['held'] == 0 and c['other'] == 0

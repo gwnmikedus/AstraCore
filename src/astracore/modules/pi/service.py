@@ -515,6 +515,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     solve_s = copy.deepcopy(sell_s)
     solve_s.hub_system = dropoff  # values below are computed for this drop-off
     solve_s.stage_jumps = stage_jumps(dropoff, origin, origin_jumps)   # the solve charges trips to the pickup
+    solve_s.contract_legs = selling.contract_legs(sell_s, dropoff, origin)   # and per-contract couriers (#474)
     teamwork_auto = auto_teamwork(s, sum(1 for c in chars if setups.can_plan(c)))
     if teamwork_auto:
         solve_s.cross_character = True
@@ -734,8 +735,10 @@ def income_check(res: dict) -> Optional[dict]:
            "customs": round(sum(c.get("tax_per_day") or 0 for c in res.get("colonies") or [])),
            "inputs": round(totals.get("buy_isk_per_day") or 0), "held": round(held),
            "fuel": round(sp.get("fuel_apart_per_day") or 0),   # isotopes for input-only trips (#448)
-           "unpaid": round(totals.get("unpaid_isk_per_day") or 0)}   # no courier pays: already off the plan
-    out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] + out["fuel"] - out["held"])
+           "unpaid": round(totals.get("unpaid_isk_per_day") or 0),   # no courier pays: already off the plan
+           "contracts_in": round(totals.get("contract_in_isk_per_day") or 0)}   # #474: input couriers per contract
+    out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] + out["fuel"] + out["contracts_in"]
+                                  - out["held"])
     return out
 
 
@@ -774,6 +777,7 @@ def _price_from(ctx: dict, origin: Optional[str], jumps: int) -> None:
     ctx["buy"] = selling.buy_costs(ctx["pi"], s, ctx["books"], ctx["dropoff"], ctx["local"], origin)
     ctx["solve_s"] = copy.deepcopy(ctx["solve_s"])
     ctx["solve_s"].stage_jumps = stage_jumps(ctx["dropoff"], origin, jumps)
+    ctx["solve_s"].contract_legs = selling.contract_legs(s, ctx["dropoff"], origin)
 
 
 def _courier_costs(ctx: dict, res: dict, origin: str, jumps: int) -> float:
@@ -812,10 +816,15 @@ def _courier_costs(ctx: dict, res: dict, origin: str, jumps: int) -> float:
 
 
 def _run_plan(ctx) -> dict:
-    """`_plan_at` with couriers from where the planning context starts them. When that is a pickup a few jumps away
-    and a courier also picks up at the drop-off itself (#429), the pickup path has to pay for its round trips
-    (#475): if this plan's own cargo would cost less shipped from the drop-off, the plan is solved again from there
-    and the one that earns more after the trips' time is kept."""
+    """`_plan_at` with couriers from where the planning context starts them, never a plan that loses ISK
+    (`_never_negative`). When couriers start at a pickup a few jumps away and a courier also picks up at the drop-off
+    itself (#429), the pickup path has to pay for its round trips (#475): if this plan's own cargo would cost less
+    shipped from the drop-off, the plan is solved again from there and the one that earns more after the trips' time
+    is kept."""
+    return _never_negative(ctx, _plan_from_best_origin(ctx))
+
+
+def _plan_from_best_origin(ctx) -> dict:
     res = _plan_at(ctx)
     dropoff, origin = ctx["dropoff"], ctx.get("origin")
     if ("error" in res or not origin or origin == dropoff or ctx["s"].use_self_haul
@@ -828,9 +837,40 @@ def _run_plan(ctx) -> dict:
     again = _plan_at(home)
     if "error" in again:
         return res
+
     def after_trips(r: dict) -> float:
         return float(r["totals"]["isk_per_day"]) - float((r.get("stage_trip") or {}).get("isk_per_day") or 0)
     return again if after_trips(again) > after_trips(res) else res
+
+
+def _never_negative(ctx, res: dict) -> dict:
+    """A plan whose headline loses ISK is never the result (#474): it says plainly that nothing pays with the
+    couriers available from the drop-off, and what would help. So does an empty plan when the only couriers are
+    priced per contract (a jump freighter's flat price no batch of this plan pays for)."""
+    if "error" in res:
+        return res
+    dropoff = ctx["dropoff"]
+    origin = ctx.get("origin") or dropoff
+    here = [r for r in (carrier.route(origin, hub) for hub in (carrier.JITA, carrier.AMARR)) if r]
+    cheapest = min(here, key=lambda r: carrier.shipment_fee(r, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL),
+                   default=None)
+    losing = bool(res.get("colonies")) and float((res.get("totals") or {}).get("isk_per_day") or 0) < 0
+    empty_by_contract = (not res.get("colonies") and not ctx["s"].use_self_haul and cheapest is not None
+                         and carrier.per_contract(cheapest))
+    if not (losing or empty_by_contract):
+        return res
+    if cheapest and carrier.per_contract(cheapest):
+        who = carrier.route_provider(cheapest).name if carrier.route_provider(cheapest) else "The courier"
+        fee = carrier.shipment_fee(cheapest, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL)
+        why = (f"{who} charges about {fmt.isk(fee)} a contract from {origin}, more than a batch of this plan earns, "
+               "and no cheaper courier picks up within reach")
+    else:
+        why = f"no courier from {origin} pays for what this plan would ship"
+    return {"error": f"Nothing pays from {dropoff} with the couriers available: {why}. What would help: a home or "
+                     "drop-off nearer a courier pickup, your own courier rates (Couriers), or hauling it yourself "
+                     "(Selling).",
+            "error_steps": ["sell", "home", "area"], "warnings": res.get("warnings") or [],
+            "selling_coverage": res.get("selling_coverage")}
 
 
 async def comparison_context(profile_id, settings):

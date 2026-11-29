@@ -682,9 +682,32 @@ def assignee(r: Optional[dict]) -> str:
     return p.corp_name if p else "the courier"
 
 
+def per_contract(r: Optional[dict]) -> bool:
+    """Whether a route is priced per contract (a jump-freight or public courier's flat price, a volume and
+    collateral tier) rather than per m³. Its price is the same for a small batch as for a full contract, so the
+    solve charges it per contract (`contract_charge`, #474) instead of per unit."""
+    return bool(r) and (bool(r.get("tiers")) or (bool(r.get("max_collateral")) and not r.get("per_m3")))
+
+
+def contract_charge(r: dict) -> dict:
+    """What the solve charges for one contract on a per-contract route (#474): `isk`, the price of a full load at
+    up to 1 bn collateral (above that the collateral steps add a little, which the selling step charges), and the
+    contract's limits `load` (m³) and `max_collateral` (0: none)."""
+    coll = min(REFERENCE_COLLATERAL, float(r.get("max_collateral") or REFERENCE_COLLATERAL))
+    load = float(r.get("max_m3") or 0) or REFERENCE_M3
+    return {"isk": courier_fee(r, load, coll), "load": load, "max_collateral": float(r.get("max_collateral") or 0)}
+
+
 def courier_variable(r: dict, m3: float, collateral: float) -> float:
-    """The fee of a shipment without the minimum-fee top-up (per-jump charge spread as for valuing)."""
-    return courier_variable_per_unit(r, m3, collateral)
+    """The part of a shipment's fee the per-unit values carry (`unit_cost`); the rest (a minimum fee, a price per
+    contract) is the batch's top-up."""
+    return unit_cost(r, m3, collateral)
+
+
+def unit_cost(r: dict, volume: float, collateral_value: float) -> float:
+    """What the per-unit values charge for shipping on route `r`: the per-m³ part of its fee, and nothing for a
+    route priced per contract, which the solve charges per contract instead (#474)."""
+    return 0.0 if per_contract(r) else courier_variable_per_unit(r, volume, collateral_value)
 
 
 def _isk_short(v: float) -> str:

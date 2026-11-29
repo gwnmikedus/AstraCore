@@ -97,7 +97,7 @@ def courier_cost(h: dict, m3: float, collateral: float) -> Tuple[float, int]:
 
 
 def _variable(h: dict, m3: float, collateral: float) -> float:
-    return carrier.courier_variable(h["route"], m3, collateral)
+    return carrier.courier_variable_per_unit(h["route"], m3, collateral)
 
 
 def offers(book: Optional[dict], qty: float, local: bool, estimate: Optional[float] = None) -> Dict[str, dict]:

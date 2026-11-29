@@ -102,4 +102,5 @@ def test_operate_names_the_pickup_for_inputs_and_counts_its_trips():
     note = haul.plan_trip_note({"result": {"stage_trip": STAGE}})
     assert note.startswith("Your active plan's time estimate counts its trips to the courier pickup in Fictional pickup")
     template = Path("src/astracore/modules/pi/templates/pi/operate.html").read_text()
-    assert "have these inputs couriered to {{ rb.stage.pickup }}" in template
+    assert "Buy these every {{ rb.cycle_days|num(1) }} days (one restock round)" in template
+    assert "on your trips to the pickup,\n    with the products going out: {{ rb.stage.text }}." in template

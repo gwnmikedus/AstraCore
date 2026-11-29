@@ -172,7 +172,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             cands.append((None, st, 0))
             sites[j] = (sid, ht_planets if pi.tier(st.product) == 4 else fac_planets)
     if not cands:
-        return None, planets, scope, {}, NO_FIT
+        return None, planets, scope, {}, NO_FIT, {}, {}
 
     w = time_weights(s)
     per_planet = per_planet_cap
@@ -255,36 +255,68 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     # whose best channel is your own trip is split between that hub and its best other channel, so a trip that
     # doesn't pay for itself sends the products elsewhere. Only the objective pays it: income and spending shown
     # on the plan stay market prices (isotopes come off later, as cash: service.py).
+    # A courier route priced per contract (#474: a jump freighter's flat price, a public courier's tier) is charged
+    # the same way: a whole number of contracts per batch on that leg ("out_<market>" for products, "in_<hub>" for
+    # bought inputs), each at its price, so a batch too small to pay for a contract goes another way or isn't made.
+    # Those channels' values carry no courier cost (selling.channel_values / buy_channels, carrier.unit_cost).
     own_trips = w.get("self_haul_trips") or {}
+    contract_legs = w.get("contract_legs") or {}
+    legs = {**own_trips, **contract_legs}
     days = max(1.0, float(s.ship_every_days))
-    worth, hub_out, hub_in = [], defaultdict(list), defaultdict(list)
+
+    def leg_out(c: str) -> Optional[str]:
+        if c.endswith("_self"):
+            return c.split("_", 1)[0] if c.split("_", 1)[0] in own_trips else None
+        k = "out_" + c.split("_", 1)[0]
+        return k if k in contract_legs and selling.courier_channel(c) else None
+
+    def leg_in(c: str) -> Optional[str]:
+        if c.endswith("_self"):
+            return c.split("_", 1)[0] if c.split("_", 1)[0] in own_trips else None
+        k = "in_" + market_of(c)
+        return k if k in contract_legs else None
+
+    worth, hub_out, hub_in, hub_coll = [], defaultdict(list), defaultdict(list), defaultdict(list)
+    splits = {}   # product -> ([(value, part)], rest value, rest), for products a contract leg could carry
     for t, v in sold.items():
         ch = (sell_channels or {}).get(t) or {}
-        own = {c.split("_", 1)[0]: val for c, val in ch.items()
-               if c.endswith("_self") and c.split("_", 1)[0] in own_trips}
-        if not own:
+        on_leg: Dict[str, float] = {}
+        for c, val in ch.items():
+            k = leg_out(c)
+            if k:
+                on_leg[k] = max(on_leg.get(k, val), val)
+        if not on_leg:
             worth.append(prices.get(t, 0.0) * v)
             continue
         split = []
-        for hub, val in own.items():
+        for hub, val in on_leg.items():
             part = pulp.LpVariable(f"o{t}_{hub}", lowBound=0)
-            split.append(part)
+            split.append((val, part))
             worth.append(val * part)
             hub_out[hub].append(pi.volume(t) * part)
+            hub_coll[hub].append(val * part)
         rest = pulp.LpVariable(f"r{t}", lowBound=0)
-        worth.append(max((val for c, val in ch.items() if not c.endswith("_self")), default=0.0) * rest)
-        prob += pulp.lpSum(split) + rest == v
+        rest_value = max((val for c, val in ch.items() if not leg_out(c)), default=0.0)
+        worth.append(rest_value * rest)
+        prob += pulp.lpSum(p for _, p in split) + rest == v
+        if any(k in contract_legs for k in on_leg):
+            splits[t] = (split, rest_value, rest)
     for (t, ch), v in via.items():
-        hub = ch.split("_", 1)[0]
-        if ch.endswith("_self") and hub in own_trips:
-            hub_in[hub].append(pi.volume(t) * v)
-    trip_cost = []
+        k = leg_in(ch)
+        if k:
+            hub_in[k].append(pi.volume(t) * v)
+            hub_coll[k].append(buy[t][ch] * v)
+    trip_cost, contract_n = [], {}
     for hub in sorted(set(hub_out) | set(hub_in)):
         n_trips = pulp.LpVariable(f"trips_{hub}", lowBound=0, cat="Integer")
-        load = float(own_trips[hub]["load"])
+        load = float(legs[hub]["load"])
         prob += n_trips * load >= days * pulp.lpSum(hub_out[hub])
         prob += n_trips * load >= days * pulp.lpSum(hub_in[hub])
-        trip_cost.append(own_trips[hub]["isk"] / days * n_trips)
+        if float(legs[hub].get("max_collateral") or 0) > 0:
+            prob += n_trips * float(legs[hub]["max_collateral"]) >= days * pulp.lpSum(hub_coll[hub])
+        trip_cost.append(legs[hub]["isk"] / days * n_trips)
+        if hub in contract_legs:
+            contract_n[hub] = n_trips
     # The round trip to a courier pickup a few gates from the drop-off (#475): products that go by courier out to it,
     # couriered inputs collected there, a whole number of round trips per batch in the self-haul ship's loads.
     stage = w.get("stage_trip") or {}
@@ -352,7 +384,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=SOLVER_GAP,
                                           timeLimit=max(SOLVER_SAFETY_SECONDS, int(s.solver_time_limit))))
     if prob.objective is None or pulp.value(prob.objective) is None:
-        return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}"
+        return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}", {}, {}
     instances = []
     for j, (pid, st, share) in enumerate(cands):
         k = int(round(n[j].value() or 0))
@@ -368,7 +400,17 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     for (t, ch), v in via.items():
         if (v.value() or 0.0) > 1e-6:
             sources[t][ch] = v.value()
-    return instances, planets, scope, dict(sources), None
+    # #474: what each product a contract leg could carry earns as the solve split it (the leg, or its best other way),
+    # and the contracts it pays for per day, by direction
+    realized = {}
+    for t, (split, rest_value, rest) in splits.items():
+        q = sold[t].value() or 0.0
+        if q > 1e-6:
+            realized[t] = (sum(val * (p.value() or 0.0) for val, p in split) + rest_value * (rest.value() or 0.0)) / q
+    contracts = {"out": 0.0, "in": 0.0}
+    for k, var in contract_n.items():
+        contracts[k.split("_", 1)[0]] += round(var.value() or 0.0) * float(contract_legs[k]["isk"]) / days
+    return instances, planets, scope, dict(sources), None, realized, contracts
 
 
 # ----------------------------------------------------------------------------- stage 2
@@ -709,7 +751,9 @@ def export_rows(res: dict) -> dict:
     total = (res.get("totals") or {}).get("isk_per_day", 0) or 0
     fuel = round((res.get("totals") or {}).get("fuel_isk_per_day") or 0)   # a jump freighter's isotopes (#448)
     unpaid = round((res.get("totals") or {}).get("unpaid_isk_per_day") or 0)   # no courier pays to ship it (#473)
-    rest = round(total + fuel + unpaid - sum(r["isk_per_day"] for r in rows))
+    contracts = round(sum((res.get("totals") or {}).get(k) or 0
+                          for k in ("contract_out_isk_per_day", "contract_in_isk_per_day")))   # #474
+    rest = round(total + fuel + unpaid + contracts - sum(r["isk_per_day"] for r in rows))
     if has_plan_basis:
         rest_label = "Not split by colony: rounding and small leftovers the plan doesn't sell"
     else:
@@ -718,6 +762,7 @@ def export_rows(res: dict) -> dict:
     return {"rows": rows, "rest": rest, "rest_label": rest_label, "total": total, "fuel": -fuel,
             "fuel_label": "Not split by colony: jump freighter isotopes for your own trips",
             "unpaid": -unpaid, "unpaid_label": "Not split by colony: products no courier pays to ship, not counted as income",
+            "contracts": -contracts, "contracts_label": "Not split by colony: courier contracts priced per contract",
             "basis": PLAN_BASIS if has_plan_basis else
             "plan, older save: value added less customs; bought-input costs are in the reconciling row"}
 
@@ -755,10 +800,9 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     slots_by_ccu: Dict[int, int] = defaultdict(int)
     for c in eligible:
         slots_by_ccu[int(c["ccu_level"])] += int(c["slots"])
-    instances, planets, scope, sources, err = _solve(pi, s, systems, hub["system_id"], area, len(eligible),
-                                                  total_slots, max_slots, slots_by_ccu, prices, templates,
-                                                  overrides, head_yield, eligible, buy or {}, buy_cap or {},
-                                                  sell_channels)
+    instances, planets, scope, sources, err, realized, contracts = _solve(
+        pi, s, systems, hub["system_id"], area, len(eligible), total_slots, max_slots, slots_by_ccu, prices, templates,
+        overrides, head_yield, eligible, buy or {}, buy_cap or {}, sell_channels)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
     pool = {t: sum(chs.values()) for t, chs in sources.items()}
@@ -896,6 +940,8 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             bought_units[t] += q
     for t, q in bought_units.items():
         produced[t] += q
+    # #474: a product a per-contract courier leg could carry counts at what the solve's split of it earns
+    prices = {**prices, **realized}
     sold = sorted(({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "units_per_day": round(produced[t] - consumed[t], 1),
                     "isk_per_day": round(prices.get(t, 0.0) * keep * (produced[t] - consumed[t])),
                     "m3_per_week": round((produced[t] - consumed[t]) * pi.volume(t) * 7, 1)}
@@ -933,7 +979,8 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             "route": route,
         })
 
-    revenue = sum(r["isk_per_day"] for r in sold) - buy_day
+    contract_day = sum(contracts.values())   # #474: per-contract courier prices the solve paid for, per day
+    revenue = sum(r["isk_per_day"] for r in sold) - buy_day - contract_day
     tax_day = sum(x["tax_per_day"] for x in colonies)
     used_sys = sorted({x["system_id"] for x in colonies})
     miners = sum(1 for x in colonies if x["kind"] == "miner")
@@ -953,6 +1000,9 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         "buy_isk_per_day": round(buy_day),
         "capital_isk": round(buy_day * capital_days(s)),
     }
+    if contract_day:
+        totals["contract_out_isk_per_day"] = round(contracts.get("out", 0.0))
+        totals["contract_in_isk_per_day"] = round(contracts.get("in", 0.0))
     # #410: name the cap that actually holds each factory below full speed (space, market, budget or inputs)
     caps = {t: sum(v.values()) for t, v in (buy_cap or {}).items() if v}
     saturated = {t for t, q in bought_units.items() if t in caps and caps[t] > 0 and q >= 0.99 * caps[t]}

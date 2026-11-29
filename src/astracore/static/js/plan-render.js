@@ -214,7 +214,8 @@ function incomeCheckHTML(res) {
   const small = x => Math.abs(x) < Math.max(5e5, 0.01 * Math.max(Math.abs(c.plan), Math.abs(c.paid)));
   const day = x => `${isk(x)} ISK/day`;
   const costs = [!small(c.customs) && `customs (${isk(c.customs)})`, !small(c.inputs) && `bought inputs (${isk(c.inputs)})`,
-    !small(c.fuel || 0) && `isotopes for the trip that brings inputs (${isk(c.fuel)})`].filter(Boolean);
+    !small(c.fuel || 0) && `isotopes for the trip that brings inputs (${isk(c.fuel)})`,
+    !small(c.contracts_in || 0) && `courier contracts that bring inputs (${isk(c.contracts_in)})`].filter(Boolean);
   const parts = [];
   if (costs.length) parts.push(`that figure is after ${costs.join(' and ')}, which you pay apart from the batches`);
   if (!small(c.held)) parts.push(`${day(c.held)} sits in held-back batches and pays out with a later one`);
@@ -397,7 +398,7 @@ function renderSelling(res) {
       <div class="muted itemlist">${items}</div>`;
     if (!regional && b.note) h += `<div class="warnbox">${esc(b.note)}</div>`;
     h += sellOrdersHTML(b);
-    if (b.contract && b.contract.type === 'Courier')
+    if (b.contract && b.contract.type === 'Courier' && !b.unpaid)   // #473: no courier pays: no contract to make
       h += `<div class="muted contract-note">Contract: Courier${b.contract.courier && b.contract.courier !== b.contract.assign_to ? ` (${esc(b.contract.courier)})` : ''} · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
             reward <b>${num(b.contract.reward)}</b> · collateral <b>${num(b.contract.collateral)}</b> · ${b.contract.expiration} / ${b.contract.completion}
             ${b.contract.contracts_needed > 1 ? ` · split into ${b.contract.contracts_needed} contracts (max m³)` : ''}</div>`

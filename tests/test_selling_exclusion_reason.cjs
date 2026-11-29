@@ -75,7 +75,7 @@ test('every reason is listed, and a higher figure says it earns more than the su
 // ---- the wizard: the one-system audit case (self-haul 146.4M/day, courier 128.4M/day suggested) ----
 function wizard(trip) {
   const ctx = {
-    results: {}, value: (step, r) => r.income, minutesPerWeek: (o, r) => r.minutes, iskPerHour: () => 0,
+    results: {}, value: (step, r) => r.income, minutesPerWeek: (o, r) => r.minutes, iskPerHour: () => 0, iskRound: v => `${Math.round(v / 1e6)}M`, goalLabel: () => 'Maximum ISK',
     optOf: (step, id) => step.options.find(o => o.id === id), esc: v => String(v).replace(/</g, '&lt;'),
     AC: {icon: () => '', aboutSame: (a, b) => Math.abs(a - b) < 1e6}, FLOW, HOME_MARKET: 'Fictional Region',
     cannotChangeHTML: () => '', isk: v => `${v / 1e6}M`, duration: String, m3: String,

@@ -1,8 +1,7 @@
 {% extends "base.html" %}
 {% from "_artwork.html" import artwork %}
-{% block head %}{{ super() }}<link rel="stylesheet" href="{{ asset('css/money-slider.css') }}">
+{% block head %}{{ super() }}
 <link rel="stylesheet" href="{{ asset('css/plan.css') }}">
-<script src="{{ asset('js/money-slider.js') }}" defer></script>
 <script src="{{ asset('js/plan-warnings.js') }}" defer></script>
 <script src="{{ asset('js/print-checklist.js') }}" defer></script>
 <script src="{{ asset('js/help.js') }}" defer></script>
@@ -26,11 +25,7 @@
         <button data-v="0">Set and forget</button><button data-v="50">Balanced</button><button data-v="100">Max ISK</button>
       </div>
     </div>
-    <div class="ctl">
-      <label>Value of an hour of active PI time</label>
-      <div id="hour"></div>
-      <div class="hint" id="h-effort"></div>
-    </div>
+    <div class="hint" id="h-effort"></div>
     <div class="ctl">
       <label>Extractor cycle <output id="o-cycle_days"></output></label>
       <input type="range" id="cycle_days" min="1" max="7" step="1">

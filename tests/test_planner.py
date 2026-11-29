@@ -93,27 +93,30 @@ def test_max_tier_1_means_no_factories(pi):
     assert all(x.kind == "miner" for x in res)
 
 
-def test_time_weights_follow_the_value_of_your_time():
+def test_time_weights_follow_the_goal():
     passive, balanced, most = (time_weights(Settings(effort=e)) for e in (0, 50, 100))
     assert passive["isk_per_m3"] > balanced["isk_per_m3"] > most["isk_per_m3"] == 0
     assert most["isk_per_system"] == most["isk_per_factory"] == 0
-    own = time_weights(Settings(effort=0, hour_isk=0))           # the pilot's own value wins over the goal
-    assert own == most
-    double = time_weights(Settings(effort=50, hour_isk=2 * HOUR_DEFAULTS["balanced"]))
-    assert double["isk_per_m3"] == 2 * balanced["isk_per_m3"]
+    # #464: an own value of time is retired. A stored one (200M ISK/h made courier routes plan nothing) is ignored.
+    assert time_weights(Settings(effort=0, hour_isk=0)) == passive
+    assert time_weights(Settings(effort=50, hour_isk=200e6)) == balanced
+    assert Settings.from_json('{"effort": 50, "hour_isk": 200000000}').hour_isk == -1
+    assert hour_value({"effort": 100, "hour_isk": 200e6}) == 0 and hour_value({}) == HOUR_DEFAULTS["balanced"]
+    # below the ~150M ISK/h where a courier route from deep null planned nothing at all
+    assert max(HOUR_DEFAULTS.values()) < 150e6
     # the same minutes as the time estimate: 20 min per 60,000 m3, 5 min per system per pickup round,
     # 3 min per factory restock per extractor cycle
-    s = Settings(effort=50, hour_isk=60e6, ship_every_days=7, cycle_days=3)
-    w = time_weights(s)
-    assert w["isk_per_m3"] == 1e6 * 20 / 60000
-    assert w["isk_per_system"] == 1e6 * 5 / 7 and w["isk_per_factory"] == 1e6 * 3 / 3
+    w = time_weights(Settings(effort=0, ship_every_days=7, cycle_days=3))
+    per_min = HOUR_DEFAULTS["passive"] / 60
+    assert w["isk_per_m3"] == pytest.approx(per_min * 20 / 60000)
+    assert w["isk_per_system"] == pytest.approx(per_min * 5 / 7) and w["isk_per_factory"] == pytest.approx(per_min * 3 / 3)
     assert hour_value(Settings(effort=30)) == HOUR_DEFAULTS["balanced"]
 
 
 def test_valuing_time_more_never_plans_more_work(pi):
-    def run(hour):
-        return _plan(pi, effort=50, hour_isk=hour, max_tier=2)["totals"]
-    cheap, dear = run(0), run(5e9)
+    def run(effort):
+        return _plan(pi, effort=effort, max_tier=2)["totals"]
+    cheap, dear = run(100), run(0)
     assert dear["m3_per_week"] <= cheap["m3_per_week"] and dear["systems"] <= cheap["systems"]
     assert dear["isk_per_day"] <= cheap["isk_per_day"]
 
@@ -714,8 +717,8 @@ def test_self_haul_sends_one_hangar_to_one_hub_unless_the_gain_beats_a_trip(pi):
     plan = selling.sell_plan(pi, s, far, "Konora", {2396: 1_000_000, 2329: 100_000}, per_day=False, local=False,
                              self_haul=True)
     assert {b["channel"] for b in plan["batches"]} == {"jita_self", "amarr_self"}   # each hub pays 40M+ more: worth a trip
-    assert selling.extra_trip_isk(Settings(hour_isk=0)) == selling.EXTRA_TRIP_FLOOR_ISK
-    assert selling.extra_trip_isk(Settings(hour_isk=120e6)) == pytest.approx(60e6)
+    assert selling.extra_trip_isk(Settings(effort=100)) == selling.EXTRA_TRIP_FLOOR_ISK
+    assert selling.extra_trip_isk(Settings(effort=0)) == pytest.approx(HOUR_DEFAULTS["passive"] / 2)
 
 
 def test_self_haul_note_only_names_a_courier_pickup_within_reach(pi, monkeypatch):

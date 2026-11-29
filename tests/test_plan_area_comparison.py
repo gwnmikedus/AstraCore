@@ -81,7 +81,7 @@ def test_actual_plan_can_choose_a_lower_heuristic_score(pi, monkeypatch):
 
 
 def test_time_preference_selects_the_plan_fitting_the_goal(pi, monkeypatch):
-    ctx = context(pi, Settings(auto_area=True, hour_isk=60e6, max_jumps=0))
+    ctx = context(pi, Settings(auto_area=True, effort=0, max_jumps=0))
     monkeypatch.setattr(service, '_area_context', lambda base, candidate: {
         **base, 's': Settings(selected_constellations=[candidate['hub']['constellation_id']]),
         'hub': candidate['hub']['name']})
@@ -94,7 +94,7 @@ def test_time_preference_selects_the_plan_fitting_the_goal(pi, monkeypatch):
 
     monkeypatch.setattr(service, '_run_plan', plan)
     assert service.run_plan(ctx)['hub'] != 'HUB'
-    ctx['solve_s'].hour_isk = 0
+    ctx['solve_s'].effort = 100
     assert service.run_plan(ctx)['hub'] == 'HUB'
 
 
@@ -188,7 +188,7 @@ def test_stream_progress_is_not_a_terminal_event(monkeypatch):
 
 
 def test_empty_candidate_never_hides_a_productive_plan(pi, monkeypatch):
-    ctx = context(pi, Settings(auto_area=True, hour_isk=1e12, max_jumps=0))
+    ctx = context(pi, Settings(auto_area=True, effort=0, max_jumps=0))
     monkeypatch.setattr(service, '_area_context', lambda base, candidate: {
         **base, 's': Settings(selected_constellations=[candidate['hub']['constellation_id']]),
         'hub': candidate['hub']['name']})

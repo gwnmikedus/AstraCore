@@ -22,19 +22,14 @@ const labels = {
 };
 const HOUR_DEFAULT = PLAN_DATA.hour_defaults;   // settings.HOUR_DEFAULTS
 const goalOf = e => e <= 25 ? 'passive' : e <= 75 ? 'balanced' : 'max';
-const hourDefault = () => HOUR_DEFAULT[goalOf(S.effort)];
-const hourValue = () => (+S.hour_isk >= 0 ? +S.hour_isk : hourDefault());
-let hourControl = null;
+// ISK an hour of extra work has to earn for the goal (#464): fixed per goal, no own value of time.
+const hourValue = () => HOUR_DEFAULT[goalOf(S.effort)];
 function setGoal(v) {
   S.effort = +v;
   document.querySelectorAll('#goal button').forEach(b => b.classList.toggle('on', goalOf(+b.dataset.v) === goalOf(+v)));
-  if (hourControl) hourControl.setValue(hourValue(), hourDefault(), +S.hour_isk < 0);
 }
 function init() {
   for (const k of ['max_jumps', 'cycle_days', 'per_planet', 'ship_every_days']) $(k).value = S[k];
-  $('hour').innerHTML = AC.moneySliderHTML('hour-isk', hourValue());
-  hourControl = AC.wireMoneySlider($('hour'), {value: hourValue(), defaultValue: hourDefault(), isDefault: +S.hour_isk < 0,
-    onCommit: (value, {useDefault}) => { S.hour_isk = useDefault || value === hourDefault() ? -1 : value; schedule(0); }});
   setGoal(S.effort);
   for (const k of CHANNELS) $(k).checked = !!S[k];
   $('max_systems').value = S.max_systems === 0 ? 11 : S.max_systems;
@@ -69,7 +64,7 @@ function showLabels() { for (const k in labels) { const o = $('o-' + k); if (o) 
 function state() {
   const ms = +$('max_systems').value;
   return {
-    auto_area: $('auto_area').checked, effort: S.effort, hour_isk: +S.hour_isk, max_tier: S.max_tier, max_systems: ms >= 11 ? 0 : ms,
+    auto_area: $('auto_area').checked, effort: S.effort, max_tier: S.max_tier, max_systems: ms >= 11 ? 0 : ms,
     max_jumps: +$('max_jumps').value, cycle_days: +$('cycle_days').value, per_planet: +$('per_planet').value,
     cross_character: $('cross_character').checked, cross_character_set: crossSet, hub_system: $('hub_system').value,
     buy_inputs: $('buy_inputs').checked, input_budget_isk: Math.max(0, +$('input_budget_b').value || 0) * 1e9,
@@ -108,7 +103,7 @@ async function update(apply = false) {
     $('preview-status').textContent = res.error ? 'Preview unavailable. Your settings were not applied.' : apply ? 'Settings applied and downloads match this plan. Operate keeps tracking your active plan until you save this one.' : 'Preview only. Apply these settings before downloading or saving this plan.';
     render(res, st);
     if (apply && !res.error && res.result_id) planBar(res.result_id);
-    const key = JSON.stringify({...st, effort: null, hour_isk: null});
+    const key = JSON.stringify({...st, effort: null});
     if (key !== altKey) { altKey = key; loadAlts(st); } else markAlt();
   } catch (e) { if (my === updateSeq && e.name !== 'AbortError') $('result').innerHTML = '<p class="bad">' + esc(e) + '</p>'; }
   finally { if (apply) applying = false; if (my === updateSeq) { $('busy').hidden = true; $('result').classList.remove('loading'); } }
@@ -136,14 +131,13 @@ async function loadAlts(st) {
       <div class="muted">${m3(a.totals.m3_per_week)}/wk · ${a.totals.systems} systems · ${a.totals.colonies}/${a.totals.slots_total} slots</div>
       <div class="muted">${esc(a.mix)}</div>
     </div>`).join('');
-  document.querySelectorAll('.alt[data-effort]').forEach(el => el.onclick = () => { S.hour_isk = -1; setGoal(el.dataset.effort); schedule(0); });
-  $('alts-note').textContent = '- each at its goal’s default value of your time; click one to load it';
+  document.querySelectorAll('.alt[data-effort]').forEach(el => el.onclick = () => { setGoal(el.dataset.effort); schedule(0); });
+  $('alts-note').textContent = '- click one to load it';
   markAlt();
 }
 function markAlt() {
-  const own = +S.hour_isk >= 0;
   document.querySelectorAll('.alt[data-effort]').forEach(el =>
-    el.classList.toggle('cur', !own && goalOf(+el.dataset.effort) === goalOf(S.effort)));
+    el.classList.toggle('cur', goalOf(+el.dataset.effort) === goalOf(S.effort)));
 }
 
 // ---- rendering (planHTML and friends: js/plan-render.js) --------------------------------
@@ -177,8 +171,8 @@ function render(res, st) {
   updateSellingCoverage(res.selling_coverage);
   const w = res.weights || {};
   $('h-effort').textContent = w.isk_per_m3 !== undefined
-    ? (w.isk_per_m3 > 0 ? `Weighed against your time: each m³ hauled costs ${num(w.isk_per_m3)} ISK, each system on the pickup round ` +
-       `${isk(w.isk_per_system)}/day and each factory to restock ${isk(w.isk_per_factory)}/day.` : 'Only income counts: your time is valued at 0.') : '';
+    ? (w.isk_per_m3 > 0 ? `Extra work has to earn ${AC.iskRound(hourValue())} ISK an hour: each m³ hauled is weighed at ${num(w.isk_per_m3)} ISK, each system on the pickup round ` +
+       `${isk(w.isk_per_system)}/day and each factory to restock ${isk(w.isk_per_factory)}/day.` : 'Only income counts: extra work is taken on for any extra ISK.') : '';
   EXPORT_Q = res.result_id ? '?result=' + encodeURIComponent(res.result_id) : '';
   $('result').innerHTML = planHTML(res);
   if (!res.result_id) {

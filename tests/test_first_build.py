@@ -572,12 +572,12 @@ def test_your_own_home_trip_is_priced_at_your_hour_value(pi):
         "location_id": 1_000_000_000_123, "system_id": 3, "station": None, "system": None, "units": 5,
         "structure": True}}}
     cheap_time = _build(pi, _cc_only(), local=True, books=books, area=AREA, courier_routes=ROUTES,
-                        settings={"cycle_days": 2, "hour_isk": 0})["command_centers"][0]
+                        settings={"cycle_days": 2, "effort": 100})["command_centers"][0]
     assert cheap_time["where"] == checklist.LOCAL_MARKET
     assert cheap_time["trip"]["jumps"] == 2 and "your trip: 2 jumps each way" in cheap_time["haul_note"]
-    # 2 jumps each way at 1.5 min + handling: at 90M ISK/h that trip outweighs the courier for 3 command centers
+    # 2 jumps each way at 1.5 min + handling: at Set and forget's 90M ISK/h that trip outweighs the courier for 3 CCs
     dear_time = _build(pi, _cc_only(), local=True, books=books, area=AREA, courier_routes=ROUTES,
-                       settings={"cycle_days": 2, "hour_isk": 90e6})["command_centers"][0]
+                       settings={"cycle_days": 2, "effort": 0})["command_centers"][0]
     assert dear_time["where"] != checklist.LOCAL_MARKET
     trip = checklist.own_trip(2, 3000, 60e6)
     assert trip["minutes"] == 2 * 2 * checklist.MIN_PER_JUMP + 1.0 and trip["isk"] == round(trip["minutes"] * 1e6)

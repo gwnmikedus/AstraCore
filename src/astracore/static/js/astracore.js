@@ -216,7 +216,7 @@
         },
         balanced: {
           title: 'A little more industry. When it earns its keep.',
-          description: 'Combine miner output in factory colonies where the extra income justifies restocking. Your real plan compares that work against the value of your time.',
+          description: 'Combine miner output in factory colonies where the extra income justifies restocking. Your real plan takes that work on only when it earns what your goal asks per extra hour.',
           product: 'Mechanical Parts', tier: 'Produce P2',
           planets: 'Restart, collect, and supply your factories.',
           tradeoff: 'More inputs to move; more value per cubic metre.',

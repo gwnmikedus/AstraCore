@@ -160,7 +160,7 @@ def test_a_plan_below_p4_explains_where_p4_dropped_out():
 
 
 def test_a_tiny_budget_is_the_reason_even_when_restock_time_makes_that_speed_lose():
-    row = judge(settings(input_budget_isk=5e6, hour_isk=90e6, effort=50))
+    row = judge(settings(input_budget_isk=5e6, effort=0))
     assert row['per_day'] < 0                     # the restock visit costs more than so little output earns
     assert row['code'] == 'budget' and 'At that speed one colony would lose about' in row['text']
     assert 'It can run at 2%' in row['text']

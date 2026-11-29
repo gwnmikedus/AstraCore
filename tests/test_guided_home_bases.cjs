@@ -32,7 +32,7 @@ function context(extra = {}) {
   const node = id => nodes[id] ||= {id, value: '', hidden: false, innerHTML: '', disabled: false, isConnected: true,
     dataset: {}, focus() {}, insertAdjacentHTML(_, html) { this.innerHTML += html; }, querySelectorAll: () => []};
   const ctx = {$: node, esc: s => String(s).replace(/</g, '&lt;'), isk: n => `${n / 1e6}M`, num: n => String(n),
-    m3: n => `${n} m³`, API: '/pi/api', URLSearchParams, FLOW, iskPerHour: () => 0, AC: {icon: () => ''},
+    m3: n => `${n} m³`, API: '/pi/api', URLSearchParams, FLOW, iskPerHour: () => 0, iskRound: v => `${Math.round(v / 1e6)}M`, goalLabel: () => 'Maximum ISK', AC: {icon: () => ''},
     compareBase: () => ({home_system: 'Fictional Home', max_jumps: 8}), ...extra};
   vm.createContext(ctx);
   vm.runInContext(block, ctx);

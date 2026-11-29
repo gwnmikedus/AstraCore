@@ -13,6 +13,13 @@
             : a >= 1e3 ? fmt(x / 1e3, 0) + 'k' : fmt(x, 0);
     return nz(s);
   };
+  // A rounded ISK rate for prose ("45M", "1.2B"): whole millions, no ".0" (#464).
+  const iskRound = v => {
+    if (!ok(v)) return '–';
+    const x = +v, a = Math.abs(x);
+    return nz(a >= 1e9 ? fmt(x / 1e9, 1).replace(/\.0$/, '') + 'B' : a >= 1e6 ? fmt(Math.round(x / 1e6), 0) + 'M'
+      : a >= 1e3 ? fmt(Math.round(x / 1e3), 0) + 'k' : fmt(x, 0));
+  };
   const m3 = v => ok(v) ? num(v, (Math.abs(+v) > 0 && Math.abs(+v) < 10) ? 1 : 0) + ' m³' : '–';
   const count = v => ok(v) ? num(Math.round(+v)) : '–';
   const pct = (v, d = 1) => {
@@ -37,5 +44,5 @@
   const hourlyIsk = (week, minutes) =>
     week == null || !(+minutes > 0) || !Number.isFinite(+minutes) ? null : week / (minutes / 60);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
-  window.AC = Object.assign(window.AC || {}, {num, isk, m3, count, pct, ago, duration, hourlyIsk, esc});
+  window.AC = Object.assign(window.AC || {}, {num, isk, iskRound, m3, count, pct, ago, duration, hourlyIsk, esc});
 })();

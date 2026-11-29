@@ -80,7 +80,7 @@ class Settings:
     input_budget_isk: float = 0.0    # ISK you want tied up in bought inputs; 0 = no limit
 
     # --- Wizard state (was browser localStorage) ----------------------------------
-    hour_isk: float = -1.0          # what an hour of your time is worth (drives the planner); -1 = the goal's default
+    hour_isk: float = -1.0          # retired (#464): always -1, the goal sets how extra effort is weighed
     guide_step: int = 0             # where the plan wizard was left
     answered: List[str] = field(default_factory=list)   # wizard questions the user has answered
 
@@ -112,6 +112,7 @@ class Settings:
             for f in fields(cls):
                 if f.name in data:
                     setattr(s, f.name, data[f.name])
+            s.hour_isk = -1.0   # retired (#464): an own value of your time is no longer used
             if not isinstance(s.own_couriers, list):
                 s.own_couriers = []
             s.own_couriers = [c for c in s.own_couriers if isinstance(c, dict)]
@@ -139,13 +140,14 @@ class Settings:
         data = asdict(self)
         for name in UI_FIELDS:
             data.pop(name, None)
+        data.pop("hour_isk", None)   # retired (#464): never part of what a plan depends on
         return json.dumps(data, sort_keys=True)
 
     def update(self, data: dict) -> None:
         """Apply values from a JSON body or HTML form, coercing to each field's type."""
         bools = set(data.get("__bool_fields__", []))
         for f in fields(self):
-            if f.name in OWN_FIELDS:
+            if f.name in OWN_FIELDS or f.name == "hour_isk":   # hour_isk: retired (#464)
                 continue
             cur = getattr(self, f.name)
             if isinstance(cur, bool):
@@ -198,10 +200,13 @@ class Settings:
             setattr(self, name, val)
 
 
-# What an hour of your time is worth when you haven't set it yourself, per goal (the guided setup's
-# first question). "Max ISK" values time at 0: only income counts.
+# How each goal (the guided setup's first question) weighs extra effort, as ISK per hour of extra work: the
+# planner takes on more hauling, systems or factory restocks only when they earn at least this much per hour
+# they add. Fixed per goal, no longer the pilot's own value of time (#464): PI fills time you wouldn't rat in,
+# and above ~150M ISK/h a courier route plans nothing at all. Between 0 and ~90M plans differ by a few percent.
+# "Max ISK" counts income only.
 GOAL_EFFORT = {"passive": 0, "balanced": 50, "max": 100}
-HOUR_DEFAULTS = {"passive": 300e6, "balanced": 90e6, "max": 0.0}
+HOUR_DEFAULTS = {"passive": 90e6, "balanced": 45e6, "max": 0.0}
 
 
 AUTO_TEAMWORK_TIER = 3   # from this tier up a factory chain rarely fits one character's slots
@@ -220,13 +225,15 @@ def goal_of(effort: int) -> str:
     return "passive" if effort <= 25 else "balanced" if effort <= 75 else "max"
 
 
-def hour_value(s: "Settings") -> float:
-    """ISK one hour of the pilot's time is worth: their own value, or their goal's default."""
+def hour_value(s) -> float:
+    """ISK per hour of extra effort the pilot's goal asks for (HOUR_DEFAULTS), for Settings or a saved plan's
+    settings dict (no effort = Balanced). A stored own value (`hour_isk`, retired in #464) is ignored."""
+    effort = s.get("effort", 50) if isinstance(s, dict) else getattr(s, "effort", 50)
     try:
-        own = float(s.hour_isk)
+        effort = int(effort if effort is not None else 50)
     except (TypeError, ValueError):
-        own = -1.0
-    return own if own >= 0 else HOUR_DEFAULTS[goal_of(int(s.effort))]
+        effort = 50
+    return HOUR_DEFAULTS[goal_of(effort)]
 
 
 def time_weights(s: "Settings") -> dict:

@@ -72,7 +72,7 @@ def test_time_estimate_includes_the_trip_for_self_haul_plans():
 def test_selling_compares_own_production_with_bought_inputs_and_warns(browser, eve, pi, monkeypatch):
     outside_context(monkeypatch, pi)
     monkeypatch.setattr(haul, 'TRIP_CAPACITY_M3', 5000)   # this small fixture's batch is past a "load"
-    monkeypatch.setattr(haul, 'isk_per_m3', lambda s, dropoff: {})   # about the warning, not the trip charge (#386)
+    monkeypatch.setattr(haul, 'trip_isk', lambda s, dropoff: {})   # about the warning, not the trip charge (#386, #448)
     client = browser()
     sso_login(client, eve, new_id(), 'Fictional hauling pilot')
     pid = me(client)
@@ -98,4 +98,4 @@ def test_selling_compares_own_production_with_bought_inputs_and_warns(browser, e
     assert 'self_haul_volume' in codes and codes['self_haul_volume']['level'] == 'warn'
     assert 'sell' in codes['self_haul_volume']['steps']
     assert 'self_haul_inputs' not in codes
-    assert 'minutes a week' in codes['self_haul']['text']
+    assert 'a week of your time' in codes['self_haul']['text']

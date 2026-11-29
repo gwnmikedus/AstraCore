@@ -27,7 +27,7 @@ from .planner import courier_reach as courier_reach_mod
 from .planner import hub_reach
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
-from .static_data import dalshooth, sde_loader, carrier
+from .static_data import dalshooth, jump_map, sde_loader, carrier, destinations
 
 log = logging.getLogger("astracore")
 REQUIRED_SCOPES = set(PI_REQUIRED.scopes)
@@ -341,6 +341,111 @@ async def courier_reach(dropoff: str, area: Optional[dict]) -> None:
         pass   # ESI not answering only means no courier yet: the next plan asks again
 
 
+async def courier_quotes(dropoff: str) -> None:
+    """Ask the public couriers that quote any route (Red Frog, Black Frog, PushX, #429) for their price from the
+    drop-off to Jita and Amarr, at most once a day per route. Never fails a page: without an answer the recorded
+    routes stand."""
+    if not dropoff:
+        return
+    try:
+        await carrier.refresh_quotes([dropoff])
+    except Exception:  # noqa: BLE001 - a courier's calculator must never break a plan
+        log.exception("courier quotes for %s", dropoff)
+
+
+def _hub_system(name: str) -> str:
+    """The solar system of a market hub station (Jita 4-4 -> Jita); other names unchanged."""
+    return carrier.MARKET_HUBS[name]["label"] if name in carrier.MARKET_HUBS else name
+
+
+async def _own_courier_lookups(entry: dict, previous: Optional[dict], spell: bool = False) -> List[str]:
+    """Fill in what an own courier needs from EVE (in place): the systems' exact spelling when the universe
+    list isn't loaded (`spell`), the gate jumps when it charges per jump and no jump count was typed, and the
+    corporation's id for contract recognition. Returns notes for the pilot; raises ValueError when a system
+    doesn't exist or the jumps can't be found (the pilot can type them)."""
+    from astracore.esi import public
+    notes: List[str] = []
+    same_corp = previous and (previous.get("corp_name") or "").casefold() == entry["corp_name"].casefold()
+    if entry["corp_name"] and same_corp and previous.get("corp_id"):
+        entry["corp_id"] = int(previous["corp_id"])
+    for k in ("pickup", "dest"):          # spelled when it was saved before
+        if previous and entry[k].casefold() == str(previous.get(k) or "").casefold():
+            entry[k] = previous[k]
+    unspelled = [k for k in ("pickup", "dest") if spell and entry[k] not in carrier.MARKET_HUBS
+                 and not (previous and entry[k] == previous.get(k))]
+    spelled = False
+    need_jumps = entry["per_jump"] > 0 and entry["jumps"] is None
+    need_corp = bool(entry["corp_name"]) and not entry["corp_id"]
+    if not unspelled and not need_jumps and not need_corp:
+        return notes
+    try:
+        async with ESIClient() as esi:
+            if unspelled:
+                found = await public.resolve_names(esi, [entry[k] for k in unspelled])
+                names = {s["name"].casefold(): s["name"] for s in found.get("systems", [])}
+                for k in unspelled:
+                    if entry[k].casefold() not in names:
+                        raise ValueError(f"No solar system called {entry[k]}. Check the spelling.")
+                    entry[k] = names[entry[k].casefold()]
+                spelled = True
+            if need_jumps:
+                ends = [_hub_system(entry["pickup"]), _hub_system(entry["dest"])]
+                ids = await courier_reach_mod._system_ids(esi, ends)
+                a, b = (ids.get(n.casefold()) for n in ends)
+                path = await public.route(esi, a, b) if a and b else None
+                if not path:
+                    raise ValueError(f"Couldn’t find a gate route from {ends[0]} to {ends[1]}. Enter the number of jumps.")
+                entry["jumps"] = len(path) - 1
+            if need_corp:
+                found = await public.resolve_names(esi, [entry["corp_name"]])
+                corp = next((c for c in found.get("corporations", [])
+                             if c.get("name", "").casefold() == entry["corp_name"].casefold()), None)
+                if corp:
+                    entry["corp_name"], entry["corp_id"] = corp["name"], int(corp["id"])
+                else:
+                    notes.append(f"EVE knows no corporation called {entry['corp_name']}: its contracts aren’t recognised.")
+    except esi_errors.ESIError:
+        if need_jumps and entry["jumps"] is None:
+            raise ValueError("EVE didn’t answer, so the jumps couldn’t be looked up. Enter the number of jumps.") from None
+        if need_corp and not entry["corp_id"]:
+            notes.append(f"EVE didn’t answer, so contracts to {entry['corp_name']} aren’t recognised yet. Save it again later.")
+        if unspelled and not spelled:
+            notes.append("EVE didn’t answer, so the system names are saved as you typed them.")
+    return notes
+
+
+async def save_own_courier(profile_id: int, data: dict) -> List[str]:
+    """Add or change one of the pilot's own couriers (#428). Returns notes for the pilot; raises ValueError
+    with a sentence when the entry can't be saved."""
+    from .static_data import universe
+    systems = universe.cached()
+    entry = carrier.clean_own(data, systems)
+    s = store.load_settings(profile_id)
+    previous = next((c for c in s.own_couriers if c.get("id") == entry["id"]), None)
+    if previous is None and len(s.own_couriers) >= carrier.OWN_MAX:
+        raise ValueError(f"You can keep up to {carrier.OWN_MAX} own couriers. Remove one first.")
+    notes = await _own_courier_lookups(entry, previous, spell=not systems)
+    s = store.load_settings(profile_id)     # what is saved now (the lookups can take a moment)
+    if any(c.get("id") == entry["id"] for c in s.own_couriers):
+        s.own_couriers = [entry if c.get("id") == entry["id"] else c for c in s.own_couriers]
+    else:
+        s.own_couriers = s.own_couriers + [entry]
+    store.save_settings(profile_id, s)
+    carrier.use_own(s.own_couriers)
+    return notes
+
+
+def remove_own_courier(profile_id: int, courier_id: str) -> bool:
+    s = store.load_settings(profile_id)
+    kept = [c for c in s.own_couriers if c.get("id") != courier_id]
+    if len(kept) == len(s.own_couriers):
+        return False
+    s.own_couriers = kept
+    store.save_settings(profile_id, s)
+    carrier.use_own(kept)
+    return True
+
+
 async def hub_distance(dropoff: str, area: Optional[dict]) -> None:
     """Look up the gate distance from the drop-off to Jita and Amarr once (hub_reach.ensure), so a self-haul
     trip is timed and charged by the real route (#389, #386). Never fails a page: without ESI the trip stays
@@ -354,9 +459,20 @@ async def hub_distance(dropoff: str, area: Optional[dict]) -> None:
         pass
 
 
+async def jump_data() -> None:
+    """Load the star map, jump freighter stats and isotope prices a jump freighter trip needs, when missing or due
+    (static_data/jump_map.py, #427). Never fails a page: without them the trip stays a labelled estimate."""
+    try:
+        async with ESIClient() as esi:
+            await jump_map.ensure(esi)
+    except esi_errors.ESIError:
+        pass
+
+
 async def planning_context(profile_id: int, s: Optional[Settings] = None, persist_default: bool = True) -> dict:
     """Everything a plan needs. `s` = settings to plan with (default: the profile's saved ones)."""
     s = s or store.load_settings(profile_id)
+    carrier.use_own(s.own_couriers)    # the couriers these settings price with (#428)
     chars = planning_characters(profile_id)
     outage = esi_errors.Outage()     # what couldn't be refreshed: pages show a banner, not an error
     pi, tpl = await load_static()
@@ -370,7 +486,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
             store.save_settings(profile_id, saved)
     systems = ({int(k): v for k, v in area["systems"].items()} if s.auto_area or s.home_system else
                space_mod.selected_systems(area, s.selected_constellations)) if area else {}
-    books = await market_data(pi, outage)
+    market_access = destinations.access(chars)   # coalition markets: docking access per character (#272)
+    books = destinations.without_denied(await market_data(pi, outage), market_access)
     cal = calibrated_yield(chars, area) if s.auto_calibrate else None
     head_yield = cal or s.head_yield_per_hour
     # planet richness: your manual overrides win, then what your own extractors measured
@@ -381,11 +498,14 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     hub = optimizer.resolve_hub(area, s, systems, overrides) if area and systems else None
     dropoff = hub["name"] if hub else ""
     local = selling.in_home(dropoff, area)
+    await courier_quotes(dropoff)
     await courier_reach(dropoff, area)
     await hub_distance(dropoff, area)
     origin, origin_jumps = selling.courier_origin(dropoff, area)
     seller = skills_mod.best_seller(chars)
-    sell_s = skills_mod.apply(s, seller)   # taxes of the character who sells
+    sell_s = skills_mod.with_jump_pilot(skills_mod.apply(s, seller), chars)   # taxes of the seller, jump skills
+    if sell_s.use_self_haul and haul.ship(sell_s) != haul.GATE:
+        await jump_data()
     solve_s = copy.deepcopy(sell_s)
     solve_s.hub_system = dropoff  # values below are computed for this drop-off
     teamwork_auto = auto_teamwork(s, sum(1 for c in chars if setups.can_plan(c)))
@@ -402,7 +522,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
                 books_refreshing=market_refreshing(), history=hist["markets"],
                 history_at=hist["at"], values=values, sell_channels=sell_channels, buy=buy, buy_cap=buy_cap, dropoff=dropoff, local=local, overrides=overrides,
                 manual_overrides=manual, origin=origin, origin_jumps=origin_jumps, seller=seller,
-                measured=measured, head_yield=head_yield, calibrated=cal, outage=outage, teamwork_auto=teamwork_auto)
+                measured=measured, head_yield=head_yield, calibrated=cal, outage=outage, teamwork_auto=teamwork_auto,
+                market_access=market_access)
 
 
 def outage_banner(ctx: dict) -> Optional[dict]:
@@ -417,14 +538,18 @@ def _sell_side(ctx, res: dict) -> None:
     """Selling plan, channel table and market-demand check for a solved plan (in place)."""
     units = {x["type_id"]: x["units_per_day"] for x in res["sold"]}
     history = ctx.get("history")
+    inbound = {src["channel"].split("_", 1)[0] for row in res.get("bought") or [] for src in row.get("sources") or []
+               if (src.get("channel") or "").endswith("_self") and src.get("units_per_day")}
     res["selling"] = selling.sell_plan(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"], units,
                                        local=ctx["local"], origin=ctx["origin"],
-                                       origin_jumps=ctx["origin_jumps"], history=history)
+                                       origin_jumps=ctx["origin_jumps"], history=history,
+                                       market_access=ctx.get("market_access"), inbound_hubs=inbound)
     res["channels"] = selling.compare_table(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"],
                                             list(units), ctx["local"], ctx["origin"], history)
     available = {k for row in res["channels"] for k in row["channels"]}
-    res["channel_labels"] = {k: selling.LABELS[k] for k in selling.PLANNER_CHANNELS if k in available}
-    res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"])
+    res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
+    res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
+    res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])
     res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
     res["demand"] = demand.assess(ctx["pi"], ctx["s"], ctx["books"], history or {},
@@ -545,10 +670,28 @@ def sell_order_fallback_note(rows: List[dict]) -> dict:
         "Refresh prices, or check back once the trade history has loaded.", steps=("sell",), level="info")
 
 
+def isotopes_off(res: dict, trip: dict) -> None:
+    """A jump freighter's isotopes are cash, like a courier fee (#448): they come off the plan's ISK/day
+    (`totals.fuel_isk_per_day`). The trips that sell products already paid theirs in their batches
+    (`selling.batches[].fuel_isk`, so `selling.net_per_day` is after them); a trip only for bought inputs, or the
+    extra loads inputs need, pay the rest (`selling.fuel_apart_per_day`). Trip time stays out of the ISK."""
+    fuel_day = float(trip.get("fuel_isk_per_day") or 0) if trip.get("fuel_charged") and trip.get("fuel_priced") else 0.0
+    if fuel_day <= 0:
+        return
+    totals, sp = res["totals"], res.get("selling") or {}
+    totals["fuel_isk_per_day"] = round(fuel_day)
+    totals["isk_per_day"] = round(totals["isk_per_day"] - fuel_day)
+    totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
+    in_batches = sum(b.get("fuel_isk") or 0 for b in sp.get("batches") or [] if not b.get("hold"))
+    days = max(1.0, float(sp.get("every_days") or trip.get("every_days") or 7))
+    sp["fuel_apart_per_day"] = max(0, round(fuel_day - in_batches / days))
+
+
 def income_check(res: dict) -> Optional[dict]:
     """How the plan's ISK/day (`totals.isk_per_day`, the headline) and what its batches pay out per day
     (`selling.net_per_day`, the Selling and Batches cards) add up, so the result can show both:
-    paid = plan + customs + inputs - held + other. The plan figure is after customs and bought inputs,
+    paid = plan + customs + inputs + fuel - held + other. The plan figure is after customs, bought inputs and
+    the isotopes of trips that only bring inputs (#448),
     which you pay apart from the batches; batches held back count in the plan but pay out with a later
     batch; `other` is courier minimum fees, the channel each batch really uses and rounding.
     None without a selling plan."""
@@ -559,8 +702,9 @@ def income_check(res: dict) -> Optional[dict]:
     held = sum(x.get("isk_per_day") or 0 for x in res.get("sold") or [] if x.get("item") in held_items)
     out = {"paid": round(sp["net_per_day"]), "plan": round(totals["isk_per_day"]),
            "customs": round(sum(c.get("tax_per_day") or 0 for c in res.get("colonies") or [])),
-           "inputs": round(totals.get("buy_isk_per_day") or 0), "held": round(held)}
-    out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] - out["held"])
+           "inputs": round(totals.get("buy_isk_per_day") or 0), "held": round(held),
+           "fuel": round(sp.get("fuel_apart_per_day") or 0)}   # isotopes for input-only trips (#448)
+    out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] + out["fuel"] - out["held"])
     return out
 
 
@@ -667,7 +811,7 @@ def _run_plan(ctx) -> dict:
 
     res = solve_with(base)
     if "error" in res:
-        return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"])}
+        return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])}
     real = demand.realistic_values(res["demand"], base)
     if real:   # at most one extra solve: the GATE slot is held for both
         values = {**base, **real}
@@ -699,6 +843,7 @@ def _run_plan(ctx) -> dict:
     trip = haul.trip(res, ctx["s"])
     if trip:
         res["self_haul_trip"] = trip
+        isotopes_off(res, trip)
         if trip["over_capacity"]:
             res["warnings"].append(notices.note("self_haul_volume", haul.volume_text(trip),
                                                  steps=("sell", "buy", "batch"), level="warn"))
@@ -715,12 +860,10 @@ def _run_plan(ctx) -> dict:
             res["warnings"].append(notices.note("courier_inputs", haul.inputs_text(sent),
                                                  steps=("buy", "sell"), level="warn"))
     if res.get("self_haul"):
-        estimate = (f" Your own trips are estimated at about {trip['minutes_per_week']:g} minutes a week "
-                    f"({notices.plural(trip['trips'], 'round trip')} per batch; {haul.trip_text(trip)}), included "
-                    f"in the time estimate and charged when the plan is chosen." if trip else "")
         res["warnings"].append(notices.note(
-            "self_haul", "You haul to the trade hub yourself. Income includes sales tax, but excludes the "
-            "fuel and loss risk of that journey." + estimate,
+            "self_haul", "You haul to the trade hub yourself. Income includes sales tax. " + (
+                f"{trip['priced']} ({notices.plural(trip['trips'], 'round trip')} per batch.)" if trip else
+                "The fuel and loss risk of that journey are yours."),
             steps=("sell",), level="info"))
     n_risky = len(res["demand"]["warnings"])
     if n_risky:
@@ -763,11 +906,12 @@ def _run_plan(ctx) -> dict:
 
 def data_stamp(profile_id: int) -> tuple:
     """Changes whenever anything a plan depends on changes (characters, overrides, prices, admin values)."""
-    chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"])
-                  for c in db.list_characters(profile_id))
+    rows = db.list_characters(profile_id)
+    chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"]) for c in rows)
     return (profile_id, chars, store.plan_generation(profile_id), tuple(sorted(store.planet_overrides(profile_id).items())),
             prices.cached().get("at"), prices.history_cached().get("at"), carrier.routes_info().get("at"),
-            tuple(sorted(store.admin_defaults().items())), sde_loader.stamp())
+            tuple(sorted(store.admin_defaults().items())), sde_loader.stamp(),
+            tuple(sorted(destinations.access(rows).items())))   # coalition-market docking access (#272)
 
 
 def plan_key(profile_id: int, s: Settings) -> str:
@@ -916,7 +1060,7 @@ def operate_settings(s: Settings, chars: List[dict], active: Optional[dict]) -> 
     """The settings Operate advises with: the active plan's wizard answers (see settings.LIVE_FIELDS) and the
     seller's taxes. `s` = the profile's saved settings; without an active plan Operate follows those."""
     s = s.for_plan((active or {}).get("settings"))
-    return skills_mod.apply(s, skills_mod.best_seller(chars))
+    return skills_mod.with_jump_pilot(skills_mod.apply(s, skills_mod.best_seller(chars)), chars)
 
 
 def operate_overview(pi, s: Settings, books: Dict[int, dict], chars: List[dict], area: Optional[dict],
@@ -925,6 +1069,7 @@ def operate_overview(pi, s: Settings, books: Dict[int, dict], chars: List[dict],
     Next up list from it. Operate and Home both use this with the same area, so Home's top three are
     Operate's top three. `s` = the profile's saved settings (see operate_settings)."""
     s = operate_settings(s, chars, active)
+    books = destinations.without_denied(books, destinations.access(chars))   # coalition markets nobody can dock at
     plan_result = active["result"] if active else None
     stock = operate.hangar_stock(pi, s, books, chars, area)
     consolidated = operate.consolidate(stock, area)
@@ -1055,6 +1200,7 @@ async def refresh_profile(profile_id: int, only: Optional[int] = None,
     from astracore.esi import character as esi_char
     from astracore.esi import sso
     problems: Dict[str, str] = {}
+    store.load_settings(profile_id)     # contracts to the pilot's own couriers count too (#428)
     async with ESIClient() as esi:
         for c in characters(profile_id):
             if only and c["character_id"] != only or ids is not None and c["character_id"] not in ids:

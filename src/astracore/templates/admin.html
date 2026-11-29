@@ -122,8 +122,6 @@
   <form method="post" action="/admin/settings">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
     <div class="grid">
-      {{ num(s, 'buyback_pct', 'Buyback: % of Jita buy for P2–P4', 'Only used when an active courier runs a buyback.') }}
-      {{ num(s, 'buyback_pct_p1', 'Buyback: % of Jita buy for P1', '0 = refused.') }}
       {{ num(s, 'solver_time_limit', 'Solver safety limit (seconds per solve)', 'A solve normally ends after a fixed number of search steps (about a second); this only stops a stuck one. At least 30 seconds.', 1, 2) }}
     </div>
     <button>Save</button>

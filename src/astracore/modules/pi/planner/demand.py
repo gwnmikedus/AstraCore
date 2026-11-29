@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Dict, List, Optional
 
 from ..settings import Settings
+from ..static_data import destinations
 from ..static_data.sde_loader import PIData
 from . import prices, selling
 
@@ -38,7 +39,17 @@ def market_of(channel: str) -> str:
         return "home"
     if channel.startswith("amarr"):
         return "amarr"
+    m = destinations.channel_market(channel)
+    if m:
+        return m.key   # a coalition market's visible buyers (static_data/destinations.py)
     return "jita"   # jita_*, buyback (priced off Jita buy)
+
+
+def market_label(market: str) -> str:
+    if market in MARKET_LABELS:
+        return MARKET_LABELS[market]
+    m = destinations.market(market)
+    return f"{m.system} market" if m else market
 
 
 def side_of(channel: str) -> str:
@@ -76,7 +87,7 @@ def _alternative(row: dict, channels: Dict[str, float], books: dict, history: di
             vol = (history.get(m) or {}).get("avg_volume") or 0
             if not vol or row["qty"] / (SELL_CAPTURE[0] * vol) > 30:
                 continue
-        return {"channel": c, "label": selling.LABELS[c], "value": round(channels[c], 2)}
+        return {"channel": c, "label": selling.label(c), "value": round(channels[c], 2)}
     return None
 
 
@@ -175,8 +186,9 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             value = ch.get(c) or 0.0
             depth = b.get(f"{m}_buy_depth") or []
             per_day = units_per_day.get(t, 0.0)
-            row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": selling.LABELS[c],
-                   "side": side, "market": m, "market_label": MARKET_LABELS[m], "qty": round(qty),
+            label = batch.get("label") if side == "buyback" else None    # "Buyback: <name>" (#430)
+            row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": label or selling.label(c),
+                   "side": side, "market": m, "market_label": label or market_label(m), "qty": round(qty),
                    "per_day": round(per_day, 1), "hold": bool(batch.get("hold")),
                    "visible_units": round(sum(u for _, u in depth)), "visible_levels": len(depth),
                    "history": hist, "volume_share": None, "immediate": None, "horizon_days": None,
@@ -225,7 +237,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                 elif row["volume_share"] is not None and row["volume_share"] > THIN_VOLUME_SHARE:
                     row["status"] = "thin"
                     row["reason"] = f"buyers in {row['market_label']} don't take that much per day"
-                    row["advice"] = (f"The plan makes {per_day:,.0f}/day; {MARKET_LABELS[m]} traded about "
+                    row["advice"] = (f"The plan makes {per_day:,.0f}/day; {market_label(m)} traded about "
                                      f"{vol:,.0f}/day over the last {hist['window']} days, so buyers may not refill fast enough.")
             elif side == "sell":
                 if vol:

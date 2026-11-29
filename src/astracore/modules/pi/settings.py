@@ -1,8 +1,8 @@
 """AstracorePI preferences: everything the planner can be tuned with.
 
 Stored per profile in `module_settings` (module "pi"). A few instance-wide values
-(buyback terms, solver time limit) are admin settings: the admin edits them and
-they override whatever a profile has stored.
+(the solver time limit) are admin settings: the admin edits them and they override
+whatever a profile has stored. A profile's own buyback (issue #430) is stored per profile.
 """
 from __future__ import annotations
 
@@ -11,18 +11,28 @@ from dataclasses import asdict, dataclass, field, fields
 from typing import List, Optional
 
 # Instance-wide values: only the admin profile may change them (kept in the `admin_settings` kv).
-ADMIN_FIELDS = ("buyback_pct", "buyback_pct_p1", "solver_time_limit")
+ADMIN_FIELDS = ("solver_time_limit",)
 # Wizard bookkeeping: saved with the settings, but no plan depends on it.
 UI_FIELDS = ("guide_step", "answered")
+# The buyback a profile sells to (static_data/buyback.py): which one, and the one it entered itself. Before #430
+# buyback_pct / buyback_pct_p1 were instance-wide admin values for a courier's buyback; they are now the own buyback's
+# terms, and a buyback only exists once it has a name, so values left from then create none.
+BUYBACK_FIELDS = ("buyback_id", "buyback_name", "buyback_location", "buyback_pct", "buyback_pct_p1",
+                  "buyback_refused", "buyback_contract_to", "buyback_site")
 # What stays live when Operate follows the active plan (issue #242): the settings page's economics (taxes,
 # customs, yields) describe the game and your skills today, not a choice the plan made. Everything else
 # (area, sliders, selling channels, shipping rhythm, buying, the hour value) is a wizard answer: Operate
-# uses the one saved with the active plan, so exploring the wizard doesn't change advice for that plan.
-LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + ("poco_tax_pct", "taxes_from_skills", "sales_tax_pct", "broker_fee_pct",
-                                          "stack_yield_pct", "head_yield_per_hour", "auto_calibrate")
+# uses the one saved with the active plan, so exploring the wizard doesn't change advice for that plan. Which buyback
+# you sell to and its terms are a fact about your alliance today, like taxes: live too (whether to use it is an answer).
+LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + BUYBACK_FIELDS + ("poco_tax_pct", "taxes_from_skills", "sales_tax_pct",
+                                                           "broker_fee_pct", "stack_yield_pct", "head_yield_per_hour",
+                                                           "auto_calibrate", "own_couriers")
+# Edited only through their own form (store.save_own_courier), never by a settings body or form.
+OWN_FIELDS = ("own_couriers",)
 # Server-side limits for free text a profile can store (issue #92): generous for real use, small enough
 # that a crafted request can't fill the database. Longer values are cut, extra list entries dropped.
-TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100}
+TEXT_LIMITS = {"extra_area": 500, "hub_system": 100, "home_system": 100, "self_haul_ship": 20, "buyback_name": 60,
+               "buyback_location": 100, "buyback_contract_to": 100, "buyback_site": 300, "buyback_id": 30}
 TEXT_MAX = 200          # any other text field
 LEGACY_BUY_STEP = 4     # Buying position before Home was added; only for pre-Buying saved setups
 LIST_MAX = 200          # entries in a list setting (constellations, excluded products, answered questions)
@@ -52,13 +62,18 @@ class Settings:
     product_blacklist: List[str] = field(default_factory=list)
 
     # --- Turning products into ISK (live) ------------------------------------------
-    use_buyback: bool = True         # a buyback, only offered when the courier has one
+    use_buyback: bool = True         # sell to the buyback, when one is configured (below)
     use_jita: bool = True            # courier to Jita
     use_amarr: bool = True           # courier to Amarr
     use_local: bool = True           # home-market buy orders
-    use_self_haul: bool = False      # own trips to trade hubs; journey time/risk are not priced
+    use_coalition: bool = True       # courier to coalition markets (static_data/destinations.py) when couriering
+    use_self_haul: bool = False      # own trips to trade hubs; the trip is charged in the solve (planner/haul.py)
+    self_haul_ship: str = "gate"     # "gate" = a freighter through gates, else the jump freighter's hull (#427)
+    self_haul_anyway: bool = False   # you fly to the hub anyway: the trip's time isn't charged, the cargo must fit
+    self_haul_anyway_fuel: bool = False  # ... but a jump freighter's isotopes still are
     use_sell_orders: bool = False    # list sell orders in Jita/Amarr (more ISK, more effort)
     ship_every_days: int = 7         # how often you ship / sell a batch
+    own_couriers: List[dict] = field(default_factory=list)   # your own courier rates (#428, carrier.clean_own)
 
     # --- Buying inputs (live) -----------------------------------------------------
     buy_inputs: bool = True          # factories may run on P1-P3 bought at Jita, Amarr or the home market
@@ -69,9 +84,17 @@ class Settings:
     guide_step: int = 0             # where the plan wizard was left
     answered: List[str] = field(default_factory=list)   # wizard questions the user has answered
 
+    # --- Buyback (static_data/buyback.py, #430) -----------------------------------
+    buyback_id: str = ""             # "" = your own if entered, else the first active built-in; "own" or a built-in id
+    buyback_name: str = ""           # your alliance / corp buyback; empty = you haven't entered one
+    buyback_location: str = ""       # station or system where you contract it ("" = your drop-off)
+    buyback_pct: float = 90.0        # your buyback, % of Jita buy for P2-P4
+    buyback_pct_p1: float = 90.0     # your buyback, % of Jita buy for P1
+    buyback_refused: List[int] = field(default_factory=list)   # tiers your buyback doesn't take
+    buyback_contract_to: str = ""    # who the Item Exchange contract goes to ("" = the buyback's name)
+    buyback_site: str = ""           # its appraisal or terms page (http/https only)
+
     # --- Economics (settings page) ---------------------------------------------
-    buyback_pct: float = 90.0        # buyback, % of Jita buy for P2-P4 (unused without a buyback)
-    buyback_pct_p1: float = 0.0      # buyback, % of Jita buy for P1
     poco_tax_pct: float = 10.0       # fallback where your customs offices can't be read from ESI
     taxes_from_skills: bool = True   # sales tax / broker fee from the selling character's skills
     sales_tax_pct: float = 4.5       # used when taxes_from_skills is off
@@ -89,6 +112,9 @@ class Settings:
             for f in fields(cls):
                 if f.name in data:
                     setattr(s, f.name, data[f.name])
+            if not isinstance(s.own_couriers, list):
+                s.own_couriers = []
+            s.own_couriers = [c for c in s.own_couriers if isinstance(c, dict)]
             if "buy_inputs" not in data and int(s.guide_step or 0) >= LEGACY_BUY_STEP:
                 # Saved before Buying was introduced (#225): retain its historical index migration.
                 # The guided UI resumes by answered question IDs when Home has not been confirmed.
@@ -119,6 +145,8 @@ class Settings:
         """Apply values from a JSON body or HTML form, coercing to each field's type."""
         bools = set(data.get("__bool_fields__", []))
         for f in fields(self):
+            if f.name in OWN_FIELDS:
+                continue
             cur = getattr(self, f.name)
             if isinstance(cur, bool):
                 if f.name in data and isinstance(data[f.name], bool):
@@ -152,6 +180,9 @@ class Settings:
             val = list(val)[:LIST_MAX]
             if name == "selected_constellations":
                 val = [int(x) for x in val]
+            elif name == "buyback_refused":
+                from .static_data.buyback import refused_tiers
+                val = list(refused_tiers(val))
             else:
                 val = [str(x)[:LIST_ITEM_MAX] for x in val]
             setattr(self, name, val)
@@ -160,7 +191,11 @@ class Settings:
         elif isinstance(cur, float):
             setattr(self, name, float(str(val or 0).replace(",", ".")))
         else:
-            setattr(self, name, str(val)[:TEXT_LIMITS.get(name, TEXT_MAX)])
+            val = str(val)[:TEXT_LIMITS.get(name, TEXT_MAX)]
+            if name == "buyback_site":
+                from .static_data.buyback import safe_url
+                val = safe_url(val)
+            setattr(self, name, val)
 
 
 # What an hour of your time is worth when you haven't set it yourself, per goal (the guided setup's
@@ -199,8 +234,10 @@ def time_weights(s: "Settings") -> dict:
     and factory restocks. They use the same minutes as the time estimate the guided setup shows
     (planner/compare.py), valued at what an hour of the pilot's time is worth, so the planner and the
     advice weigh effort the same way. Colonies themselves aren't charged: free slots get used.
-    `self_haul_isk_per_m3` (per hub key) is your own trip to Jita / Amarr from the drop-off `s.hub_system`
-    (planner/haul.py, #386): charged on self-hauled products and inputs, never below a floor hour value."""
+    `self_haul_trips` (per hub key) is your own round trip to Jita / Amarr from the drop-off `s.hub_system`
+    (planner/haul.py, #386): the solve charges it per trip (#448), never below a floor hour value, in the chosen
+    ship (#427): a jump freighter adds its isotopes, a trip you fly anyway charges no time. `self_haul_isk_per_m3`
+    is that trip spread over a full load, only a marginal figure."""
     from .planner import compare, haul
     per_min = hour_value(s) / 60
     return {
@@ -208,4 +245,6 @@ def time_weights(s: "Settings") -> dict:
         "isk_per_system": per_min * compare.MIN_PER_SYSTEM_VISIT / max(1.0, float(s.ship_every_days)),
         "isk_per_factory": per_min * compare.MIN_PER_RESTOCK / max(1.0, float(s.cycle_days)),
         "self_haul_isk_per_m3": haul.isk_per_m3(s, s.hub_system) if s.use_self_haul else {},
+        "self_haul_trips": ({k: {"isk": v, "load": haul.capacity_m3(s)}
+                             for k, v in haul.trip_isk(s, s.hub_system).items()} if s.use_self_haul else {}),
     }

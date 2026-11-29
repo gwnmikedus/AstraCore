@@ -11,7 +11,7 @@ from typing import Dict, List, Optional
 
 from ..settings import Settings
 from astracore.esi.character import location_access, locations, unknown_location
-from ..static_data import carrier
+from ..static_data import carrier, destinations
 from ..static_data.sde_loader import PIData
 from . import selling, skills
 
@@ -128,6 +128,7 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
             if a.get("location"):
                 private_locations[(ch["name"], a["location_id"])] = a["location"]
     seller = skills.best_seller(characters) if s.taxes_from_skills else None
+    market_access = destinations.access(characters)
     out = []
     for (who, lid), stock in groups.items():
         loc = private_locations.get((who, lid)) or locs.get(lid) or unknown_location(lid)
@@ -150,7 +151,8 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
             plan = selling.sell_plan(pi, skills.for_character(s, by_name[who]), books, here,
                                      {t: q for t, q in stock.items()}, per_day=False,
                                      local=selling.in_home(here, area), origin=origin or here,
-                                     origin_jumps=jumps, self_haul=True, trip_note=False)
+                                     origin_jumps=jumps, self_haul=True, trip_note=False,
+                                     market_access=market_access)
         own = skills.character_rates(by_name[who]) if by_name[who].get("skills") else None
         market = sum(b["net"] for b in plan["batches"] if b["channel"] != "buyback" and not b.get("hold"))
         if seller and own and seller["name"] != who and own["sales_tax_pct"] > seller["sales_tax_pct"] and market > 0:
@@ -220,9 +222,11 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
         if sum(b["m3"] for b in hauled) >= BIG_STACK_M3:
             reality.append(_reality(g, hauled, area))
     self_haul = any(b["channel"].endswith("_self") and not b.get("hold") for g in stock for b in g["plan"]["batches"])
+    fuel = sum(b.get("fuel_isk") or 0 for g in stock for b in g["plan"]["batches"] if not b.get("hold"))   # #448
     return {"total_m3": round(total_m3, 1), "total_value": round(total_value),
             "actionable_value": round(actionable_value), "net": round(net),
             "seller": seller, "seller_gain": round(gain), "handover": handover, "self_haul": self_haul,
+            "fuel": round(fuel),
             "home_sale_unverified": any(a["channel"] == "local_buy" for a in advice.values()),
             "advice": sorted(advice.values(), key=lambda a: -a["net"]), "unsellable": unsellable,
             "reality": reality, "locations": len(stock)}
@@ -253,8 +257,8 @@ def _reality(g: dict, batches: List[dict], area: Optional[dict]) -> dict:
             r = carrier.route(origin, carrier.JITA if b["channel"].startswith("jita") else carrier.AMARR)
             if not r:
                 return out
-            fee += carrier.courier_fee(r, b["m3"], b["jita_value"])
-            contracts += max(1, math.ceil(b["m3"] / r["max_m3"]))
+            fee += carrier.shipment_fee(r, b["m3"], b["jita_value"])
+            contracts += carrier.contracts_needed(r, b["m3"], b["jita_value"])
         out["carrier"] = {"origin": origin, "jumps": jumps, "fee": round(fee), "contracts": contracts}
     return out
 
@@ -280,9 +284,15 @@ def _by_courier(c: dict) -> bool:
     return bool(c.get("carrier") or c.get("voc"))
 
 
+def _by_buyback(c: dict) -> bool:
+    """An item exchange with a known buyback (static_data/buyback.py), or with a courier corporation (VOC ran both;
+    rows read before #430 only have the courier flag)."""
+    return bool(c.get("buyback") or _by_courier(c))
+
+
 def pi_buyback(c: dict) -> bool:
-    """A buyback (item exchange) by the courier corporation with PI products in it."""
-    return c.get("type") == "item_exchange" and bool(_by_courier(c)) and bool(c.get("pi"))
+    """A buyback (item exchange with a known buyback) with PI products in it."""
+    return c.get("type") == "item_exchange" and _by_buyback(c) and bool(c.get("pi"))
 
 
 def pipeline(pi: PIData, books: Dict[int, dict], characters: List[dict]) -> dict:
@@ -308,10 +318,10 @@ def pipeline(pi: PIData, books: Dict[int, dict], characters: List[dict]) -> dict
                 if not pi_shipment(c, locs):
                     continue  # command centers, starter stock coming in or other goods: not a PI shipment
                 (courier if active else done).append({**row, "kind": f"{c.get('carrier_name') or 'VOC'} courier"})
-            elif c["type"] == "item_exchange" and _by_courier(c):
+            elif c["type"] == "item_exchange" and _by_buyback(c):
                 if not row["items"]:
                     continue  # a courier contract without PI products in it
-                (buyback if active else done).append({**row, "kind": "Buyback"})
+                (buyback if active else done).append({**row, "kind": c.get("buyback_name") or "Buyback"})
             elif c.get("pi") and active:
                 other.append(row)
         for o in ch.get("orders", []):

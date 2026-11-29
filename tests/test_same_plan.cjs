@@ -20,7 +20,7 @@ const tier = {id: 'tier', match: st => +st.max_tier, options: [1, 2, 3, 4].map(t
 function fixture() {
   const posts = [];
   const context = {
-    st: {max_tier: 2}, saved: {max_tier: 2}, picks: {}, answered: new Set(), extrasOf: () => [],
+    st: {max_tier: 2}, saved: {max_tier: 2}, picks: {}, answered: new Set(), extrasOf: () => [], STEPS: [tier], EXTRAS: {},
     hourSave: Promise.resolve(), API: '/pi/api', esc: String,
     results: {tier: {3: {totals: {isk_per_day: 95}}, 4: {id: 4, totals: {isk_per_day: 95}, same_as: 3}}},
     paint() {}, prefetchNext() {},

@@ -56,7 +56,7 @@
   <span class="st">{{ icon('coins') }} Earned {{ days }}d: <b>{{ earned.net|isk }}</b></span>
 </div>
 {# said once for the whole page instead of on every purchase, haul and restock note (#370) #}
-{% if active or stock or has_colonies %}<p class="muted own-trip-note">Figures on this page leave out trips you fly yourself. {{ own_trip_note }}</p>{% endif %}
+{% if active or stock or has_colonies %}<p class="muted own-trip-note">Figures on this page leave out the time of trips you fly yourself. {{ own_trip_note }}</p>{% endif %}
 
 {% if active or plans or (checklist and checklist.todo) %}
 <section class="operate-section" id="build" aria-labelledby="build-title">
@@ -395,7 +395,7 @@
   <div class="cards">
     <div class="card"><div class="v">{{ c.total_m3|m3 }}</div><div class="l">PI products in {{ c.locations }} hangar{{ 's' if c.locations != 1 }}</div></div>
     <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value{% if c.actionable_value is defined and c.actionable_value != c.total_value %}; {{ c.actionable_value|isk }} of it can be sold from where it is{% endif %}</div></div>
-    <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}, before your own hauling{% endif %}</div></div>
+    <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}{% if c.fuel %}, after {{ c.fuel|isk }} of jump freighter isotopes, before your trip time{% else %}, before your own hauling{% endif %}{% endif %}</div></div>
   </div>
   {% if c.seller %}
   <p>{{ icon('lightbulb') }} <strong>Sell with {{ c.seller.name }}</strong> ({{ c.seller.sales_tax_pct|pct(2) }} sales tax).
@@ -431,13 +431,14 @@
       {% for b in g.plan.batches %}
       <div class="haul-detail">
         <b>{{ b.label }}</b> <span class="muted">{{ b.m3|m3 }} · {% if b.hold %}hold{% else %}≈ {{ b.net|isk }} net{% endif %}</span>
-        {% if b.channel == 'buyback' %}
-          <div class="muted">1. Copy this list, paste it at {{ external_link(buyback_site, 'the buyback') }} (location {{ g.system }}), Appraise.
-            2. Create an Item Exchange contract to <b>United East-Indian Compagnie</b> with the reference it shows.</div>
+        {% if b.channel == 'buyback' and b.contract %}
+          <div class="muted">{% if b.contract.site %}1. Copy this list, paste it at {{ external_link(b.contract.site, b.buyback.name if b.buyback else 'the buyback') }}, Appraise.
+            2. Create an Item Exchange contract to <b>{{ b.contract.assign_to }}</b> at {{ b.contract.location }} with the reference it shows.
+            {% else %}Create an Item Exchange contract to <b>{{ b.contract.assign_to }}</b> at {{ b.contract.location }} for about <b>{{ b.contract.price|num }}</b> ISK{% if b.buyback %} ({{ b.buyback.rates }}){% endif %}, or the price your buyback quotes.{% endif %}</div>
           <textarea class="paste" readonly aria-label="Paste list">{{ b.paste }}</textarea><button class="copy outline" data-copy="{{ b.paste }}">Copy list</button>
         {% elif b.contract %}
           <div class="kv muted">
-            <span>Type</span><span>Courier · Private · <b>{{ b.contract.assign_to }}</b></span>
+            <span>Type</span><span>Courier{% if b.contract.courier and b.contract.courier != b.contract.assign_to %} ({{ b.contract.courier }}){% endif %} · Private · <b>{{ b.contract.assign_to }}</b></span>
             <span>Route</span><span>{{ b.contract.from }} → {{ b.contract.to }}</span>
             <span>Reward</span><span><b>{{ b.contract.reward|num }}</b> <button class="copy outline" data-copy="{{ b.contract.reward }}">copy</button></span>
             <span>Collateral</span><span><b>{{ b.contract.collateral|num }}</b> <button class="copy outline" data-copy="{{ b.contract.collateral }}">copy</button></span>

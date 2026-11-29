@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from astracore import db
-from astracore.modules.pi.static_data import sde_loader, carrier
+from astracore.modules.pi.static_data import buyback, sde_loader, carrier, destinations
 from . import public, sso
 from .client import ESIClient, ESIError
 
@@ -21,6 +21,10 @@ SKILL_IDS = {
     "Remote Sensing": 13279,
     "Accounting": 16622,
     "Broker Relations": 3446,
+    # A jump freighter's range and isotope use, for self-haul trips in one (#427)
+    "Jump Drive Calibration": 21611,
+    "Jump Fuel Conservation": 21610,
+    "Jump Freighters": 29029,
 }
 LOCATIONS_KEY = "locations_v1"
 PRIVATE_CACHE_CLEANUP = "private_esi_cache_cleanup_v1"
@@ -405,6 +409,9 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
             prov = carrier.by_corp(c.get("assignee_id")) or carrier.by_corp(c.get("acceptor_id"))
             row["carrier"] = bool(prov)
             row["carrier_name"] = prov.name if prov else ""
+            bb = buyback.by_corp(c.get("assignee_id")) or buyback.by_corp(c.get("acceptor_id"))
+            row["buyback"] = bool(bb)
+            row["buyback_name"] = bb.name if bb else ""
             if row["carrier"] or c.get("type") == "item_exchange":
                 items = await _safe(esi.get(f"/characters/{cid}/contracts/{c['contract_id']}/items/",
                                             token=token, owner=cid, ttl=86400), None)
@@ -437,6 +444,14 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
         resolved = await resolve_locations(esi, token, [o["location_id"] for o in extra["orders"]], cid, before)
         for o in extra["orders"]:
             o["location"] = resolved[o["location_id"]]
+
+    # --- docking access at the coalition markets a courier delivers to (#272) ------------------------
+    # The structures scope answers 403 without docking access; anything else stays unknown.
+    market_ids = destinations.structure_ids()
+    if market_ids:
+        resolved = await _safe(resolve_locations(esi, token, market_ids, cid, before), None)
+        if resolved is not None:
+            destinations.record_access(cid, {sid: location_access(resolved.get(sid)) for sid in market_ids})
 
     # --- wallet: balance + ISK that came in from PI sales / buybacks -------------------------
     balance = await _safe(esi.get(f"/characters/{cid}/wallet/", token=token, owner=cid), None)

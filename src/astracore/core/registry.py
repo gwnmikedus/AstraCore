@@ -13,9 +13,10 @@ from typing import Callable, Dict, List, Optional, Tuple
 SCOPE_TEXT: Dict[str, str] = {
     "esi-planets.manage_planets.v1": "Your planetary colonies: planets, structures, extractors and what is stored on them. "
                                       "Read-only, despite the scope's name: we can't change your colonies.",
-    "esi-skills.read_skills.v1": "Your trained skills (only the PI and trade skills are used).",
+    "esi-skills.read_skills.v1": "Your trained skills (only the PI, trade and jump freighter skills are used).",
     "esi-assets.read_assets.v1": "Your assets, to find PI products in station and structure hangars.",
-    "esi-universe.read_structures.v1": "Names and locations of player structures where your products are stored.",
+    "esi-universe.read_structures.v1": "Names and locations of player structures where your products are stored, and "
+                                       "whether you can dock at the coalition markets couriers deliver to.",
     "esi-contracts.read_character_contracts.v1": "Your contracts, to follow courier and buyback contracts for PI products.",
     "esi-markets.read_character_orders.v1": "Your market orders, to follow sell orders for PI products.",
     "esi-wallet.read_character_wallet.v1": "Your wallet balance, transactions and journal, to show the ISK PI actually earned.",

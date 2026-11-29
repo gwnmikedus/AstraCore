@@ -69,7 +69,7 @@
     const market = homeMarket ? `your home market (${homeMarket})` : 'your home market';
     const channels = [];
     if (c.local) channels.push(homeMarket ? `home market (${homeMarket})` : 'home market');
-    if (c.buyback) channels.push('corp buyback');
+    if (c.buyback) channels.push(c.buyback.name || 'corp buyback');
     if (c.trade_hub) channels.push('trade hub');
     else if (c.courier) channels.push('courier to Jita / Amarr');
     else if (selfHaul) channels.push('your own trip to Jita / Amarr');
@@ -78,7 +78,7 @@
     if (!channels.length) return {limited: false, summary: '', why: ''};
     if (reaches) return {limited: false, summary: `Market access${from}: ${joined}.`, why: ''};
     const sale = c.buyback
-      ? `products are valued at ${market} and the corp buyback only, and inputs can only be bought from what’s for sale at home`
+      ? `products are valued at ${market} and ${c.buyback.name || 'the corp buyback'} only, and inputs can only be bought from what’s for sale at home`
       : `every product is valued at ${market} only: P3 and P4 have few or no buyers there, and inputs can only be bought from what’s for sale there`;
     return {limited: true, summary: `Market access${from}: ${joined} only.`,
       why: `No courier or trade hub is reachable${from}, so ${sale}. ` +
@@ -178,19 +178,44 @@
       'how far their buy-order range reaches or whether you can dock there, and delivery is not priced']);
     if (card.self_haul) {
       const trip = card.self_haul_trip;
-      const to = trip && trip.hub ? ` to ${trip.hub}` : ' to the hub';
+      const named = trip ? (trip.hubs || []).filter(h => h.out_m3 || h.in_m3).map(h => h.hub) : [];
+      const to = named.length > 1 ? ` to ${named.join(' and ')}` : trip && trip.hub ? ` to ${trip.hub}` : ' to the hub';
+      // A jump freighter trip (#427) prices its isotopes; its cyno alt and jump fatigue aren't.
+      const jump = !!trip && trip.ship === 'jump';
+      const unpriced = jump ? 'your cyno alt, jump fatigue and loss risk are not priced' : 'fuel and loss risk are not priced';
+      // Every hub the batch goes to, each with its own distance (#432); plans without per-hub figures name one.
+      const hubs = trip ? (trip.hubs || []).filter(h => h.out_m3 || h.in_m3) : [];
+      const legs = hubs.length ? hubs : trip ? [{...((trip.hubs || []).find(h => h.hub === trip.hub) || {}), hub: trip.hub, jumps: trip.jumps}] : [];
+      const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+      const route = legs.map(h => (jump && h.cyno_jumps && !h.gates_only
+        ? `${plural(h.cyno_jumps, 'cyno jump')} and ${plural(h.gate_jumps, 'gate')}` : plural(h.jumps, 'jump')) +
+        (h.hub ? ` to ${h.hub}` : ' to the hub')).join(' and ');
       if (!trip) reasons.push(['trip_unknown', 'it relies on your own trip, whose time isn’t known for this plan, and fuel and loss risk are not priced']);
-      else if (trip.jumps == null || trip.estimated) reasons.push(['trip_estimate',
-        `the trip${to} is an estimate (about ${trip.minutes_per_trip} min per round trip, the gate distance isn’t known), and fuel and loss risk are not priced`]);
-      else reasons.push(['policy',
-        `AstraCore never suggests hauling yourself, because fuel and loss risk are not priced. Your time does include the trip (${trip.jumps} jump${trip.jumps === 1 ? '' : 's'}${to})`]);
+      else if ((trip.jumps == null && !(jump && main.cyno_jumps)) || trip.estimated) reasons.push(['trip_estimate',
+        `the trip${to} is an estimate (about ${trip.minutes_per_trip} min per round trip, ${jump ? 'the star map isn’t loaded yet' : 'the gate distance isn’t known'}), and ${unpriced}`]);
+      else reasons.push(['policy', `AstraCore never suggests hauling yourself, because ${unpriced}. ` +
+        (trip.anyway ? `You fly there anyway, so the trip (${route}) isn’t charged` : `Your time does include the trip (${route})`)]);
     }
     if (!reasons.length) return null;
     const lead = higherThan ? `Earns more than ${higherThan}, but not suggested: ` : 'Not suggested: ';
     return {keys: reasons.map(r => r[0]), text: lead + reasons.map(r => r[1]).join('. Also, ') + '.'};
   }
 
-  const api = {exclusionReason, answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
+  // The Selling step's buyback answer (#430). bb = the server's selling_coverage.buyback (buyback.Buyback.summary()):
+  // the card names the buyback, its terms and where it is. Without one the card isn't shown.
+  function buybackOption(bb) {
+    if (!bb || !bb.name) return null;
+    const terms = `${bb.rates || 'Its own terms'}${bb.location ? ` at ${bb.location}` : ''}.`;
+    return {label: `Sell to ${bb.name}`, blurb: [terms, 'Confirm you may use it and what it accepts.',
+      bb.location ? 'The trip there isn’t priced.' : ''].filter(Boolean).join(' ')};
+  }
+  // The buyback form's summary line: what's set now.
+  function buybackSummary(bb) {
+    if (!bb || !bb.name) return 'None yet: add yours to compare it';
+    return `${bb.name}: ${bb.rates || ''}${bb.location ? `, at ${bb.location}` : ''}`;
+  }
+
+  const api = {buybackOption, buybackSummary, exclusionReason, answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

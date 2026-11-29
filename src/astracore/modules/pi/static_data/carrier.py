@@ -1,24 +1,39 @@
-"""Courier (and buyback) providers AstraCore prices hauling with.
+"""Courier providers AstraCore prices hauling with (buybacks are their own list: buyback.py).
 
 Every provider is one ``Provider`` in ``PROVIDERS``: who it is (name, corporation, site), where its
 tariff comes from (an optional live source with its own parser, read at most once a day, and
-fallback routes recorded by hand), whether it runs a buyback, and whether it is active by default.
+fallback routes recorded by hand), and whether it is active by default.
 The planner uses every *active* provider and, per route, the cheapest one. ``ASTRACORE_COURIERS``
 (comma-separated ids) overrides which providers are active without a code change, for example
 ``humpback,voc`` when VOC runs again.
 
 Contracts are recognised for every known provider, active or not, so older shipments keep counting.
 
-Fee rule (all providers so far): the higher of the minimum fee or m³ × rate + collateral × col%.
-Add a provider only with its consent and credit it (docs/third-party.md).
+A pilot can add their own courier rates (``Settings.own_couriers``, #428): each becomes a ``Provider`` with
+``own=True`` for that profile only. ``use_own`` binds them to the current request (a context variable, so
+another profile's request never sees them); every lookup below then includes them next to the built-in ones.
+
+Fee rule: the higher of the minimum fee or m³ × rate + jumps × per-jump price + collateral × col% + the price of
+the route's volume and collateral tier (``tiers``, for couriers that charge a flat price per contract by size and
+collateral). A shipment above a route's ``max_m3`` or ``max_collateral`` is split into several contracts.
+
+Some couriers pick up wherever they serve and price each route in a public calculator (``quote_url`` +
+``parse_quote``, #429): their routes for a drop-off are asked at most once a day (``refresh_quotes``) and kept;
+hand-recorded, dated routes stand in until then or when the calculator doesn't answer.
+
+Use public information only with every source referenced and credited (``sources``, docs/third-party.md and the
+Couriers page).
 """
 from __future__ import annotations
 
 import html
+import math
 import re
+import secrets
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import httpx
 
@@ -37,6 +52,8 @@ HUB_STATIONS = (JITA, AMARR)
 REFERENCE_M3, REFERENCE_COLLATERAL = 10_000.0, 1_000_000_000.0
 
 Route = Tuple[str, str, float, float, float, float, str]   # origin, dest, min_fee, per_m3, col%, max_m3, frequency
+# A route row may also be a dict with these keys and optionally ``per_jump`` (ISK per jump per contract) and
+# ``jumps`` (gate jumps from origin to dest), for couriers that charge by the jump.
 
 
 def _num(v) -> float:
@@ -56,23 +73,37 @@ class Provider:
     site: str                      # where pilots check prices and terms
     about: str                     # one line for the reference page
     recorded: str                  # when the fallback routes were taken from the site
-    fallback: Tuple[Route, ...]
+    fallback: Tuple            # Route tuples or route dicts (see Route)
     active_default: bool = True
     status: str = ""               # shown when inactive ("stopped in 2026")
     pickup_regions: Dict[str, str] = field(default_factory=dict)   # pickup system -> its region
     source_url: str = ""           # live tariff (read at most once a day); empty = fallback only
     parse: Optional[Callable[[str], List[dict]]] = None
-    buyback_site: str = ""
-    buyback_locations: Tuple[str, ...] = ()
-    buyback_note: str = ""
     extra: Dict[str, str] = field(default_factory=dict)
+    own: bool = False              # a pilot's own courier rates (#428), for their profile only
+    # Couriers that quote any route they serve (#429): the calculator URL for (origin, dest), and its answer as
+    # one route dict (None: the courier doesn't serve that route).
+    quote_url: Optional[Callable[[str, str], str]] = None
+    parse_quote: Optional[Callable[[str], Optional[dict]]] = None
+    pricing: str = ""              # how it prices, one line for the Couriers page
+    sources: Tuple[Tuple[str, str], ...] = ()   # (label, URL) of every page the prices come from, credited
 
     @property
     def routes_key(self) -> str:
         return f"courier_routes_{self.id}"
 
     @property
+    def quotes_key(self) -> str:
+        return f"courier_quotes_{self.id}"
+
+    @property
+    def quoted(self) -> bool:
+        return bool(self.quote_url and self.parse_quote)
+
+    @property
     def active(self) -> bool:
+        if self.own:
+            return True
         return self.id in config.COURIERS if config.COURIERS else self.active_default
 
 
@@ -132,8 +163,9 @@ HUMPBACK = Provider(
     id="humpback", name="Humpback", full_name="Humpback Whale Logistic",
     corp_name="Humpback Whale Logistic", corp_id=98593679,
     site="https://dc.eve-hs.top/#/tool/tools_kuaidi",
-    about="Dracarys.' courier service between its home systems and Jita (daily) or Amarr (weekly).",
-    recorded="27 November 2026",
+    about="Dracarys.' courier service between its home systems and Jita (daily) or Amarr (weekly), and weekly "
+          "to coalition markets such as UALX-3, C-J6MT and HY-RWO.",
+    recorded="29 November 2026",
     source_url="https://api.eve-hs.top:13002/getRoute", parse=parse_humpback,
     pickup_regions={"O4T-Z5": "Paragon Soul", "R-ARKN": "Esoteria"},
     fallback=(
@@ -145,70 +177,325 @@ HUMPBACK = Provider(
         (JITA, "R-ARKN", 5_000_000, 1250, 1.0, 340_000, "Daily"),
         (AMARR, "O4T-Z5", 5_000_000, 1250, 1.0, 340_000, "Weekly"),
         (AMARR, "R-ARKN", 5_000_000, 1250, 1.0, 340_000, "Weekly"),
+        # coalition markets (static_data/destinations.py, #272): no collateral fee
+        ("O4T-Z5", "HY-RWO", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("O4T-Z5", "UALX-3", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("O4T-Z5", "C-J6MT", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("O4T-Z5", "N-HK93", 5_000_000, 1750, 0.0, 340_000, "Daily"),
+        ("R-ARKN", "HY-RWO", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("R-ARKN", "UALX-3", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("R-ARKN", "C-J6MT", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("C-J6MT", "O4T-Z5", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("C-J6MT", "R-ARKN", 5_000_000, 950, 0.0, 160_000, "Weekly"),
+        ("UALX-3", "O4T-Z5", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        ("UALX-3", "R-ARKN", 5_000_000, 750, 0.0, 160_000, "Weekly"),
+        (JITA, "HY-RWO", 5_000_000, 950, 1.0, 340_000, "Weekly"),
+        (JITA, "UALX-3", 5_000_000, 950, 1.0, 340_000, "Weekly"),
+        (JITA, "N-HK93", 5_000_000, 600, 0.0, 340_000, "Daily"),
     ),
 )
 
 VOC = Provider(
     id="voc", name="VOC", full_name="VOC Hauling", corp_name="United East-Indian Compagnie", corp_id=98527816,
     site="https://vochauling.com/",
-    about="Courier and buyback service in Delve.",
+    about="Courier service in Delve.",
     recorded="10 October 2026", active_default=False, status="Stopped in November 2026.",
     source_url="https://vochauling.com/", parse=parse_voc,
-    buyback_site="https://buyback.vochauling.com/", buyback_locations=("7G-QIG", "Q-02UL", "RF-K9W"),
-    buyback_note="90% of Jita buy for P2–P4, P1 refused (appraisal at 7G-QIG on 10 October 2026).",
     pickup_regions={s: "Delve" for s in ("7G-QIG", "E3OI-U", "Q-02UL", "RF-K9W")},
     fallback=tuple((o, d, f, m, 1.0, 165_000, "") for o in ("7G-QIG", "E3OI-U", "Q-02UL", "RF-K9W")
                    for d, f, m in ((AMARR, 20_000_000, 650), (JITA, 10_000_000, 1000))),
 )
 
-PROVIDERS: List[Provider] = [HUMPBACK, VOC]
+# --------------------------------------------------------------------------- public couriers (#429)
+# Hand-recorded on 29 November 2026 from each service's own calculator and rates page (docs/third-party.md).
+FROG_API = "https://red-frog.org/api/public/v1/calculator"
+FROG_SPEC = "https://red-frog.org/openapi/redfrog.public.1.1.0.yaml"
+BN = 1_000_000_000
+M = 1_000_000
+
+
+def _q(name: str) -> str:
+    return re.sub(r"[^A-Za-z0-9 \-']", "", _hub_system(name)).replace(" ", "+")
+
+
+def _hub_system(name: str) -> str:
+    """A hub station's solar system (Jita 4-4 -> Jita), for calculators that take system names."""
+    return MARKET_HUBS[name]["label"] if name in MARKET_HUBS else name
+
+
+def _json(text: str):
+    import json
+    try:
+        return json.loads(text)
+    except ValueError:
+        return None
+
+
+def _route(origin: str, dest: str, **kw) -> dict:
+    return {"origin": _station(origin), "dest": _station(dest), "min_fee": 0.0, "per_m3": 0.0,
+            "collateral_pct": 0.0, "max_m3": 0.0, "frequency": "", **kw}
+
+
+def red_frog_route(origin: str, dest: str, reward: float, jumps: int) -> dict:
+    """Red Frog Freight: one flat reward per contract by gate jumps (up to 845,000 m³ and 1.5 bn collateral)."""
+    return _route(origin, dest, min_fee=float(reward), max_m3=845_000.0, max_collateral=1.5 * BN, jumps=int(jumps))
+
+
+def parse_red_frog(text: str) -> Optional[dict]:
+    d = _json(text)
+    if not isinstance(d, dict) or d.get("error") or not d.get("reward_base"):
+        return None
+    return red_frog_route(d.get("origin_name", ""), d.get("destination_name", ""), _num(d["reward_base"]),
+                          int(_num(d.get("jumps"))))
+
+
+# Black Frog's surcharge above 1 bn collateral, read from its calculator's answers (it rounds the collateral up to
+# these steps): +25M per bn up to 5 bn, then +20M per bn; at most 50 bn per contract.
+BLACK_FROG_COLLATERAL = tuple([[c * BN, 1, (c - 1) * 25 * M] for c in (1, 2, 3, 4, 5)] +
+                              [[c * BN, 1, 100 * M + (c - 5) * 20 * M] for c in (7.5, 10, 15, 20, 25, 30, 35, 40, 45, 50)])
+
+
+def black_frog_route(origin: str, dest: str, reward_at_1bn: float) -> dict:
+    """Black Frog Logistics: the route's price at 1 bn collateral plus its collateral surcharge, up to 340,000 m³."""
+    return _route(origin, dest, max_m3=340_000.0, max_collateral=50.0 * BN,
+                  tiers=[{"max_m3": 340_000.0, "flat": float(reward_at_1bn), "coll": [list(r) for r in BLACK_FROG_COLLATERAL]}])
+
+
+def parse_black_frog(text: str) -> Optional[dict]:
+    d = _json(text)
+    if not isinstance(d, dict) or d.get("error") or not d.get("reward_base"):
+        return None
+    if d.get("message") and "blacklisted" in str(d["message"]).lower():
+        return None
+    return black_frog_route(d.get("origin_name", ""), d.get("destination_name", ""), _num(d["reward_base"]))
+
+
+# PushX rates (pushx.net/rates.php): per warp (jumps + 1) in high-sec, a collateral multiplier by step; jump freight
+# 200M + 100M per cyno with a collateral fee above 5 bn. The price is never below 4.5M. Rush and discounts aren't priced.
+PUSHX_SMALL_COLLATERAL = tuple([[c * BN, c if c > 1.5 else 1, 0] for c in (1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5)] +
+                               [[c * BN, 5, (c - 5) * 20 * M] for c in (6, 7, 8, 9, 10)])
+PUSHX_FREIGHTER_COLLATERAL = ((1.5 * BN, 1, 0), (3 * BN, 2, 0), (5 * BN, 4, 0))
+PUSHX_JF_COLLATERAL = tuple([[5 * BN, 1, 0]] + [[c * BN, 1, (50 + (c - 10) * 20) * M] for c in range(10, 55, 5)])
+
+
+def pushx_route(origin: str, dest: str, warps: int = 0, cynos: int = 0) -> dict:
+    """A PushX route: high-sec by warps (small ships up to 62,500 m³, freighters up to 950,000 m³), or jump
+    freight by cynos (up to 360,000 m³)."""
+    if cynos:
+        tiers = [{"max_m3": 360_000.0, "flat": 200 * M + 100 * M * cynos, "coll": [list(r) for r in PUSHX_JF_COLLATERAL]}]
+        return _route(origin, dest, min_fee=4.5 * M, max_m3=360_000.0, max_collateral=50.0 * BN, tiers=tiers)
+    tiers = [{"max_m3": 62_500.0, "flat": 1.5 * M * warps, "coll": [list(r) for r in PUSHX_SMALL_COLLATERAL]},
+             {"max_m3": 950_000.0, "flat": (2.25 * M if warps <= 30 else 2.5 * M) * warps,
+              "coll": [list(r) for r in PUSHX_FREIGHTER_COLLATERAL]}]
+    return _route(origin, dest, min_fee=4.5 * M, max_m3=950_000.0, max_collateral=10.0 * BN, tiers=tiers,
+                  jumps=max(0, int(warps) - 1))
+
+
+def parse_pushx(text: str) -> Optional[dict]:
+    d = _json(text)
+    if not isinstance(d, dict) or d.get("PriceError") or d.get("GeneralError"):
+        return None
+    service = str(d.get("ServiceType") or "")
+    cynos = int(_num(d.get("LowsecCynos"))) + int(_num(d.get("NullsecCynos")))
+    if "JF" in service and cynos:
+        return pushx_route(d.get("StartSystemName", ""), d.get("EndSystemName", ""), cynos=cynos)
+    if service.startswith("Highsec") and _num(d.get("HighsecSystems")) > 0:
+        return pushx_route(d.get("StartSystemName", ""), d.get("EndSystemName", ""), warps=int(_num(d["HighsecSystems"])))
+    return None   # low-sec, Thera, Pochven and Zarzakh services aren't priced here
+
+
+def _both_ways(*routes: dict) -> Tuple[dict, ...]:
+    return tuple(r2 for r in routes for r2 in (r, {**r, "origin": r["dest"], "dest": r["origin"]}))
+
+
+RED_FROG = Provider(
+    id="redfrog", name="Red Frog", full_name="Red Frog Freight", corp_name="Red Frog Freight", corp_id=1495741119,
+    site="https://red-frog.org/red_calculator",
+    about="Public high-sec courier service.",
+    pricing="A flat reward per contract by gate jumps along a high-sec route (5M + 2M per jump on 29 November 2026), "
+            "up to 845,000 m³ and 1.5 bn collateral. Only routes that stay in high-sec. Rush isn’t priced.",
+    recorded="29 November 2026",
+    quote_url=lambda o, d: f"{FROG_API}/red/?origin={_q(o)}&destination={_q(d)}", parse_quote=parse_red_frog,
+    sources=(("Red Frog calculator", "https://red-frog.org/red_calculator"),
+             ("Red Frog public API (BSD-2-Clause)", FROG_SPEC)),
+    fallback=_both_ways(red_frog_route("Dodixie", JITA, 35 * M, 15), red_frog_route("Hek", JITA, 43 * M, 19),
+                        red_frog_route("Rens", JITA, 53 * M, 24), red_frog_route(AMARR, JITA, 73 * M, 34)),
+)
+
+BLACK_FROG = Provider(
+    id="blackfrog", name="Black Frog", full_name="Black Frog Logistics", corp_name="Black Frog Logistics",
+    corp_id=384667640, site="https://red-frog.org/black_calculator",
+    about="Public jump-freight service for low-sec and null-sec.",
+    pricing="A price per route at 1 bn collateral, plus 25M per extra bn up to 5 bn and 20M per bn above "
+            "(collateral rounded up to 1–5, 7.5, 10 bn, then steps of 5 bn), up to 340,000 m³ and 50 bn collateral.",
+    recorded="29 November 2026",
+    quote_url=lambda o, d: f"{FROG_API}/black/?origin={_q(o)}&destination={_q(d)}&collateral={BN}",
+    parse_quote=parse_black_frog,
+    sources=(("Black Frog calculator", "https://red-frog.org/black_calculator"),
+             ("Black Frog instructions", "https://sites.google.com/site/blackfroglogistics/instructions"),
+             ("Red Frog public API (BSD-2-Clause)", FROG_SPEC)),
+    fallback=_both_ways(*(black_frog_route(o, d, p * M) for o, d, p in (
+        ("O4T-Z5", JITA, 1050), ("R-ARKN", JITA, 1050), ("O4T-Z5", AMARR, 800), ("R-ARKN", AMARR, 800),
+        ("1DQ1-A", JITA, 925), ("1DQ1-A", AMARR, 675), ("T-NNJZ", JITA, 775), ("T-NNJZ", AMARR, 525),
+        ("Tama", JITA, 250), ("Amamake", JITA, 375)))),
+)
+
+PUSHX = Provider(
+    id="pushx", name="PushX", full_name="PushX", corp_name="Push Industries", corp_id=98079862,
+    site="https://www.pushx.net/",
+    about="Public courier service in high-sec, with jump freight to low-sec and null-sec.",
+    pricing="High-sec: 1.5M per warp up to 62,500 m³, 2.25M per warp (2.5M from 31 warps) up to 950,000 m³, "
+            "multiplied by collateral steps; jump freight: 200M + 100M per cyno, collateral fee above 5 bn. "
+            "At least 4.5M. Rush and discounts aren’t priced.",
+    recorded="29 November 2026",
+    quote_url=lambda o, d: (f"https://api.pushx.net/api/quote/json/?startSystemName={_q(o)}&endSystemName={_q(d)}"
+                            f"&volume=10000&collateral={BN}&apiClient=AstraCore"),
+    parse_quote=parse_pushx,
+    sources=(("PushX rates", "https://www.pushx.net/rates.php"), ("PushX quote API", "https://api.pushx.net/")),
+    fallback=_both_ways(pushx_route("Dodixie", JITA, warps=16), pushx_route("Hek", JITA, warps=20),
+                        pushx_route(AMARR, JITA, warps=35), pushx_route("T-NNJZ", JITA, cynos=5)),
+)
+
+PROVIDERS: List[Provider] = [HUMPBACK, VOC, RED_FROG, BLACK_FROG, PUSHX]
+
+
+# --------------------------------------------------------------------------- a pilot's own couriers (#428)
+OWN_MAX = 20                     # own couriers per profile
+OWN_PREFIX = "own-"
+_OWN: ContextVar[Tuple[Provider, ...]] = ContextVar("astracore_own_couriers", default=())
+OWN_LIMITS = {"min_fee": (0, 1e11), "per_m3": (0, 1e7), "collateral_pct": (0, 100), "max_m3": (1, 1e7),
+              "per_jump": (0, 1e10), "jumps": (0, 200)}
+OWN_LABELS = {"min_fee": "The minimum fee", "per_m3": "ISK per m³", "collateral_pct": "The collateral fee",
+              "max_m3": "The maximum m³", "per_jump": "The price per jump", "jumps": "The number of jumps"}
+
+
+def _clean_text(value, limit: int) -> str:
+    return re.sub(r"\s+", " ", str(value or "")).strip()[:limit]
+
+
+def clean_own(data: dict, systems: Iterable[list] = ()) -> dict:
+    """One own courier from a form or JSON body, checked and normalised. Raises ValueError with a sentence
+    for the pilot. `systems`: the universe list (``[[name, region, security], ...]``) to check and spell the
+    pickup and destination with, and to note the pickup's region; empty = accept them as typed."""
+    known = {row[0].casefold(): row for row in systems}
+
+    def system(key: str, label: str) -> Tuple[str, str]:
+        raw = _station(_clean_text(data.get(key), 100))
+        if not raw:
+            raise ValueError(f"Enter the {label}.")
+        if raw in MARKET_HUBS or not known:
+            return raw, ""
+        row = known.get(raw.casefold())
+        if not row:
+            raise ValueError(f"No solar system called {raw}. Pick the {label} from the list.")
+        return row[0], row[1]
+
+    name = _clean_text(data.get("name"), 60)
+    if not name:
+        raise ValueError("Give the courier a name.")
+    (pickup, region), (dest, _) = system("pickup", "pickup system"), system("dest", "destination")
+    if pickup == dest:
+        raise ValueError("The pickup and the destination are the same.")
+    out = {"id": re.sub(r"[^a-z0-9]", "", str(data.get("id") or ""))[:16] or secrets.token_hex(4),
+           "name": name, "pickup": pickup, "dest": dest, "region": region}
+    for key, (lo, hi) in OWN_LIMITS.items():
+        raw = str(data.get(key) if data.get(key) is not None else "").replace(",", "").replace(" ", "").strip()
+        if key == "jumps" and raw == "":
+            out[key] = None          # looked up from the gate route when a price per jump needs it
+            continue
+        try:
+            value = float(raw or 0)
+        except ValueError:
+            raise ValueError(f"{OWN_LABELS[key]} must be a number.") from None
+        if not lo <= value <= hi:
+            raise ValueError(f"{OWN_LABELS[key]} must be between {lo:,.0f} and {hi:,.0f}.")
+        out[key] = int(value) if key == "jumps" else value
+    if out["per_m3"] <= 0 and out["per_jump"] <= 0 and out["min_fee"] <= 0:
+        raise ValueError("Enter a minimum fee, an ISK per m³ or a price per jump.")
+    out["both_ways"] = data.get("both_ways") is True or str(data.get("both_ways", "")).lower() in ("1", "true", "on")
+    out["corp_name"] = _clean_text(data.get("corp_name"), 60)
+    try:
+        out["corp_id"] = int(data.get("corp_id") or 0) if out["corp_name"] else 0
+    except (TypeError, ValueError):
+        out["corp_id"] = 0
+    return out
+
+
+def own_provider(entry: dict) -> Provider:
+    """A pilot's own courier rates as a provider: one route from the pickup to the destination (and back,
+    when it hauls both ways), named and assigned as the pilot entered it."""
+    route = {"origin": entry["pickup"], "dest": entry["dest"], "min_fee": float(entry.get("min_fee") or 0),
+             "per_m3": float(entry.get("per_m3") or 0), "collateral_pct": float(entry.get("collateral_pct") or 0),
+             "max_m3": float(entry.get("max_m3") or 0), "frequency": "",
+             "per_jump": float(entry.get("per_jump") or 0), "jumps": int(entry.get("jumps") or 0)}
+    routes = [route] + ([{**route, "origin": route["dest"], "dest": route["origin"]}] if entry.get("both_ways") else [])
+    return Provider(id=OWN_PREFIX + str(entry["id"]), name=entry["name"], full_name=entry["name"],
+                    corp_name=entry.get("corp_name") or entry["name"], corp_id=int(entry.get("corp_id") or 0),
+                    site="", about="Your own courier rates.", recorded="", fallback=tuple(routes),
+                    pickup_regions={entry["pickup"]: entry["region"]} if entry.get("region") else {}, own=True)
+
+
+def use_own(entries: Optional[Iterable[dict]]) -> None:
+    """Price couriers for this request with these own courier rates (one profile's ``Settings.own_couriers``)
+    next to the built-in providers. Entries that don't read are skipped."""
+    out = []
+    for e in list(entries or [])[:OWN_MAX]:
+        try:
+            out.append(own_provider(e))
+        except (KeyError, TypeError, ValueError):
+            continue
+    _OWN.set(tuple(out))
+
+
+def own_providers() -> List[Provider]:
+    return list(_OWN.get())
+
+
+def known_providers() -> List[Provider]:
+    """Built-in providers and the current profile's own couriers."""
+    return PROVIDERS + own_providers()
 
 
 def provider(pid: str) -> Optional[Provider]:
-    return next((p for p in PROVIDERS if p.id == pid), None)
+    return next((p for p in known_providers() if p.id == pid), None)
 
 
 def active_providers() -> List[Provider]:
-    return [p for p in PROVIDERS if p.active]
+    return [p for p in known_providers() if p.active]
 
 
 def by_corp(corp_id) -> Optional[Provider]:
     """The provider (active or not) a contract's assignee or acceptor belongs to."""
-    return next((p for p in PROVIDERS if corp_id and p.corp_id == corp_id), None)
-
-
-# --------------------------------------------------------------------------- buyback
-def buyback_provider() -> Optional[Provider]:
-    return next((p for p in active_providers() if p.buyback_site), None)
-
-
-def has_buyback() -> bool:
-    return buyback_provider() is not None
-
-
-def buyback_site() -> str:
-    p = buyback_provider()
-    return p.buyback_site if p else ""
-
-
-def buyback_locations() -> List[str]:
-    return [loc for p in active_providers() for loc in p.buyback_locations]
+    return next((p for p in known_providers() if corp_id and p.corp_id == corp_id), None)
 
 
 def pickup_region(system: str) -> str:
-    """The region of a known courier or buyback pickup ("" if unknown), for when universe data isn't loaded."""
-    return next((p.pickup_regions[system] for p in PROVIDERS if system in p.pickup_regions), "")
+    """The region of a known courier pickup ("" if unknown), for when universe data isn't loaded."""
+    return next((p.pickup_regions[system] for p in known_providers() if system in p.pickup_regions), "")
 
 
 # --------------------------------------------------------------------------- tariffs
 def _fallback(p: Provider) -> List[dict]:
-    return [{"origin": o, "dest": d, "min_fee": f, "per_m3": m, "collateral_pct": c, "max_m3": x, "frequency": q}
-            for o, d, f, m, c, x, q in p.fallback]
+    return [dict(r) if isinstance(r, dict) else
+            dict(zip(("origin", "dest", "min_fee", "per_m3", "collateral_pct", "max_m3", "frequency"), r))
+            for r in p.fallback]
 
 
-def provider_routes(p: Provider) -> List[dict]:
-    raw = db.kv_get(p.routes_key)
+def _quotes(p: Provider) -> Dict[str, dict]:
+    """Routes this courier's calculator answered, by "origin|dest" ({"at", "route": dict or None})."""
+    raw = db.kv_get(p.quotes_key) if p.quoted else None
+    return (raw or {}).get("routes") or {}
+
+
+def provider_routes(p: Provider, quotes: bool = True) -> List[dict]:
+    """A provider's routes: its live tariff (or the fallback), plus routes its calculator quoted (`quotes`), which
+    replace a recorded route for the same leg; a route it said it doesn't serve drops the recorded one."""
+    raw = None if p.own else db.kv_get(p.routes_key)
     routes = raw["routes"] if raw and raw.get("routes") else _fallback(p)
+    if quotes and p.quoted:
+        asked = _quotes(p)
+        routes = [r for r in routes if f"{r['origin']}|{r['dest']}" not in asked]
+        routes += [q["route"] for q in asked.values() if q.get("route")]
     return [{**r, "provider": p.id} for r in routes]
 
 
@@ -242,6 +529,51 @@ async def refresh_routes() -> List[dict]:
     return routes_cached()
 
 
+QUOTE_EVERY = 24 * 3600        # ask a calculator about one route at most once a day
+QUOTES_KEPT = 400              # routes kept per courier (the oldest are dropped)
+
+
+async def refresh_quotes(origins: Iterable[str]) -> int:
+    """Ask every active quoting courier for its price from each origin to Jita and Amarr, unless asked within
+    the last day. The answer is kept for both directions (these calculators price a route the same both ways).
+    A calculator that doesn't answer keeps what it said before. Returns how many routes were asked."""
+    asked = 0
+    origins = [o for o in dict.fromkeys(_station(o) for o in origins if o) if o not in HUB_STATIONS]
+    for p in active_providers():
+        if not p.quoted or not origins:
+            continue
+        stored = dict(_quotes(p))
+        now = time.time()
+        due = [(o, d) for o in origins for d in HUB_STATIONS
+               if now - float((stored.get(f"{o}|{d}") or {}).get("at") or 0) > QUOTE_EVERY]
+        if not due:
+            continue
+        try:
+            async with _client() as c:
+                for o, d in due:
+                    r = await c.get(p.quote_url(o, d))
+                    if r.status_code >= 500:
+                        continue
+                    route = p.parse_quote(r.text)
+                    if route:
+                        route = {**route, "origin": o, "dest": d}
+                    asked += 1
+                    for a, b, leg in ((o, d, route), (d, o, route and {**route, "origin": d, "dest": o})):
+                        stored[f"{a}|{b}"] = {"at": now, "route": leg}
+        except (httpx.HTTPError, ValueError):
+            pass
+        if len(stored) > QUOTES_KEPT:
+            stored = dict(sorted(stored.items(), key=lambda kv: kv[1].get("at") or 0)[-QUOTES_KEPT:])
+        db.kv_set(p.quotes_key, {"routes": stored})
+    return asked
+
+
+def quoted_from(origin: str) -> bool:
+    """Whether a quoting courier has a route from `origin` to a trade hub (it picks up there itself)."""
+    return any(r["origin"] == origin and r["dest"] in HUB_STATIONS
+               for p in active_providers() if p.quoted for r in provider_routes(p))
+
+
 def provider_info(p: Provider) -> dict:
     raw = db.kv_get(p.routes_key) or {}
     return {"at": raw.get("at"), "live": bool(raw.get("routes"))}
@@ -258,17 +590,57 @@ def routes_info() -> dict:
 
 
 def courier_origins() -> List[str]:
-    """Systems an active provider picks up from for Jita or Amarr, in provider order."""
+    """Fixed pickups: systems an active provider picks up from for Jita or Amarr, in provider order. Couriers that
+    quote any route they serve aren't fixed pickups (see `quoted_from`)."""
+    quoting = {p.id for p in known_providers() if p.quoted}
     out: List[str] = []
     for r in routes_cached():
+        if r.get("provider") in quoting:
+            continue
         if r["dest"] in HUB_STATIONS and r["origin"] not in HUB_STATIONS and r["origin"] not in out:
             out.append(r["origin"])
     return out
 
 
+def _jump_fee(r: dict) -> float:
+    """The per-contract charge for the jumps of a jump-priced route (0 for route-priced ones)."""
+    return float(r.get("per_jump") or 0) * int(r.get("jumps") or 0)
+
+
+def _tier_price(r: dict, m3: float, collateral: float) -> float:
+    """The flat price of the route's volume tier for one contract, with its collateral step (0 without tiers)."""
+    tiers = r.get("tiers") or []
+    if not tiers:
+        return 0.0
+    tier = next((t for t in tiers if m3 <= t["max_m3"]), tiers[-1])
+    rows = tier.get("coll") or [[math.inf, 1, 0]]
+    _, mult, add = next((row for row in rows if collateral <= row[0]), rows[-1])
+    return float(tier["flat"]) * float(mult) + float(add)
+
+
 def courier_fee(r: dict, m3: float, collateral: float) -> float:
-    """Higher of the minimum fee or (m3 x rate) + (collateral x col%)."""
-    return max(r["min_fee"], m3 * r["per_m3"] + collateral * r["collateral_pct"] / 100.0)
+    """One contract: higher of the minimum fee or (m3 x rate) + (jumps x per-jump price) + (collateral x col%)
+    + the volume and collateral tier's price."""
+    return max(r["min_fee"], m3 * r["per_m3"] + _jump_fee(r) + collateral * r["collateral_pct"] / 100.0
+               + _tier_price(r, m3, collateral))
+
+
+def contracts_needed(r: dict, m3: float, collateral: float) -> int:
+    """Contracts a shipment needs on this route: above the route's maximum m³ or collateral it is split."""
+    n = math.ceil(m3 / r["max_m3"]) if r.get("max_m3") else 1
+    if r.get("max_collateral"):
+        n = max(n, math.ceil(collateral / r["max_collateral"]))
+    return max(1, int(n))
+
+
+def shipment_fee(r: dict, m3: float, collateral: float) -> float:
+    """What a shipment costs on this route. A route priced per contract (a volume and collateral tier, or a
+    collateral limit) is split into equal contracts; a route priced per m³ costs the same split or not, so it
+    keeps its one minimum fee as before."""
+    if not r.get("tiers") and not r.get("max_collateral"):
+        return courier_fee(r, m3, collateral)
+    n = contracts_needed(r, m3, collateral)
+    return n * courier_fee(r, m3 / n, collateral / n)
 
 
 def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Optional[dict]:
@@ -277,13 +649,13 @@ def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Option
              if r["origin"] == origin and r["dest"] == dest]
     if not found:
         return None
-    return min(found, key=lambda r: courier_fee(r, REFERENCE_M3, REFERENCE_COLLATERAL))
+    return min(found, key=lambda r: shipment_fee(r, REFERENCE_M3, REFERENCE_COLLATERAL))
 
 
 def pickup_name(origin: str) -> str:
     """Name of the provider whose cheapest route takes goods from `origin` to a trade hub ("courier" if unknown)."""
     best = [r for r in (route(origin, hub) for hub in HUB_STATIONS) if r]
-    p = route_provider(min(best, key=lambda r: courier_fee(r, REFERENCE_M3, REFERENCE_COLLATERAL))) if best else None
+    p = route_provider(min(best, key=lambda r: shipment_fee(r, REFERENCE_M3, REFERENCE_COLLATERAL))) if best else None
     return p.name if p else "courier"
 
 
@@ -297,9 +669,54 @@ def assignee(r: Optional[dict]) -> str:
     return p.corp_name if p else "the courier"
 
 
+def courier_variable(r: dict, m3: float, collateral: float) -> float:
+    """The fee of a shipment without the minimum-fee top-up (per-jump charge spread as for valuing)."""
+    return courier_variable_per_unit(r, m3, collateral)
+
+
+def _isk_short(v: float) -> str:
+    return f"{v / BN:,.2f}".rstrip("0").rstrip(".") + " bn" if v >= BN else f"{v / M:,.1f}".rstrip("0").rstrip(".") + "M"
+
+
+def price_text(r: dict) -> str:
+    """A per-contract route's price in words for the Couriers page ("" for a route priced per m³)."""
+    tiers = r.get("tiers") or []
+    if tiers:
+        parts = []
+        for t in tiers:
+            row = (t.get("coll") or [[0, 1, 0]])[0]
+            parts.append(f"{_isk_short(float(t['flat']) * row[1] + row[2])} up to {t['max_m3']:,.0f} m³")
+        first = (tiers[0].get("coll") or [[0]])[0][0]
+        return " · ".join(parts) + (f" (collateral up to {_isk_short(first)})" if first else "")
+    if r.get("max_collateral") and not r.get("per_m3"):
+        return _isk_short(r["min_fee"]) + (f" ({int(r['jumps'])} jumps)" if r.get("jumps") else "")
+    return ""
+
+
+def tariff_text(r: dict) -> str:
+    """The fee rule of one route in words, for checklists."""
+    if r.get("tiers"):
+        p = route_provider(r)
+        return (f"{p.name if p else 'the courier'}’s price by volume and collateral (see Couriers), "
+                f"at most {r['max_m3']:,.0f} m³" + (f" and {r['max_collateral'] / BN:g} bn collateral" if r.get("max_collateral") else "")
+                + " per contract")
+    jumps = (f" + {int(r.get('jumps') or 0)} jumps × {float(r.get('per_jump') or 0):,.0f}"
+             if r.get("per_jump") else "")
+    return f"max({r['min_fee']:,.0f}, m³ × {r['per_m3']:,.0f}{jumps} + {r['collateral_pct']:g}% of collateral)"
+
+
 def courier_variable_per_unit(r: dict, volume: float, collateral_value: float) -> float:
-    """Per-unit cost ignoring the minimum fee (used for valuing products)."""
-    return volume * r["per_m3"] + collateral_value * r["collateral_pct"] / 100.0
+    """Per-unit cost ignoring the minimum fee (used for valuing products). A per-jump charge is spread over
+    a full contract, so a courier priced only by the jump isn't valued as free; so is a per-contract route's price,
+    for a full contract of goods worth as much per m³ (limited by the route's maximum collateral)."""
+    if (r.get("tiers") or r.get("max_collateral")) and volume > 0 and r.get("max_m3"):
+        density = collateral_value / volume
+        full = r["max_m3"]
+        if r.get("max_collateral") and density > 0:
+            full = min(full, r["max_collateral"] / density)
+        return courier_fee(r, full, full * density) / full * volume
+    per_m3 = r["per_m3"] + (_jump_fee(r) / r["max_m3"] if r.get("max_m3") else 0.0)
+    return volume * per_m3 + collateral_value * r["collateral_pct"] / 100.0
 
 
 def paste_list(items: Dict[str, float]) -> str:

@@ -42,10 +42,11 @@ from . import glossary, service, store
 from .intel import area as area_mod
 from .intel import space as space_mod
 from .module import MODULE
-from .planner import bases, compare, nextup, operate, optimizer, prices, selling, setups
+from .planner import bases, compare, haul, nextup, operate, optimizer, prices, selling, setups
 from .planner import skills as skills_mod
 from .planner.checklist import OWN_TRIP_NOTE
-from .settings import ADMIN_FIELDS, HOUR_DEFAULTS, TEXT_LIMITS, Settings, time_weights
+from .settings import ADMIN_FIELDS, BUYBACK_FIELDS, HOUR_DEFAULTS, TEXT_LIMITS, Settings, time_weights
+from .static_data import buyback as buyback_mod
 from .static_data import dalshooth, sde_loader, carrier, universe
 
 log = logging.getLogger("astracore")
@@ -55,7 +56,8 @@ PRICE_REFRESH_EVERY = 600
 
 LIVE_FIELDS = {"effort", "max_tier", "max_systems", "max_jumps", "cycle_days", "per_planet",
                "cross_character", "cross_character_set", "hub_system", "product_blacklist", "use_buyback", "use_jita",
-               "use_amarr", "use_local", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
+               "use_amarr", "use_local", "use_coalition", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
+               "self_haul_ship", "self_haul_anyway", "self_haul_anyway_fuel",
                "buy_inputs", "input_budget_isk",
                "answered", "selected_constellations", "extra_area", "auto_area", "home_system"}
 
@@ -307,7 +309,7 @@ async def api_home(request: Request, name: str):
     home = optimizer.resolve_hub(area, s, {int(k): v for k, v in area["systems"].items()}, {})
     await service.courier_reach(home["name"], area)
     return JSONResponse({"home_system": home["name"], "selected_constellations": [home["constellation_id"]],
-                         "selling_coverage": selling.coverage(home["name"], area)})
+                         "selling_coverage": selling.coverage(home["name"], area, s)})
 
 
 @router.get("/api/home/systems")
@@ -357,7 +359,7 @@ async def api_home_bases(request: Request, name: str):
             await service.courier_reach(name, area)
         decision = bases.decision(home["name"], area, s, overrides)
     return JSONResponse({"home_system": home["name"], "max_jumps": s.max_jumps, "max_systems": s.max_systems,
-                         "reach": bases.reach(home["name"], area), **decision})
+                         "reach": bases.reach(home["name"], area, s), **decision})
 
 
 @router.get("/api/area")
@@ -376,7 +378,7 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
     if not area:
         return JSONResponse({"constellations": [], "selected": [], "systems": [],
                              "matches": [], "added_constellations": [],
-                             "selling_coverage": selling.coverage("", None)})
+                             "selling_coverage": selling.coverage("", None, s)})
     groups = space_mod.grouped(area, chars, store.planet_overrides(pid))
     selected = (s.selected_constellations if selected_constellations is not None
                 else s.selected_constellations or space_mod.default_selection(groups))
@@ -393,7 +395,7 @@ async def api_area(request: Request, extra_area: Optional[str] = None,
                          "hub_system": s.hub_system, "courier_hubs": carrier.courier_origins(),
                          "matches": area.get("matches", []),
                          "added_constellations": space_mod.added_constellations(area, s.extra_area.split(",")),
-                         "selling_coverage": selling.coverage(hub["name"] if hub else "", area)})
+                         "selling_coverage": selling.coverage(hub["name"] if hub else "", area, s)})
 
 
 def space_mod_has(area, name) -> bool:
@@ -422,7 +424,7 @@ async def plan_page(request: Request):
                   slots=sum(int(c["slots"]) for c in eligible), eligible_characters=len(eligible),
                   blocked_characters=len(ctx["chars"]) - len(eligible),
                   n_systems=len(ctx["systems"]) if advanced or s.selected_constellations else 0,
-                  dropoff=ctx["dropoff"] if advanced or s.selected_constellations else None, selling_coverage=selling.coverage(ctx["dropoff"], ctx["area"]), seller=ctx["seller"], api="/pi/api", export="/pi/export",
+                  dropoff=ctx["dropoff"] if advanced or s.selected_constellations else None, selling_coverage=selling.coverage(ctx["dropoff"], ctx["area"], s), seller=ctx["seller"], api="/pi/api", export="/pi/export",
                   settings_url=ASSUMPTIONS_URL, area_url=AREA_URL, operate_url="/pi/operate", advanced_url="/pi/plan?view=advanced",
                   guided_url="/pi/plan", first_visit=first_visit, panel=character_panel(pid),
                   plans=store.list_plan_runs(pid), waypoints=_waypoint_chars(pid), hour_defaults=HOUR_DEFAULTS,
@@ -568,6 +570,42 @@ async def api_save(request: Request):
         s.auto_area = False
     store.save_settings(pid, s)
     return JSONResponse({"ok": True})
+
+
+def buyback_state(s: Settings) -> dict:
+    """The profile's buyback for the wizard: the one it sells to (Buyback.summary(), or None) and its own entry."""
+    bb = buyback_mod.for_settings(s)
+    return {"buyback": bb.summary() if bb else None,
+            "settings": {k: getattr(s, k) for k in BUYBACK_FIELDS}}
+
+
+@router.post("/api/buyback")
+async def api_buyback(request: Request):
+    """Save the alliance or corp buyback the pilot entered (#430): name, station or system, % of Jita buy for P1 and
+    P2–P4, refused tiers, who the contract goes to and a site link. {"clear": true} removes it. Only these fields
+    change; every plan that sells to it is planned again (they are part of the solve's cache key)."""
+    pid = _pid(request)
+    body = await request.json()
+    s = store.load_settings(pid)
+    if body.get("clear"):
+        for k in ("buyback_name", "buyback_location", "buyback_contract_to", "buyback_site"):
+            setattr(s, k, "")
+        s.buyback_refused = []
+        if s.buyback_id == buyback_mod.OWN:
+            s.buyback_id = ""
+    else:
+        data = {k: v for k, v in body.items() if k in BUYBACK_FIELDS}
+        if "buyback_name" in data and not str(data["buyback_name"] or "").strip():
+            return JSONResponse({"error": "Give your buyback a name."}, status_code=400)
+        if "buyback_id" in data and data["buyback_id"] not in ("", buyback_mod.OWN) \
+                and not buyback_mod.built_in(str(data["buyback_id"])):
+            return JSONResponse({"error": "Unknown buyback."}, status_code=400)
+        s.update(data)
+        s.buyback_name = s.buyback_name.strip()
+        if "buyback_name" in data:
+            s.buyback_id = buyback_mod.OWN   # entering your own buyback means you sell to it
+    store.save_settings(pid, s)
+    return JSONResponse(buyback_state(s))
 
 
 WHATIF_OPTIONS = 7          # answer cards per question at most (Selling with bought inputs: two own-production cards)
@@ -928,8 +966,9 @@ async def operate_page(request: Request):
                   progress=ov["progress"], drift=ov["drift"], plan=plan, active=active, missing=missing,
                   checklist=service.first_build(ctx, active), restock_buy=service.restock_purchases(ctx, active),
                   plans=store.list_plan_runs(pid), max_plans=store.MAX_PLANS, freshness=freshness.state(pid),
-                  colony_note=freshness.COLONY_NOTE, buyback_site=carrier.buyback_site(),
-                  waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx), own_trip_note=OWN_TRIP_NOTE,
+                  colony_note=freshness.COLONY_NOTE,
+                  waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx),
+                  own_trip_note=haul.plan_trip_note(active) or OWN_TRIP_NOTE,
                   outside_area=service.plan_outside_area(plan, ctx.get("area"), ctx.get("systems") or {}))
 
 
@@ -1064,7 +1103,7 @@ def _template_credit_md(source: Optional[str]) -> str:
     return f"[Template by DalShooth]({source or dalshooth.REPO_URL})"
 
 
-def _first_build_md(k: Optional[dict]) -> list:
+def _first_build_md(k: Optional[dict], trip_note: Optional[str] = None) -> list:
     """The Operate first-build checklist as Markdown: Multibuy lists, cost split, steps per character."""
     if not k:
         return []
@@ -1130,8 +1169,8 @@ def _first_build_md(k: Optional[dict]) -> list:
             out.append(f"- {(c['provider'] + ' courier') if c.get('provider') else 'Courier'} {c['from']} → {c['to']}{what}: {fmt.m3(c['m3'])}, collateral "
                        f"{fmt.isk(c['collateral'])},{extra} fee {fmt.isk(c['fee'])}{split}{carry}.{diy}{approx}")
         if hl.get("self_haul"):
-            out.append(f"- From {' and '.join(hl['self_haul'])}: own hauling; "
-                       "journey time, fuel and loss risk are not priced.")
+            out.append(f"- From {' and '.join(hl['self_haul'])}: own hauling. "
+                       + (trip_note or "Journey time, fuel and loss risk are not priced."))
         out.append("")
     out += ["### 2 · Upgrade and build, per character and planet", "",
             "Follow each character's pickup route; costs are EVE's standard planetary prices.", ""]
@@ -1200,6 +1239,8 @@ async def export_md(request: Request):
         line = f"Colony ISK/day basis: {ex['basis']}."
         if ex["rest"]:
             line += f" {ex['rest_label']}: {fmt.isk(ex['rest'])}/day."
+        if ex.get("fuel"):
+            line += f" {ex['fuel_label']}: {fmt.isk(ex['fuel'])}/day."
         out += [line, ""]
     sp = res.get("selling")
     if sp:
@@ -1222,7 +1263,7 @@ async def export_md(request: Request):
     if res.get("removals"):
         out += ["", "## Remove", ""]
         out += [f"- {x['character']}: {_removal_planet(x)} ({x['current']})" for x in res["removals"]]
-    first = _first_build_md(checklist)
+    first = _first_build_md(checklist, (res.get("self_haul_trip") or {}).get("priced"))
     if first:
         out += [""] + first
     return Response("\n".join(out), media_type="text/markdown",
@@ -1255,6 +1296,8 @@ async def export_csv(request: Request):
         blank = [""] * 8
         if ex["rest"]:
             w.writerow(["", "", "", "", ex["rest_label"], "", "", "", ex["rest"]] + blank + [ex["basis"]])
+        if ex.get("fuel"):
+            w.writerow(["", "", "", "", ex["fuel_label"], "", "", "", ex["fuel"]] + blank + [ex["basis"]])
         w.writerow(["", "", "", "", "Plan total (ISK/day headline)", "", "", "", ex["total"]] + blank
                    + ["sum of the rows above"])
     return Response(buf.getvalue(), media_type="text/csv",
@@ -1313,10 +1356,13 @@ async def settings_page(request: Request):
     measured = rich.measured_richness({c["character_id"]: c["colonies"] for c in chars}, cal) if cal else {}
     customs_on = [c["name"] for c in service.characters(pid) if bundle_active(c, "pi.optional.customs")]
     return render(request, "settings.html", "settings", "Plan assumptions", s=s, calibrated=cal, measured=measured,
+                  buyback=buyback_mod.for_settings(s), built_in_buybacks=buyback_mod.active_built_in(),
                   expert_open=request.query_params.get("expert") == "1",
                   rates=[skills_mod.character_rates(c) for c in chars if c.get("skills")],
                   seller=skills_mod.best_seller(chars), poco=skills_mod.customs_rates(chars),
-                  customs_on=customs_on,
+                  customs_on=customs_on, own_max=carrier.OWN_MAX, add_open=request.query_params.get("add") == "1",
+                  own_courier_systems=sorted({*carrier.courier_origins(),
+                                              *(x["name"] for x in ((area or {}).get("systems") or {}).values())}),
                   esi_outage=outage.banner(c.get("synced_at") for c in chars))
 
 
@@ -1327,10 +1373,54 @@ async def settings_save(request: Request):
     form = await request.form()
     data = {k: v for k, v in form.items() if k not in ADMIN_FIELDS and k != "csrf_token"}
     data["__bool_fields__"] = form.getlist("__bool_fields__")
+    if "buyback_refused" in form:   # checkboxes: every ticked tier (a hidden empty entry clears them)
+        data["buyback_refused"] = form.getlist("buyback_refused")
+    if "buyback_id" in data and data["buyback_id"] not in ("", buyback_mod.OWN) \
+            and not buyback_mod.built_in(str(data["buyback_id"])):
+        data.pop("buyback_id")
     s = store.load_settings(pid)
     s.update(data)
     store.save_settings(pid, s)
+    if form.get("section") == "buyback":   # the buyback's own Save button: stay at the buyback
+        return redirect(ASSUMPTIONS_URL + "#buyback", "Buyback saved." if s.buyback_name else "Saved.")
     return redirect(EXPERT_URL, "Saved.")
+
+
+COURIERS_URL = ASSUMPTIONS_URL + "#own-couriers"
+
+
+@router.post("/api/couriers")
+async def api_own_couriers(request: Request):
+    """Add, change (`courier`) or remove (`remove`: id) one of the pilot's own couriers (#428), from the
+    Selling step's Fine-tune. Returns the list as saved."""
+    pid = _pid(request)
+    body = await request.json()
+    notes = []
+    try:
+        if body.get("remove"):
+            service.remove_own_courier(pid, str(body["remove"]))
+        else:
+            notes = await service.save_own_courier(pid, body.get("courier") or {})
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+    return JSONResponse({"own_couriers": store.load_settings(pid).own_couriers, "notes": notes})
+
+
+@router.post("/plan/assumptions/couriers")
+async def own_courier_save(request: Request):
+    pid = _pid(request)
+    form = await request.form()
+    try:
+        notes = await service.save_own_courier(pid, {k: v for k, v in form.items() if k != "csrf_token"})
+    except ValueError as e:
+        return redirect(COURIERS_URL, str(e), "bad")
+    return redirect(COURIERS_URL, " ".join(["Courier saved."] + notes), "warn" if notes else "ok")
+
+
+@router.post("/plan/assumptions/couriers/{courier_id}/delete")
+async def own_courier_delete(request: Request, courier_id: str):
+    service.remove_own_courier(_pid(request), courier_id)
+    return redirect(COURIERS_URL, "Courier removed.", "ok")
 
 
 @router.get("/reset", response_class=HTMLResponse)

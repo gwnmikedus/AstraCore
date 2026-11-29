@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from .planner import compare
+from .planner import compare, haul
 from .static_data import dalshooth
 
 GLOSSARY_URL = "/pi/glossary"
@@ -72,17 +72,30 @@ GLOSSARY: List[Dict[str, str]] = [
      "text": "Bringing a factory its inputs. On each visit you drop off enough for the next few days (as many as its "
              "buffer holds) and take the products made since last time."},
     {"id": "buyback", "term": "Buyback",
-     "text": "Selling products straight to a buyer where you are, at a set share of the Jita buy price. No hauling "
-             "and no waiting, but a bit less ISK. Only offered when an active courier runs one; Humpback doesn't."},
+     "text": "Selling products to your alliance or corp buyback (or a public one) near home, at a set share of the "
+             "Jita buy price. No courier and no waiting, but a bit less ISK. Offered once you enter your buyback (its "
+             "name, where it is and its % of Jita buy) at the Selling step or in Plan assumptions."},
     {"id": "courier", "term": "Courier",
-     "text": "A hauling service: you give it a courier contract at its pickup and it flies the goods to Jita or "
-             "Amarr for a fee, per m³ plus a share of the collateral, with a minimum per contract. AstraCore plans "
+     "text": "A hauling service: you give it a courier contract at its pickup and it flies the goods to Jita, "
+             "Amarr or a coalition market (such as UALX-3) for a fee, per m³ plus a share of the collateral, with a "
+             "minimum per contract. AstraCore plans "
              "with every courier on the Couriers page that runs now (Humpback Whale Logistic of Dracarys.) and takes "
              "the cheapest; it isn't affiliated with them."},
     {"id": "self-haul", "term": "Courier or hauling yourself",
      "text": "By default the plan ships through a courier, so you don't fly cargo out of null yourself. On the Selling step "
-             "you can pick your own trip to Jita or Amarr instead: no courier fee, but the journey time, fuel and "
-             "the risk of losing the cargo are yours, and AstraCore doesn't price them."},
+             "you can pick your own trip to Jita or Amarr instead: no courier fee, but the trip is yours. AstraCore "
+             "estimates its time and weighs it when it chooses the plan, without taking it off the ISK shown. Under "
+             "Fine-tune you choose the ship: a freighter through gates, or a jump freighter. If you fly to the hub "
+             "anyway, say so there: the trip's time isn't charged then, but the cargo still has to fit. The risk "
+             "of losing the cargo is never priced. The plan's Assumptions say which trip was priced and how."},
+    {"id": "jump-freighter", "term": "Jump freighter trip",
+     "text": f"A jump freighter jumps from cyno to cyno through low- and null-sec to a low-sec system a few gates from "
+             f"Jita or Amarr, then takes those gates in. AstraCore works out that route from the star map, with the jump "
+             f"range and isotope use of your hull from EVE's static data and your skills (or Jump Drive Calibration, "
+             f"Jump Fuel Conservation and Jump Freighters at IV while it hasn't read them). It's an estimate: about "
+             f"{haul.MIN_PER_CYNO_JUMP:g} min per cyno jump and {compare.MIN_PER_JUMP:g} min per gate, "
+             f"{haul.JF_CAPACITY_M3:,} m³ per load, and isotopes at the Jita sell price. Your cyno alt, jump "
+             f"fatigue and loss risk are not priced. From a high-sec drop-off it can't jump, so it takes the gates."},
     {"id": "ccu", "term": "CCU (Command Center Upgrades)",
      "text": "The skill that sets how much CPU and power a command center has, so which templates fit. DalShooth's "
              "factories need level 2 or 3, nullsec miners level 4 and lowsec miners level 5. Below level 2 a "
@@ -168,9 +181,10 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
                            "buffer (launchpads and storage) can hold. Miners fill the same space with products, "
                            "so collect before it's full."},
         "courier": {"label": "Courier or haul it yourself?", "more": "self-haul",
-                "text": "The plan ships through a courier: a contract from its pickup to Jita "
-                        "or Amarr, priced per m³ plus collateral with a minimum fee. Your own trip saves the "
-                        "fee, but its time, fuel and risk aren't priced in the ISK shown."},
+                "text": "The plan ships through a courier: a contract from its pickup to Jita, Amarr "
+                        "or a coalition market, priced per m³ plus collateral with a minimum fee. Your own trip saves the "
+                        "fee; the planner weighs its time (and a jump freighter's isotopes), but the ISK shown "
+                        "doesn't subtract them, and loss risk is yours."},
     }
 
 

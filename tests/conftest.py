@@ -59,11 +59,13 @@ def isolated_market_history(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def all_courier_providers(monkeypatch):
-    """Planner tests run with every courier provider active (including VOC's Delve routes and buyback), so they
-    don't depend on which provider a deployment uses. Tests of the defaults set `config.COURIERS` themselves."""
+    """Planner tests run with every courier provider active (including VOC's Delve routes) and VOC's built-in buyback
+    offered, so they don't depend on which provider a deployment uses. Tests of the defaults set `config.COURIERS` /
+    `config.BUYBACKS` themselves."""
     from astracore import config
 
     monkeypatch.setattr(config, "COURIERS", ["humpback", "voc"])
+    monkeypatch.setattr(config, "BUYBACKS", ["voc"])
 
 
 @pytest.fixture(autouse=True)
@@ -135,6 +137,26 @@ from astracore.modules.pi.planner.hub_reach import ensure as REAL_HUB_REACH  # n
 
 
 @pytest.fixture(autouse=True)
+def offline_jump_map(monkeypatch):
+    """The star map, jump freighter stats and isotope prices for a jump freighter trip (#427) are never fetched
+    in tests: plans read only what a test stores itself. Tests of the refresh call the real functions with
+    their own fakes."""
+    import httpx
+
+    from astracore.modules.pi.static_data import jump_map
+
+    async def nothing(esi):
+        return None
+
+    def unreachable(request):
+        raise httpx.ConnectError("tests never reach Fuzzwork", request=request)
+
+    monkeypatch.setattr(jump_map, "ensure", nothing)
+    monkeypatch.setattr(jump_map, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(unreachable)))
+    monkeypatch.setattr(jump_map, "_memo", None)
+
+
+@pytest.fixture(autouse=True)
 def offline_universe(monkeypatch):
     """The solar-system list for the Home autocomplete is never downloaded in tests: every request fails, so
     only a list a test stores itself is used. Tests of the refresh install their own mock transport."""
@@ -147,3 +169,18 @@ def offline_universe(monkeypatch):
 
     monkeypatch.setattr(universe, "_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(unreachable)))
     monkeypatch.setattr(universe, "_memo", None)
+
+
+@pytest.fixture(autouse=True)
+def offline_courier_quotes(monkeypatch):
+    """Public couriers quote routes in their own calculators (#429); tests never ask them. Tests of the lookup
+    call `REAL_REFRESH_QUOTES` with a mock transport and saved synthetic answers (tests/fixtures/couriers)."""
+    from astracore.modules.pi.static_data import carrier
+
+    async def nothing(origins):
+        return 0
+
+    monkeypatch.setattr(carrier, "refresh_quotes", nothing)
+
+
+from astracore.modules.pi.static_data.carrier import refresh_quotes as REAL_REFRESH_QUOTES  # noqa: E402,F401

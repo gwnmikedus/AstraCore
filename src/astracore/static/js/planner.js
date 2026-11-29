@@ -7,7 +7,7 @@ const OPERATE_URL = PLAN_DATA.operate_url;
 let EXPORT_Q = '';
 const WAYPOINT_CHARS = PLAN_DATA.waypoints || [];
 const PLANS = PLAN_DATA.plans || [];
-const CHANNELS = ['use_buyback', 'use_jita', 'use_amarr', 'use_local', 'use_self_haul', 'use_sell_orders'];
+const CHANNELS = ['use_buyback', 'use_jita', 'use_amarr', 'use_coalition', 'use_local', 'use_self_haul', 'use_sell_orders'];
 const $ = id => document.getElementById(id);
 const {isk, num, m3, count, esc} = AC;
 let crossSet = !!S.cross_character_set;   // the pilot chose Teamwork: it no longer follows the tier
@@ -163,6 +163,14 @@ function updateSellingCoverage(coverage) {
   document.querySelectorAll("[data-local-channel]").forEach(label => {
     label.hidden = !coverage.local;
     label.querySelector("input").disabled = !coverage.local;
+  });
+  // Coalition markets go by courier: offered where a courier serves them from this drop-off (#272)
+  const coalition = coverage.coalition || [];
+  document.querySelectorAll("[data-coalition-channel]").forEach(label => {
+    label.hidden = !coalition.length;
+    label.querySelector("input").disabled = !coalition.length || ownTrip;
+    const names = label.querySelector("[data-coalition-names]");
+    if (names) names.textContent = coalition.length ? ` (${coalition.join(', ')})` : '';
   });
 }
 function render(res, st) {

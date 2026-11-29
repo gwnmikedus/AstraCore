@@ -1,24 +1,30 @@
 """Turning PI products into liquid ISK: compare every channel per product.
 
 Channels (net value per unit; regional home-market values exclude unverified delivery):
-  buyback     a buyback: % of Jita buy, sold where you are (no hauling). Only when the courier has one.
+  buyback     a buyback: % of Jita buy per tier, sold where it is (no courier). Only when the profile has one
+              (static_data/buyback.py: its own alliance / corp buyback, or an active built-in one).
   jita_buy    courier to Jita, sell into buy orders (instant).
   jita_sell   courier to Jita, list sell orders (more ISK, slower, needs relisting). Only valued
               when there is evidence it sells: the hub's sell book loaded and recent trades in its region
               (see `sell_order_gap`); otherwise the product keeps its instant-sale value.
   amarr_buy / amarr_sell   same via Amarr.
   local_buy   conditional regional buy-order estimate; buyer location, range and access are unverified.
+  <key>_buy   courier to a coalition market (static_data/destinations.py, e.g. ualx3_buy for UALX-3), sell
+              into the ranged buy orders public ESI shows there. Only with the Coalition markets setting, a
+              courier in use (Jita or Amarr on, no own trips) and not when every character is refused docking.
 
 Courier costs use the courier's rule: max(min fee, m3 x rate + collateral x col%). The minimum
 fee is handled per shipment in `sell_plan`; per-unit values use the variable part.
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from ..settings import Settings, hour_value
-from ..static_data import carrier, markets
+from ..static_data import buyback as buyback_mod
+from ..static_data import carrier, destinations, markets
 from ..static_data.sde_loader import PIData
 
 LABELS = {
@@ -37,6 +43,37 @@ SPEED = {"buyback": "instant", "jita_buy": "~3 days", "amarr_buy": "~3 days", "l
          "jita_self": "your own trip", "amarr_self": "your own trip"}
 
 
+def label(channel: str) -> str:
+    """What a sell channel is called, coalition markets included."""
+    if channel in LABELS:
+        return LABELS[channel]
+    m = destinations.channel_market(channel)
+    return f"Courier → {m.system}, sell to buy orders" if m else channel
+
+
+def speed(channel: str) -> str:
+    return SPEED.get(channel) or ("weekly or daily courier" if destinations.channel_market(channel) else "")
+
+
+def coalition_on(s: Settings) -> bool:
+    """Coalition markets are courier destinations: used when the pilot couriers at all (Jita or Amarr on,
+    no own trips) and hasn't switched them off."""
+    return bool(s.use_coalition and (s.use_jita or s.use_amarr) and not s.use_self_haul)
+
+
+def courier_dests(routes: Optional[List[dict]] = None) -> List[Tuple[str, str]]:
+    """(market key, courier destination) of every courier sell channel: Jita, Amarr, then coalition markets."""
+    return [("jita", carrier.JITA), ("amarr", carrier.AMARR)] + \
+        [(m.key, m.system) for m in destinations.coalition_markets(routes)]
+
+
+def courier_channel(channel: str) -> bool:
+    """Whether a sell channel ships by courier (not your own trip, buyback or the home market)."""
+    if not channel or channel.endswith("_self"):
+        return False
+    return channel.startswith(("jita_", "amarr_")) or destinations.channel_market(channel) is not None
+
+
 HOME_SALE_NOTE = ("Unverified regional estimate: confirm an actual buyer's location, buy-order range and "
                   "station or structure access in EVE before relying on this value. Being in the same region "
                   "does not establish a sale at your drop-off. Delivery time, fuel and loss risk are not priced.")
@@ -48,9 +85,15 @@ def home_sale_unverified(result: dict) -> bool:
 
 
 def buyback_fraction(s: Settings, tier: int) -> float:
-    if tier <= 1:
-        return s.buyback_pct_p1 / 100.0
-    return s.buyback_pct / 100.0
+    """Share of Jita buy the profile's buyback pays for this tier (0 = none, or it refuses the tier)."""
+    bb = buyback_mod.for_settings(s)
+    return bb.fraction(tier) if bb else 0.0
+
+
+def buyback_for(s: Settings, local: bool) -> Optional[buyback_mod.Buyback]:
+    """The buyback this profile can sell to from a drop-off (`local` = in a home-market region), or None."""
+    bb = buyback_mod.for_settings(s)
+    return bb if bb and bb.serves(local) else None
 
 
 HUB_SYSTEMS = {"jita": "Jita", "amarr": "Amarr"}
@@ -85,6 +128,30 @@ EXTRA_TRIP_FLOOR_ISK = 20e6
 def extra_trip_isk(s: Settings) -> float:
     """What one extra self-haul trip to a trade hub costs you, in ISK."""
     return max(EXTRA_TRIP_FLOOR_ISK, hour_value(s) * EXTRA_TRIP_MIN / 60)
+
+
+def _trips_pay(choice: Dict[int, str], per_item: Dict[int, dict], pi: PIData, trip_isk: Dict[str, float],
+               load: float, inbound: set) -> None:
+    """Each hub's self-hauled batch makes a round trip (or one per load), whatever it carries (#448). When what
+    the batch gains over each product's next-best channel doesn't pay for those trips, it goes that way instead.
+    A hub you fly to anyway for bought inputs (`inbound`) needs no trip of its own. Changes `choice` in place."""
+    for hub in {c.split("_", 1)[0] for c in choice.values() if c.endswith("_self")}:
+        if hub in inbound:
+            continue
+        members = [t for t, c in choice.items() if c == f"{hub}_self"]
+        alt = {}
+        for t in members:
+            others = {k: v for k, v in per_item[t]["charged"].items() if not k.endswith("_self")}
+            alt[t] = max(others, key=others.get) if others else None
+        if any(a is None for a in alt.values()):
+            continue    # some products sell no other way: the trip is made for them
+        m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
+        trips = max(1, math.ceil(m3 / load)) if load > 0 else 1
+        gain = sum(per_item[t]["qty"] * (per_item[t]["charged"][f"{hub}_self"] - per_item[t]["charged"][alt[t]])
+                   for t in members)
+        if gain < trips * float(trip_isk.get(hub) or 0.0):
+            for t in members:
+                choice[t] = alt[t]
 
 
 def _one_hub(choice: Dict[int, str], per_item: Dict[int, dict], trip_isk: float) -> None:
@@ -125,8 +192,8 @@ def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], i
     when it isn't there, by real gate distance up to courier_reach.MAX_STAGE_JUMPS (looked up beforehand
     by `courier_reach.ensure`). (None, 0) if none is known."""
     from . import courier_reach
-    if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values():
-        return dropoff, 0
+    if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values() or carrier.quoted_from(dropoff):
+        return dropoff, 0   # a fixed pickup, a trade hub, or a courier that picks up here itself (#429)
     best = None
     if area:
         from ..intel import area as area_mod
@@ -143,13 +210,18 @@ def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], i
     return best or (None, 0)
 
 
-def coverage(dropoff: str, area: Optional[dict]) -> dict:
-    """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access."""
+def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None) -> dict:
+    """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access.
+    `buyback` is the profile's buyback (`s`) as buyback.Buyback.summary() when it is offered here, else False."""
     origin, jumps = courier_origin(dropoff, area)
     local = in_home(dropoff, area)
     courier = any(carrier.route(origin or dropoff, dest) for dest in (carrier.JITA, carrier.AMARR))
-    out = {"local": local, "buyback": local and carrier.has_buyback(), "courier": courier,
-           "trade_hub": dropoff in HUB_SYSTEMS.values()}
+    bb = buyback_for(s, local) if s is not None else None
+    out = {"local": local, "buyback": bb.summary() if bb else False, "courier": courier,
+           "trade_hub": dropoff in HUB_SYSTEMS.values(),
+           # coalition markets a courier takes this drop-off's products to (Settings.use_coalition)
+           "coalition": [m.system for m in destinations.coalition_markets()
+                         if m.system != dropoff and carrier.route(origin or dropoff, m.system)]}
     if courier and origin and origin != dropoff:
         # No courier picks up at the drop-off: you stage the goods at this pickup first.
         out["stage"] = {"pickup": origin, "jumps": jumps, "provider": carrier.pickup_name(origin)}
@@ -174,10 +246,9 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
     broker = s.broker_fee_pct / 100.0
     jita_buy = b.get("jita_buy", 0.0)
     out: Dict[str, float] = {}
-    if s.use_buyback and jita_buy and local and carrier.has_buyback():
-        frac = buyback_fraction(s, tier)
-        if frac > 0:
-            out["buyback"] = frac * jita_buy
+    bb = buyback_for(s, local) if s.use_buyback and jita_buy else None
+    if bb and bb.fraction(tier) > 0:
+        out["buyback"] = bb.fraction(tier) * jita_buy
     for hub_key, dest in (("jita", carrier.JITA), ("amarr", carrier.AMARR)):
         if not getattr(s, f"use_{hub_key}"):
             continue
@@ -201,6 +272,12 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
             out[f"{hub_key}_sell"] = b[f"{hub_key}_sell"] * (1 - tax - broker) - cost
     if s.use_local and local and b.get("home_buy"):
         out["local_buy"] = b["home_buy"] * (1 - tax)
+    if coalition_on(s):
+        for m in destinations.coalition_markets(routes):
+            price = b.get(f"{m.key}_buy")
+            r = carrier.route(origin, m.system, routes) if price else None
+            if r and dropoff != m.system:
+                out[f"{m.key}_buy"] = price * (1 - tax) - carrier.courier_variable_per_unit(r, vol, jita_buy or price)
     return {k: v for k, v in out.items() if v > 0}
 
 
@@ -321,21 +398,46 @@ def compare_table(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
     return rows
 
 
+def buyback_batch(bb: Optional[buyback_mod.Buyback], dropoff: str, net: float) -> dict:
+    """What a buyback batch says: the buyback's name, where to contract it and to whom (#430)."""
+    if not bb:
+        return {}
+    where = bb.location or dropoff
+    if bb.site:
+        how = (f"Paste the list at {bb.site}, then create an Item Exchange contract to {bb.assign_to} at {where} "
+               f"with the reference it gives you.")
+    else:
+        how = (f"Create an Item Exchange contract to {bb.assign_to} at {where} for about {net:,.0f} ISK "
+               f"({bb.rates()}), or the price your buyback quotes.")
+    out = {"label": f"Buyback: {bb.name}",
+           "buyback": {"name": bb.name, "location": where, "site": bb.site, "own": bb.own, "rates": bb.rates()},
+           "contract": {"type": "Item Exchange", "assign_to": bb.assign_to, "location": where, "site": bb.site,
+                        "price": round(net), "how": how}}
+    here = (dropoff or "").casefold()
+    if bb.location and here and not bb.location.casefold().startswith(here):
+        out["note"] = f"Take it from {dropoff} to {bb.location} first: that trip isn't priced."
+    return out
+
+
 def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
               units_per_day: Dict[int, float], per_day: bool = True, local: bool = True,
               origin: Optional[str] = None, origin_jumps: int = 0, self_haul: bool = False,
-              history: Optional[History] = None, trip_note: bool = True) -> dict:
+              history: Optional[History] = None, trip_note: bool = True,
+              market_access: Optional[Dict[str, str]] = None, inbound_hubs: Iterable[str] = ()) -> dict:
     """Per shipment cycle (every `ship_every_days`): which products go where, with exact
     courier contract values. If a courier batch is too small to beat the minimum fee, those
     products fall back to their next-best channel. `history` as in channel_values: products whose
     sell order would pay best but has no evidence it sells are listed in `sell_order_fallback`.
     `trip_note=False` leaves the unpriced own-trip sentence off haul-it-yourself batches, for a page
-    that says it once for everything (Operate, #370)."""
+    that says it once for everything (Operate, #370). `market_access` = destinations.access for the pilot's
+    characters: a coalition-market batch says when docking access there isn't confirmed. `inbound_hubs` = hubs
+    you fly to anyway for bought inputs, so selling there needs no trip of its own (#448)."""
     from . import haul
     routes = carrier.routes_cached()
     origin = origin or dropoff
     days = max(1.0, float(s.ship_every_days)) if per_day else 1.0
-    per_m3 = haul.isk_per_m3(s, dropoff)   # your own trip to the hub, as the solve charges it (#386)
+    fuel = haul.fuel_per_trip(s, dropoff)   # a jump freighter's isotopes per round trip: cash (#448)
+    load = haul.capacity_m3(s)
     per_item = {}
     fallback = []
     for t, q in units_per_day.items():
@@ -343,7 +445,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             continue
         ch = channel_values(pi, s, books, t, dropoff, routes, local, origin, self_haul, history)
         if ch:
-            per_item[t] = {"qty": q * days, "channels": ch, "charged": charged_values(ch, per_m3, pi.volume(t))}
+            per_item[t] = {"qty": q * days, "channels": ch, "charged": dict(ch)}
         if s.use_sell_orders and history is not None:
             unchecked = channel_values(pi, s, books, t, dropoff, routes, local, origin, self_haul)
             best = max(unchecked, key=unchecked.get) if unchecked else None
@@ -352,29 +454,31 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 fallback.append({"item": pi.name(t), "market": HUB_MARKETS[hub],
                                  "reason": sell_order_gap(books.get(t, {}), history, t, hub)})
 
-    # Channels are compared with the own trip charged, so a product the solve valued at a home buyer isn't
-    # sent on a 40-jump trip for a slightly better Jita price; batch proceeds below stay what the buyer pays.
+    # Your own trip is charged per round trip, as in the solve (#448): a hub's batch goes on a trip only when
+    # what it gains over each product's next-best channel pays for the trip, so a product the solve valued at a
+    # home buyer isn't sent on a 40-jump trip for a slightly better Jita price. Proceeds stay what the buyer pays.
     choice = {t: max(v["charged"], key=v["charged"].get) for t, v in per_item.items()}
     if self_haul or s.use_self_haul:
         _one_hub(choice, per_item, extra_trip_isk(s))
+        _trips_pay(choice, per_item, pi, haul.trip_isk(s, dropoff), load, set(inbound_hubs))
     for _ in range(3):  # re-check courier batches against the minimum fee
         changed = False
-        for dest_key, dest in (("jita", carrier.JITA), ("amarr", carrier.AMARR)):
+        for dest_key, dest in courier_dests(routes):
             r = carrier.route(origin, dest, routes)
-            members = [t for t, c in choice.items() if c.startswith(dest_key) and not c.endswith("_self")]
-            if not r or not members or origin == HUB_SYSTEMS[dest_key]:
+            members = [t for t, c in choice.items() if c.split("_", 1)[0] == dest_key and not c.endswith("_self")]
+            if not r or not members or origin == HUB_SYSTEMS.get(dest_key, dest):
                 continue
             m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
             coll = sum(per_item[t]["qty"] * books.get(t, {}).get("jita_buy", 0.0) for t in members)
-            fee = carrier.courier_fee(r, m3, coll)
-            variable = m3 * r["per_m3"] + coll * r["collateral_pct"] / 100.0
+            fee = carrier.shipment_fee(r, m3, coll)
+            variable = carrier.courier_variable(r, m3, coll)
             extra = fee - variable  # minimum-fee top-up spread over the batch
             if extra <= 0:
                 continue
             courier_total = sum(per_item[t]["qty"] * per_item[t]["channels"][choice[t]] for t in members) - extra
             alt = {}
             for t in members:
-                others = {k: v for k, v in per_item[t]["charged"].items() if not k.startswith(dest_key)}
+                others = {k: v for k, v in per_item[t]["charged"].items() if k.split("_", 1)[0] != dest_key}
                 alt[t] = max(others, key=others.get) if others else None
             alt_total = sum(per_item[t]["qty"] * per_item[t]["charged"][alt[t]] for t in members if alt[t])
             if alt_total > courier_total:
@@ -395,7 +499,8 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
         m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
         jita_value = sum(per_item[t]["qty"] * books.get(t, {}).get("jita_buy", 0.0) for t in members)
         net = sum(per_item[t]["qty"] * per_item[t]["channels"][c] for t in members)
-        batch = {"channel": c, "label": LABELS[c], "speed": SPEED[c], "items": qty,
+        coalition = destinations.channel_market(c, routes)
+        batch = {"channel": c, "label": label(c), "speed": speed(c), "items": qty,
                  "m3": round(m3, 1), "jita_value": round(jita_value), "paste": carrier.paste_list(qty)}
         if c.endswith("_sell"):
             hub = c.split("_")[0]
@@ -414,39 +519,52 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             # Only point at a courier pickup that courier_origin actually found within reach of this hangar.
             via = (f" (or move it to the {carrier.pickup_name(origin)} pickup in {origin}, {origin_jumps} jumps, and courier it from there)"
                    if origin != dropoff and origin in carrier.courier_origins() else "")
+            isotopes = fuel.get(c.split("_", 1)[0], 0.0) * max(1, math.ceil(m3 / load))
+            net -= isotopes
+            if isotopes:
+                batch["fuel_isk"] = round(isotopes)
             batch.update(note=f"Haul it to {'Jita' if c.startswith('jita') else 'Amarr'} "
                               f"yourself{via}, then sell."
-                              + (" Proceeds are before your own trip time, fuel and loss risk; the planner "
-                                 "weighs the trip time, not fuel or loss risk." if trip_note else ""))
-        elif c.startswith(("jita", "amarr")) and origin not in HUB_SYSTEMS.values():
-            dest = carrier.JITA if c.startswith("jita") else carrier.AMARR
+                              + ((" Proceeds are after the jump freighter's isotopes, before your trip time and "
+                                  "its loss risk." if isotopes else
+                                  " Proceeds are before your own trip and its loss risk.") if trip_note else ""))
+        elif courier_channel(c) and origin not in HUB_SYSTEMS.values():
+            dest = coalition.system if coalition else carrier.JITA if c.startswith("jita") else carrier.AMARR
             r = carrier.route(origin, dest, routes)
-            fee = carrier.courier_fee(r, m3, jita_value)
-            variable = m3 * r["per_m3"] + jita_value * r["collateral_pct"] / 100.0
+            if coalition:
+                batch.update(speed=f"{(r.get('frequency') or 'scheduled').lower()} courier",
+                             market={"key": coalition.key, "system": coalition.system, "region": coalition.region,
+                                     "access": (market_access or {}).get(coalition.key, "unknown")})
+                if batch["market"]["access"] != "ok":
+                    batch["note"] = (f"Docking access at the {coalition.system} market isn't confirmed for any of "
+                                     f"your characters yet. You sell from the structure the courier delivers to, so "
+                                     f"check you can dock there before you ship.")
+            fee = carrier.shipment_fee(r, m3, jita_value)
+            variable = carrier.courier_variable(r, m3, jita_value)
             net -= max(0.0, fee - variable)
             batch.update(contract={
                 "type": "Courier", "availability": "Private", "assign_to": carrier.assignee(r),
+                "courier": carrier.route_provider(r).name if carrier.route_provider(r) else "",
                 "from": origin, "to": dest, "reward": round(fee), "collateral": round(jita_value),
                 "volume": round(m3, 1), "expiration": "7 days", "completion": "3 days",
-                "contracts_needed": max(1, int(-(-m3 // r["max_m3"]))),
+                "contracts_needed": carrier.contracts_needed(r, m3, jita_value),
             })
             if origin != dropoff:
                 batch["contract"]["move_first"] = (f"{carrier.route_provider(r).name if carrier.route_provider(r) else 'The courier'} doesn't pick up in {dropoff}: move it to {origin} first "
                                                    f"({origin_jumps} jumps), then create the contract there.")
         elif c == "buyback":
-            bb = carrier.buyback_provider()
-            batch.update(contract={"type": "Item Exchange", "assign_to": bb.corp_name if bb else "the buyback", "location": dropoff,
-                                   "how": f"Paste the list at {carrier.buyback_site()}, then create the contract "
-                                          f"with the reference it gives you."})
+            batch.update(buyback_batch(buyback_for(s, local), dropoff, net))
         batch["net"] = round(net)
         if c.endswith("_self"):
             total += net
         elif net <= 0 or (batch.get("contract", {}).get("reward") and
                         batch["contract"]["reward"] > 0.25 * max(1.0, jita_value)):
             # The minimum courier fee eats this batch: hold it and ship with a later one.
-            r = carrier.route(origin, carrier.JITA if c.startswith("jita") else carrier.AMARR, routes)
+            r = carrier.route(origin, coalition.system if coalition else
+                              carrier.JITA if c.startswith("jita") else carrier.AMARR, routes)
             per_m3_value = (jita_value / m3) if m3 else 0
-            need_m3 = (r["min_fee"] / (r["per_m3"] + per_m3_value * r["collateral_pct"] / 100.0)) if r else 0
+            per_m3_cost = carrier.courier_variable(r, 1.0, per_m3_value) if r else 0.0
+            need_m3 = r["min_fee"] / per_m3_cost if r and per_m3_cost > 0 else 0
             batch["hold"] = True
             batch["note"] = (f"Too small for the courier's minimum fee - keep it in the hangar and ship it once you "
                              f"have about {need_m3:,.0f} m³ of it.")

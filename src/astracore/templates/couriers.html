@@ -4,15 +4,22 @@
   <div class="eyebrow">PI / Selling reference</div>
   <h1 class="page-title">Couriers</h1>
   <p>The courier services AstraCore prices hauling with. Plans use every courier that runs now and, per route, the cheapest one.
+    Their prices come from their own public pages and calculators, credited below.
     They are EVE community services; AstraCore isn’t affiliated with them.</p>
+  <p>Ship with a service that isn’t listed? Add its rates under <a href="/pi/plan/assumptions{{ "#own-couriers" if user }}">Your own couriers</a>: they are used only in your plans.</p>
 </header>
 {% for c in couriers %}
 <article id="{{ c.p.id }}">
   <header><strong>{{ c.p.full_name }}</strong> <span class="muted">· {{ c.p.corp_name }}</span>
     {% if c.p.active %}<span class="badge you">Used in plans</span>{% else %}<span class="pill">Not used{% if c.p.status %}: {{ c.p.status }}{% endif %}</span>{% endif %}</header>
-  <p>{{ c.p.about }}</p>
-  <p>{{ external_link(c.p.site, c.p.name ~ ' website') }}{% if c.p.buyback_site %} · {{ external_link(c.p.buyback_site, c.p.name ~ ' buyback') }}{% endif %}</p>
-  {% if c.info.live %}
+  <p>{{ c.p.about }}{% if c.p.pricing %} {{ c.p.pricing }}{% endif %}</p>
+  <p>{{ external_link(c.p.site, c.p.name ~ ' website') }}</p>
+  {% if c.p.sources %}<p class="muted">Sources, credited to {{ c.p.full_name }}: {% for label, url in c.p.sources %}{{ external_link(url, label) }}{% if not loop.last %} · {% endif %}{% endfor %}.</p>{% endif %}
+  {% if c.p.quoted %}
+  <p class="muted">Picks up wherever it serves: AstraCore asks its calculator for the price from your drop-off to Jita and Amarr,
+    at most once a day per route. The routes below were recorded by hand on {{ c.p.recorded }} and stand in until it answers.
+    Check {{ external_link(c.p.site, c.p.name) }} before creating a contract.</p>
+  {% elif c.info.live %}
   <p class="muted">Cached from {{ external_link(c.p.site, c.p.name) }}{% if c.info.at %}, refreshed {{ c.info.at|ago }}{% endif %}.
     Viewing this page does not refresh the tariff.</p>
   {% else %}
@@ -21,15 +28,48 @@
   {% endif %}
   <div class="scroll"><table>
     <caption>{{ c.p.name }} courier fees and contract limits</caption>
+    {% if c.routes and c.routes[0].price %}
+    <thead><tr><th>From</th><th>To</th><th>Price per contract</th><th>Maximum m³</th><th>Maximum collateral</th></tr></thead>
+    <tbody>{% for r in c.routes %}<tr><td>{{ r.origin }}</td><td>{{ r.dest }}</td><td>{{ r.price }}</td><td>{{ r.max_m3|num }}</td><td>{{ r.max_collateral|isk }}</td></tr>{% endfor %}</tbody>
+    {% else %}
     <thead><tr><th>From</th><th>To</th><th>Minimum fee</th><th>ISK per m³</th><th>Collateral fee</th><th>Maximum m³</th><th>Runs</th></tr></thead>
     <tbody>{% for r in c.routes %}<tr><td>{{ r.origin }}</td><td>{{ r.dest }}</td><td>{{ r.min_fee|isk }}</td><td>{{ r.per_m3|num }}</td><td>{{ r.collateral_pct|pct }}</td><td>{{ r.max_m3|num }}</td><td>{{ r.frequency or '–' }}</td></tr>{% endfor %}</tbody>
+    {% endif %}
   </table></div>
-  {% if c.p.buyback_site %}
-  <p class="muted">Buyback: {{ c.p.buyback_note }}{% if c.p.active %} AstraCore values it at <strong>{{ s.buyback_pct|pct }}</strong> of Jita buy for P2–P4 and
-    <strong>{{ s.buyback_pct_p1|pct }}</strong> for P1 ({{ 'refused' if not s.buyback_pct_p1 else 'accepted' }}), the same for everyone on this site.{% endif %}</p>
-  {% endif %}
 </article>
 {% endfor %}
+<h2 id="buybacks">Buybacks</h2>
+<p>Most null-sec pilots sell to their own alliance or corp buyback. Enter yours in
+  <a href="/pi/plan/assumptions">Plan assumptions</a> or at the Selling step: its name, where it is, its % of Jita buy for P1 and for P2–P4
+  and the tiers it refuses. Public buybacks with published terms are listed here.</p>
+{% for b in buybacks %}
+<article id="buyback-{{ b.id }}">
+  <header><strong>{{ b.name }}</strong>{% if b.contract_to %} <span class="muted">· {{ b.contract_to }}</span>{% endif %}
+    {% if b.active %}<span class="badge you">Offered in plans</span>{% else %}<span class="pill">Not offered{% if b.status %}: {{ b.status }}{% endif %}</span>{% endif %}</header>
+  <p>{{ b.about }}</p>
+  <p>{{ external_link(b.site, b.name) }}</p>
+  <p class="muted">Terms recorded on {{ b.recorded }}: {{ b.terms }} AstraCore values it at {{ b.rates() }}.</p>
+</article>
+{% endfor %}
+{% if coalition or coalition_unpriced %}
+<article id="coalition-markets">
+  <header><strong>Coalition markets</strong></header>
+  <p>Besides Jita and Amarr, couriers deliver to these markets. When a route reaches one from your drop-off, plans can
+    sell there into the buy orders EVE shows publicly: buy orders in the market structure with a range beyond its own
+    station. Its sell orders aren’t public, so plans don’t buy there. You sell from the structure the courier delivers
+    to, so you need docking access there; AstraCore checks it when your characters refresh.</p>
+  {% if coalition %}
+  <div class="scroll"><table>
+    <caption>Coalition markets couriers deliver to</caption>
+    <thead><tr><th>Market</th><th>Region</th><th>Visible buy orders</th><th>Your docking access</th></tr></thead>
+    <tbody>{% for c in coalition %}<tr><td>{{ c.market.system }}</td><td>{{ c.market.region }}</td>
+      <td>{% if c.orders is none %}<span class="muted">Not read yet</span>{% elif c.orders %}{{ c.orders|num }}{% else %}None visible{% endif %}</td>
+      <td>{% if c.access == 'ok' %}Can dock{% elif c.access == 'denied' %}No docking access: not used in your plans{% elif c.access %}Not confirmed yet{% else %}<span class="muted">Sign in to check</span>{% endif %}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if coalition_unpriced %}<p class="muted">Not priced yet (their region isn’t known yet): {{ coalition_unpriced|join(', ') }}.</p>{% endif %}
+</article>
+{% endif %}
 <p class="muted">Availability depends on the drop-off and each courier’s routes. Own trips are a separate selling choice; these tariffs do not price their time or risk.</p>
 <p><a href="/pi/plan/assumptions">Back to your plan assumptions</a></p>
 {% endblock %}

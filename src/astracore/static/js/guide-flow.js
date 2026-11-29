@@ -179,11 +179,18 @@
     if (card.self_haul) {
       const trip = card.self_haul_trip;
       const to = trip && trip.hub ? ` to ${trip.hub}` : ' to the hub';
+      // A jump freighter trip (#427) prices its isotopes; its cyno alt and jump fatigue aren't.
+      const jump = !!trip && trip.ship === 'jump';
+      const unpriced = jump ? 'your cyno alt, jump fatigue and loss risk are not priced' : 'fuel and loss risk are not priced';
+      const main = jump ? (trip.hubs || []).find(h => h.hub === trip.hub) || {} : {};
+      const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+      const route = jump && main.cyno_jumps && !main.gates_only
+        ? `${plural(main.cyno_jumps, 'cyno jump')} and ${plural(main.gate_jumps, 'gate')}${to}` : trip ? `${plural(trip.jumps, 'jump')}${to}` : '';
       if (!trip) reasons.push(['trip_unknown', 'it relies on your own trip, whose time isn’t known for this plan, and fuel and loss risk are not priced']);
-      else if (trip.jumps == null || trip.estimated) reasons.push(['trip_estimate',
-        `the trip${to} is an estimate (about ${trip.minutes_per_trip} min per round trip, the gate distance isn’t known), and fuel and loss risk are not priced`]);
-      else reasons.push(['policy',
-        `AstraCore never suggests hauling yourself, because fuel and loss risk are not priced. Your time does include the trip (${trip.jumps} jump${trip.jumps === 1 ? '' : 's'}${to})`]);
+      else if ((trip.jumps == null && !(jump && main.cyno_jumps)) || trip.estimated) reasons.push(['trip_estimate',
+        `the trip${to} is an estimate (about ${trip.minutes_per_trip} min per round trip, ${jump ? 'the star map isn’t loaded yet' : 'the gate distance isn’t known'}), and ${unpriced}`]);
+      else reasons.push(['policy', `AstraCore never suggests hauling yourself, because ${unpriced}. ` +
+        (trip.anyway ? `You fly there anyway, so the trip (${route}) isn’t charged` : `Your time does include the trip (${route})`)]);
     }
     if (!reasons.length) return null;
     const lead = higherThan ? `Earns more than ${higherThan}, but not suggested: ` : 'Not suggested: ';

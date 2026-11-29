@@ -42,7 +42,7 @@ from . import glossary, service, store
 from .intel import area as area_mod
 from .intel import space as space_mod
 from .module import MODULE
-from .planner import bases, compare, nextup, operate, optimizer, prices, selling, setups
+from .planner import bases, compare, haul, nextup, operate, optimizer, prices, selling, setups
 from .planner import skills as skills_mod
 from .planner.checklist import OWN_TRIP_NOTE
 from .settings import ADMIN_FIELDS, BUYBACK_FIELDS, HOUR_DEFAULTS, TEXT_LIMITS, Settings, time_weights
@@ -57,6 +57,7 @@ PRICE_REFRESH_EVERY = 600
 LIVE_FIELDS = {"effort", "max_tier", "max_systems", "max_jumps", "cycle_days", "per_planet",
                "cross_character", "cross_character_set", "hub_system", "product_blacklist", "use_buyback", "use_jita",
                "use_amarr", "use_local", "use_self_haul", "use_sell_orders", "ship_every_days", "hour_isk", "guide_step",
+               "self_haul_ship", "self_haul_anyway", "self_haul_anyway_fuel",
                "buy_inputs", "input_budget_isk",
                "answered", "selected_constellations", "extra_area", "auto_area", "home_system"}
 
@@ -966,7 +967,8 @@ async def operate_page(request: Request):
                   checklist=service.first_build(ctx, active), restock_buy=service.restock_purchases(ctx, active),
                   plans=store.list_plan_runs(pid), max_plans=store.MAX_PLANS, freshness=freshness.state(pid),
                   colony_note=freshness.COLONY_NOTE,
-                  waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx), own_trip_note=OWN_TRIP_NOTE,
+                  waypoints=_waypoint_chars(pid), esi_outage=service.outage_banner(ctx),
+                  own_trip_note=haul.plan_trip_note(active) or OWN_TRIP_NOTE,
                   outside_area=service.plan_outside_area(plan, ctx.get("area"), ctx.get("systems") or {}))
 
 
@@ -1101,7 +1103,7 @@ def _template_credit_md(source: Optional[str]) -> str:
     return f"[Template by DalShooth]({source or dalshooth.REPO_URL})"
 
 
-def _first_build_md(k: Optional[dict]) -> list:
+def _first_build_md(k: Optional[dict], trip_note: Optional[str] = None) -> list:
     """The Operate first-build checklist as Markdown: Multibuy lists, cost split, steps per character."""
     if not k:
         return []
@@ -1167,8 +1169,8 @@ def _first_build_md(k: Optional[dict]) -> list:
             out.append(f"- {(c['provider'] + ' courier') if c.get('provider') else 'Courier'} {c['from']} → {c['to']}{what}: {fmt.m3(c['m3'])}, collateral "
                        f"{fmt.isk(c['collateral'])},{extra} fee {fmt.isk(c['fee'])}{split}{carry}.{diy}{approx}")
         if hl.get("self_haul"):
-            out.append(f"- From {' and '.join(hl['self_haul'])}: own hauling; "
-                       "journey time, fuel and loss risk are not priced.")
+            out.append(f"- From {' and '.join(hl['self_haul'])}: own hauling. "
+                       + (trip_note or "Journey time, fuel and loss risk are not priced."))
         out.append("")
     out += ["### 2 · Upgrade and build, per character and planet", "",
             "Follow each character's pickup route; costs are EVE's standard planetary prices.", ""]
@@ -1259,7 +1261,7 @@ async def export_md(request: Request):
     if res.get("removals"):
         out += ["", "## Remove", ""]
         out += [f"- {x['character']}: {_removal_planet(x)} ({x['current']})" for x in res["removals"]]
-    first = _first_build_md(checklist)
+    first = _first_build_md(checklist, (res.get("self_haul_trip") or {}).get("priced"))
     if first:
         out += [""] + first
     return Response("\n".join(out), media_type="text/markdown",

@@ -446,8 +446,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                    if origin != dropoff and origin in carrier.courier_origins() else "")
             batch.update(note=f"Haul it to {'Jita' if c.startswith('jita') else 'Amarr'} "
                               f"yourself{via}, then sell."
-                              + (" Proceeds are before your own trip time, fuel and loss risk; the planner "
-                                 "weighs the trip time, not fuel or loss risk." if trip_note else ""))
+                              + (" Proceeds are before your own trip and its loss risk." if trip_note else ""))
         elif c.startswith(("jita", "amarr")) and origin not in HUB_SYSTEMS.values():
             dest = carrier.JITA if c.startswith("jita") else carrier.AMARR
             r = carrier.route(origin, dest, routes)

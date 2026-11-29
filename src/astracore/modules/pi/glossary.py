@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List
 
-from .planner import compare
+from .planner import compare, haul
 from .static_data import dalshooth
 
 GLOSSARY_URL = "/pi/glossary"
@@ -82,8 +82,19 @@ GLOSSARY: List[Dict[str, str]] = [
              "the cheapest; it isn't affiliated with them."},
     {"id": "self-haul", "term": "Courier or hauling yourself",
      "text": "By default the plan ships through a courier, so you don't fly cargo out of null yourself. On the Selling step "
-             "you can pick your own trip to Jita or Amarr instead: no courier fee, but the journey time, fuel and "
-             "the risk of losing the cargo are yours, and AstraCore doesn't price them."},
+             "you can pick your own trip to Jita or Amarr instead: no courier fee, but the trip is yours. AstraCore "
+             "estimates its time and weighs it when it chooses the plan, without taking it off the ISK shown. Under "
+             "Fine-tune you choose the ship: a freighter through gates, or a jump freighter. If you fly to the hub "
+             "anyway, say so there: the trip's time isn't charged then, but the cargo still has to fit. The risk "
+             "of losing the cargo is never priced. The plan's Assumptions say which trip was priced and how."},
+    {"id": "jump-freighter", "term": "Jump freighter trip",
+     "text": f"A jump freighter jumps from cyno to cyno through low- and null-sec to a low-sec system a few gates from "
+             f"Jita or Amarr, then takes those gates in. AstraCore works out that route from the star map, with the jump "
+             f"range and isotope use of your hull from EVE's static data and your skills (or Jump Drive Calibration, "
+             f"Jump Fuel Conservation and Jump Freighters at IV while it hasn't read them). It's an estimate: about "
+             f"{haul.MIN_PER_CYNO_JUMP:g} min per cyno jump and {compare.MIN_PER_JUMP:g} min per gate, "
+             f"{haul.JF_CAPACITY_M3:,} m³ per load, and isotopes at the Jita sell price. Your cyno alt, jump "
+             f"fatigue and loss risk are not priced. From a high-sec drop-off it can't jump, so it takes the gates."},
     {"id": "ccu", "term": "CCU (Command Center Upgrades)",
      "text": "The skill that sets how much CPU and power a command center has, so which templates fit. DalShooth's "
              "factories need level 2 or 3, nullsec miners level 4 and lowsec miners level 5. Below level 2 a "
@@ -171,7 +182,8 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
         "courier": {"label": "Courier or haul it yourself?", "more": "self-haul",
                 "text": "The plan ships through a courier: a contract from its pickup to Jita "
                         "or Amarr, priced per m³ plus collateral with a minimum fee. Your own trip saves the "
-                        "fee, but its time, fuel and risk aren't priced in the ISK shown."},
+                        "fee; the planner weighs its time (and a jump freighter's isotopes), but the ISK shown "
+                        "doesn't subtract them, and loss risk is yours."},
     }
 
 

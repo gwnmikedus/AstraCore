@@ -184,8 +184,8 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
         "richness": {"label": "What does the richness on a planet mean?", "more": "richness",
                      "text": "How much the planet's deposits yield against an average planet (1.0×). ESI can't "
                              "show it, so until you scan the planet in game it's an estimate from the system's "
-                             "security, or measured from your own extractors there. Press it to set what your scan "
-                             "showed."},
+                             "security, or measured from your own extractors there. Press the richness button on a "
+                             "planet's row to set what your scan showed."},
         "share": {"label": "What do shared colonies yield?", "more": "shared-deposits",
                   "text": f"Your colonies extracting the same resource on one planet share its deposits: the second "
                           f"one is counted at {second}% of the first, the third at {third}%. Put their extractor "

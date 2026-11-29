@@ -23,7 +23,7 @@ test('a feeder says which factory it supplies and never shows a bare 0', () => {
   const html = colonyValueHTML({value_per_day: 0, value_at_factory: true,
     feeds: [{character: 'Pilot B', product: 'Polyaramids', item: 'Industrial Fibers', units: 120}]});
   assert.match(html, /value counted at the factory/);
-  assert.match(html, /→ feeds <span class="pilot"><span class="eve-name">Pilot B<\/span><\/span>’s Polyaramids factory/);
+  assert.match(html, /→ feeds <span class="pilot"><span class="eve-name">Pilot B<\/span>’s<\/span> Polyaramids factory/);
   assert.doesNotMatch(html, /0 ISK/);
 });
 
@@ -31,7 +31,7 @@ test('a character named in a feeds or transfer line wears the portrait of their 
   const {colonyValueHTML, transfersHTML, pilotIds} = load();
   const ids = pilotIds({characters: [{name: 'Pilot0ne', character_id: 91}, {name: 'PilotOne', character_id: 92}]});
   const feed = colonyValueHTML({value_per_day: 5, feeds: [{character: 'PilotOne', product: 'Coolant', item: 'Water', units: 1}]}, ids);
-  assert.match(feed, /feeds <span class="pilot"><img class="pilot-face" src="https:\/\/images\.evetech\.net\/characters\/92\/portrait\?size=32" width="16" height="16" alt="" loading="lazy"><span class="eve-name">PilotOne<\/span><\/span>’s Coolant factory/);
+  assert.match(feed, /feeds <span class="pilot"><img class="pilot-face" src="https:\/\/images\.evetech\.net\/characters\/92\/portrait\?size=32" width="16" height="16" alt="" loading="lazy"><span class="eve-name">PilotOne<\/span>’s<\/span> Coolant factory/);
   const moves = transfersHTML([{from: 'Pilot0ne', to: 'PilotOne', item: 'Water', units_per_day: 3},
                                {from: 'Someone <b>', to: 'PilotOne', item: 'Water', units_per_day: 1}], ids);
   assert.match(moves, /<li><b><span class="pilot"><img class="pilot-face" src="[^"]+\/characters\/92\/portrait[^"]*"/);
@@ -39,6 +39,9 @@ test('a character named in a feeds or transfer line wears the portrait of their 
   // a name the plan doesn't list (an older saved plan) keeps its text, escaped, without a broken image
   assert.match(moves, /from <span class="pilot"><span class="eve-name">Someone &lt;b><\/span><\/span>/);
   assert.equal(transfersHTML([], ids), '');
+  // the portrait never ends one line with its name on the next (narrow cells, 375 px)
+  const css = readFileSync(path.join(__dirname, '../src/astracore/static/css/plan.css'), 'utf8');
+  assert.match(css, /^\.pilot \{ white-space: nowrap; \}$/m);
 });
 
 test('colony notes combine upkeep and planning notes in one closed disclosure with escaped text', () => {
@@ -63,7 +66,7 @@ test('old plans and colonies without notes have no empty disclosure', () => {
 test('a priced feeder keeps its value; old saved plans without feeds still render', () => {
   const {colonyValueHTML} = load();
   assert.match(colonyValueHTML({value_per_day: 5000, value_at_factory: false,
-    feeds: [{character: 'A', product: 'Coolant', item: 'Water', units: 10}]}), /^5000 ISK<br>.*feeds <span class="pilot"><span class="eve-name">A<\/span><\/span>’s Coolant factory/);
+    feeds: [{character: 'A', product: 'Coolant', item: 'Water', units: 10}]}), /^5000 ISK<br>.*feeds <span class="pilot"><span class="eve-name">A<\/span>’s<\/span> Coolant factory/);
   assert.equal(colonyValueHTML({value_per_day: 0}), '0 ISK');
   assert.equal(colonyValueHTML({value_per_day: 0, value_at_factory: true, feeds: []}), '0 ISK');
 });

@@ -55,6 +55,8 @@ def test_richness_is_explained_in_plain_words_with_the_estimator_numbers():
     from astracore.modules.pi.intel import richness as rich
     a = glossary.answers(Settings(), 1500)["richness"]
     assert a["more"] == "richness" and "average planet (1.0×)" in a["text"] and "scan" in a["text"]
+    # the "?" sits on the Planet column header, so the answer says which button sets the scan
+    assert "Press the richness button on a planet's row" in a["text"] and "Press it" not in a["text"]
     text = next(g["text"] for g in glossary.GLOSSARY if g["id"] == "richness")
     for sec in (0.5, 0.3, 0.0, -1.0):
         assert f"{rich.sec_multiplier(sec):g}×" in text

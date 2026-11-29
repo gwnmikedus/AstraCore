@@ -99,14 +99,15 @@ document.addEventListener('click', e => {
 // is 0 or meaningless says its value is counted at the factory, never a bare 0.
 function colonyValueHTML(c, ids) {
   const feeds = (c.feeds || []).map(f =>
-    `<br><span class="muted text-xs" title="${esc(num(f.units))} ${esc(f.item)}/day">→ feeds ${pilotHTML(f.character, ids)}’s ${esc(f.product)} factory</span>`).join('');
+    `<br><span class="muted text-xs" title="${esc(num(f.units))} ${esc(f.item)}/day">→ feeds ${pilotHTML(f.character, ids, '’s')} ${esc(f.product)} factory</span>`).join('');
   return (c.value_at_factory && feeds ? `<span class="muted">value counted at the factory</span>` : isk(c.value_per_day)) + feeds;
 }
 // A character named in a line (feeds, transfers) with the portrait their card shows, so names that differ by
-// one character (a zero for an O) are told apart at a glance. `ids`: name -> character id.
-function pilotHTML(name, ids) {
+// one character (a zero for an O) are told apart at a glance. `ids`: name -> character id. The portrait, the name
+// and `after` (a possessive "’s") stay on one line (.pilot in plan.css).
+function pilotHTML(name, ids, after = '') {
   const id = ids && ids.get(name);
-  return `<span class="pilot">${id ? `<img class="pilot-face" src="https://images.evetech.net/characters/${+id}/portrait?size=32" width="16" height="16" alt="" loading="lazy">` : ''}<span class="eve-name">${esc(name)}</span></span>`;
+  return `<span class="pilot">${id ? `<img class="pilot-face" src="https://images.evetech.net/characters/${+id}/portrait?size=32" width="16" height="16" alt="" loading="lazy">` : ''}<span class="eve-name">${esc(name)}</span>${after}</span>`;
 }
 function pilotIds(res) {
   return new Map((res.characters || []).map(ch => [ch.name, ch.character_id]));

@@ -643,6 +643,19 @@ def shipment_fee(r: dict, m3: float, collateral: float) -> float:
     return n * courier_fee(r, m3 / n, collateral / n)
 
 
+def paying_m3(r: dict, value_per_m3: float, net_per_m3: float, share: float, most: float) -> Optional[float]:
+    """The smallest shipment on route `r`, up to `most` m³, whose fee is at most `share` of its value and still
+    leaves something: goods worth `value_per_m3` (the collateral) that net `net_per_m3` per m³ before the part of
+    the fee the per-unit values don't cover. Rounded up to 100 m³; None when no shipment up to `most` does."""
+    m = 100.0
+    while m <= most:
+        fee = shipment_fee(r, m, m * value_per_m3)
+        if fee <= share * m * value_per_m3 and net_per_m3 * m - (fee - courier_variable(r, m, m * value_per_m3)) > 0:
+            return math.ceil(m / 100) * 100.0
+        m = max(m + 100.0, m * 1.02)
+    return None
+
+
 def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Optional[dict]:
     """The cheapest route from `origin` to `dest` among the given (default: active providers') routes."""
     found = [r for r in (routes or routes_cached())

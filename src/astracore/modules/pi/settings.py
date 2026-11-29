@@ -247,6 +247,7 @@ def time_weights(s: "Settings") -> dict:
     is that trip spread over a full load, only a marginal figure."""
     from .planner import compare, haul
     per_min = hour_value(s) / 60
+    stage = int(getattr(s, "stage_jumps", 0) or 0)
     return {
         "isk_per_m3": per_min * compare.MIN_PER_60K_M3 / 60000,
         # each system a character visits, and each gate jump of its round, once per visit (compare.visit_every_days)
@@ -256,4 +257,8 @@ def time_weights(s: "Settings") -> dict:
         "self_haul_isk_per_m3": haul.isk_per_m3(s, s.hub_system) if s.use_self_haul else {},
         "self_haul_trips": ({k: {"isk": v, "load": haul.capacity_m3(s)}
                              for k, v in haul.trip_isk(s, s.hub_system).items()} if s.use_self_haul else {}),
+        # The round trip to a courier pickup `stage_jumps` gates from the drop-off (#475), charged per trip in the
+        # self-haul ship's loads. `stage_jumps` is set on the solve's settings by the planner, not saved.
+        "stage_trip": ({"isk": haul.stage_trip_isk(s, stage), "load": haul.capacity_m3(s)}
+                       if stage > 0 and not s.use_self_haul else {}),
     }

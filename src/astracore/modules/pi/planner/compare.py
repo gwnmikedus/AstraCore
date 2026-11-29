@@ -229,7 +229,13 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     used = characters_used(res)
     systems = sorted({c.get("system") for c in res.get("colonies") or [] if c.get("system")})
     stage = stage_jumps(res)
-    minutes = effort_minutes({**totals, "route_jumps": route_jumps(res)} if totals else totals, settings, used, stage)
+    # Plans since #475 count the round trips to the courier pickup in the self-haul ship's loads (haul.stage);
+    # older ones one round trip per batch.
+    staged = (res.get("stage_trip") or {}).get("minutes_per_week")
+    minutes = effort_minutes({**totals, "route_jumps": route_jumps(res)} if totals else totals, settings, used,
+                             0 if staged is not None else stage)
+    if minutes is not None and staged:
+        minutes = round(minutes + float(staged), 1)
     trip = res.get("self_haul_trip") or {}
     if minutes is not None and trip.get("minutes_per_week"):
         minutes = round(minutes + float(trip["minutes_per_week"]), 1)   # your own trip to the hub (planner/haul.py)
@@ -237,6 +243,7 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
         "minutes_per_week": minutes,
         "stage_jumps": stage,
         "route_jumps": route_jumps(res),
+        "stage_text": (res.get("stage_trip") or {}).get("text"),   # "≈ 1 trip of 8 jumps a week in a freighter"
         "trip_minutes_per_week": trip.get("minutes_per_week"),
         "characters_used": used,
         "characters_total": len(res.get("characters") or []),

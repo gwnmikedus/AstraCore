@@ -115,7 +115,7 @@ function boughtHTML(res) {
   const b = res.buying || {}, t = res.totals;
   const days = b.restock_days ? ` · ${num(b.restock_days, 1)} days per restock` : '';
   return `<h5>Inputs you buy <span class="muted">· ${isk(t.buy_isk_per_day)}/day${days}</span>${AC.helpFor(HELP.buy, {glossary: GLOSSARY})}</h5>
-    <p class="muted text-small">Your factories run partly on inputs from the market, priced with the courier to ${esc(res.hub)}.
+    <p class="muted text-small">Your factories run partly on inputs from the market, priced with the courier to ${esc((res.selling && res.selling.origin) || res.hub)}.
       About <b>${isk(t.capital_isk)}</b> stays tied up until the products are sold${b.budget_isk ? ` (your budget: ${isk(b.budget_isk)})` : ''};
       the plan buys at most ${Math.round((b.share || 0.1) * 100)}% of what a market trades a day. Operate lists what to buy for each restock.</p>
     <div class="scroll"><table><thead><tr><th>Input</th><th>Per day</th><th>Per restock</th><th>Where</th><th>ISK / unit</th><th>ISK / day</th></tr></thead><tbody>` +
@@ -206,6 +206,8 @@ function incomeCheckHTML(res) {
   const parts = [];
   if (costs.length) parts.push(`that figure is after ${costs.join(' and ')}, which you pay apart from the batches`);
   if (!small(c.held)) parts.push(`${day(c.held)} sits in held-back batches and pays out with a later one`);
+  // Products no courier pays to ship (selling.sell_plan unpaid batches) are already left out of the plan figure.
+  if (!small(c.unpaid || 0)) parts.push(`${day(c.unpaid)} of products no courier pays to ship isn't counted in either`);
   if (!small(c.other)) parts.push(`courier minimum fees, batch routing and rounding ${c.other > 0 ? '+' : '−'}${isk(Math.abs(c.other))}`);
   const same = !parts.length && small(c.paid - c.plan);
   return `<p class="muted text-small income-check">Paid out ≈ ${day(c.paid)} from the batches below, ${same ? 'about the same as' : 'against'} the ${day(c.plan)} above${parts.length ? ': ' + parts.join('; ') : ''}.</p>`;
@@ -365,6 +367,9 @@ function renderSelling(res) {
   const L = res.channel_labels || {};
   let h = `<h5 class="selling-heading">How you get paid <span class="muted">· every ${sp.every_days} days from ${esc(sp.dropoff)} · ≈ ${isk(sp.net_per_cycle)} per batch</span>${AC.helpFor(HELP.courier, {glossary: GLOSSARY})}</h5>`;
   h += incomeCheckHTML(res);
+  // #475: the round trips to the courier pickup (haul.stage), said once for every batch and the inputs back.
+  const st = res.stage_trip;
+  if (st && st.text) h += `<p class="muted text-small stage-trip">Take the goods to ${esc(st.pickup)} and collect bought inputs there: ${esc(st.text)} (about ${m3(st.out_m3)} out and ${m3(st.in_m3)} back every ${num(st.every_days)} days), counted in your time.</p>`;
   const tx = res.taxes || {};
   h += `<p class="muted text-small">` + (res.seller
     ? `Sell with <b>${esc(res.seller.name)}</b>: Accounting ${res.seller.accounting} → ${tx.sales_tax_pct}% sales tax, Broker Relations ${res.seller.broker_relations} → ${tx.broker_fee_pct}% broker fee.
@@ -376,7 +381,7 @@ function renderSelling(res) {
     const label = regional ? 'Home-market estimate (buyer unverified)' : b.label;
     const speed = regional ? 'verify buyer first' : b.speed;
     h += `<div class="who ${b.hold ? 'held-batch' : ''}"><div class="h"><strong>${esc(label)}</strong>
-      <span class="muted">${esc(speed)} · ${m3(b.m3)} · ${b.hold ? 'hold' : '≈ ' + isk(b.net) + ' net'}${!b.hold && b.quoted_net !== undefined ? ` (${isk(b.quoted_net)} at quoted prices)` : ''}</span>${regional ? estTag('buyer unverified', 'Home-market sale: see Assumptions') : ''}</div>
+      <span class="muted">${esc(speed)} · ${m3(b.m3)} · ${b.unpaid ? 'no courier pays' : b.hold ? 'hold' : '≈ ' + isk(b.net) + ' net'}${!b.hold && b.quoted_net !== undefined ? ` (${isk(b.quoted_net)} at quoted prices)` : ''}</span>${regional ? estTag('buyer unverified', 'Home-market sale: see Assumptions') : ''}</div>
       <div class="muted itemlist">${items}</div>`;
     if (!regional && b.note) h += `<div class="warnbox">${esc(b.note)}</div>`;
     h += sellOrdersHTML(b);

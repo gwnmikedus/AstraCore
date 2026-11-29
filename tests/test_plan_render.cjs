@@ -183,6 +183,14 @@ test('isotopes for a trip that only brings inputs are paid apart from the batche
   assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /isotopes/);
 });
 
+test('products no courier pays to ship are named apart from held-back batches, not as paying out later', () => {
+  const {incomeCheckHTML} = load();
+  const html = incomeCheckHTML({income_check: {paid: 0, plan: -33e6, customs: 9e6, inputs: 24e6, held: 0, fuel: 0, unpaid: 74e6, other: 0}});
+  assert.match(html, /74000000 ISK ISK\/day of products no courier pays to ship isn't counted in either/);
+  assert.doesNotMatch(html, /held-back/);
+  assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /no courier/);
+});
+
 test('richness on the result is one short button until opened, labelled like the picker', () => {
   const {richnessToggleHTML, richnessLabel} = load();
   const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];
@@ -249,6 +257,12 @@ test('the home-sale caveat appears once: in Assumptions, with short tags elsewhe
   assert.match(html, /Yield is an estimate/);
   assert.match(html, /Buyers may not refill fast enough\./);   // legacy advice keeps its own words
   assert.ok((html.match(/class="est-tag"/g) || []).length >= 3);
+  // #475: the round trips to a courier pickup are said once, under How you get paid
+  assert.doesNotMatch(html, /stage-trip/);
+  const staged = context.renderSelling({...res, stage_trip: {pickup: 'Fictional pickup', every_days: 7, out_m3: 100, in_m3: 50,
+    text: '≈ 2 trips of 8 jumps a week in a freighter'}});
+  assert.equal(staged.split('≈ 2 trips of 8 jumps a week in a freighter').length - 1, 1);
+  assert.match(staged, /Take the goods to Fictional pickup and collect bought inputs there: .* \(about 100 out and 50 back every 7 days\), counted in your time\./);
 });
 
 // #432: a saved trip to Jita and Amarr names both hubs and counts two trips, not two freighter loads.

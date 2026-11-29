@@ -258,7 +258,11 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 const BUY_ENOUGH = 0.9;
 // An own-trip answer is never suggested, also when its trip doesn't pay and it hauls nothing at all (#448).
 const ownTripAnswer = o => !!(o.patch && o.patch.use_self_haul);
-const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) && !res[o.id].home_sale_unverified);
+// A plan that places no colony isn't an answer to suggest: "0 ISK for a few minutes" only wins on time cost when your
+// hour value is so high that nothing on that route earns its time (its card says so, see emptyPlanNoteHTML).
+const emptyPlan = r => !!(r && !r.error && r.totals && r.totals.colonies != null && !(+r.totals.colonies > 0));
+const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) &&
+  !res[o.id].home_sale_unverified && !emptyPlan(res[o.id]));
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -1400,7 +1404,7 @@ function cardFigures(step, o, r, res, rec) {
   if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
-    r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
+    emptyPlan(r) ? emptyPlanNoteHTML() : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
     r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
     step.id === 'tier' ? teamworkNoteHTML(r) : ''].map(n => n.trim()).filter(Boolean);
   return {v, primary, rows, iskHelp, timeHelp, notes};
@@ -1569,6 +1573,14 @@ function noTripNoteHTML(o, r) {
   if (!(o && o.patch && o.patch.use_self_haul) || r.self_haul || r.self_haul_trip) return '';
   return `<p class="help-line not-suggested" data-reasons="no_trip">${AC.icon('info')} Not suggested: one trip to the hub costs more (its time and any isotopes) than this cargo earns there, so this plan makes none. Bigger batches (Batches, under Fine-tune) spread each trip over more cargo.</p>`;
 }
+// An answer whose plan places no colony at all: at this hour value nothing on its route earns the time it takes.
+function emptyPlanNoteHTML() {
+  const hour = iskPerHour();
+  const text = hour > 0
+    ? `Plans nothing: at ${isk(hour)} ISK for an hour of your time, no colony on this route earns the time it takes (visits, restocks, hauling). Value your time lower (Goal) to see a plan here.`
+    : 'Plans nothing: no colony on this route earns anything after its costs.';
+  return `<p class="help-line not-suggested" data-reasons="empty_plan">${AC.icon('info')} ${esc(text)}</p>`;
+}
 // Products step: a card planned with Teamwork turned on for its tier says so, when its plan uses it.
 function teamworkNoteHTML(r) {
   if (!r.teamwork_auto || !r.totals.transfers) return '';
@@ -1612,7 +1624,7 @@ function advice(step, rec, pick) {
     const easier = ok.slice(0, ok.indexOf(r)).reverse().find(o => diffs(step, o, r).matters);
     const best = ok.reduce((a, o) => value(step, res[o.id]) > value(step, res[a.id]) ? o : a, ok[0]);
     if (easier) p.push(`Compared to <b>${esc(easier.label)}</b>, <b>${esc(r.label)}</b> means ${sentence(diffs(step, easier, r))}. Since ${worth}, that's worth it.`);
-    const skipped = byEffort(step, res).filter(o => !ok.includes(o) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
+    const skipped = byEffort(step, res).filter(o => !ok.includes(o) && !emptyPlan(res[o.id]) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
       .sort((a, b) => net(step, b, res[b.id]) - net(step, a, res[a.id]))[0];
     if (skipped) p.push(`<b>${esc(skipped.label)}</b> shows more ISK but isn't suggested: its card says why.`);
     if (best.id !== rec) {

@@ -403,7 +403,10 @@ def test_template_authorship_and_source_survive_plan_exports(browser, eve, pi, m
     assert f"[Template by DalShooth]({source})" in md.text
     assert f"[Template by DalShooth]({dalshooth.REPO_URL})" in md.text
     exported = c.get(f"/pi/export/plan.csv?plan={run}")
-    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    every = list(csv.DictReader(io.StringIO(exported.text)))
+    rows = [row for row in every if row["planet"]]   # colony rows; the rest reconcile to the plan total (#407)
+    assert [row["template"] for row in every if not row["planet"]][-1].startswith("Plan total")
+    assert all(not row["template_author"] and not row["template_source"] for row in every if not row["planet"])
     assert [row["template_author"] for row in rows] == ["DalShooth", "DalShooth"]
     assert [row["template_source"] for row in rows] == [source, dalshooth.REPO_URL]
     assert [row["planet"] for row in rows] == [col["planet"] for col in plan["colonies"]]

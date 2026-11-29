@@ -235,6 +235,72 @@ def _layout_network(det: dict) -> Dict[str, List[dict]]:
     }
 
 
+# Per-endpoint sync status (#405). A refresh can read the skills and colony list but not a colony's details
+# or the assets: `synced_at` then says when AstraCore last asked, and `sync` says what it actually got.
+# (Contracts, orders and the wallet keep their last copy on a failure too; they're optional scopes, so not listed.)
+SYNC_LABELS = (("skills", "skills"), ("colonies", "colony list"), ("colony_details", "colony details"),
+               ("assets", "assets"))
+
+
+def _start_sync(me: dict, now: float, *read: str) -> Dict[str, dict]:
+    sync = {k: dict(v) for k, v in (me.get("sync") or {}).items() if isinstance(v, dict)}
+    for key in read:
+        _mark(sync, key, True, now)
+    return sync
+
+
+def _mark(sync: Dict[str, dict], key: str, ok: bool, now: float, **extra) -> None:
+    """Record one endpoint's outcome: a success moves `at`; a failure keeps the last success and adds `failed_at`."""
+    entry = dict(sync.get(key) or {})
+    if ok:
+        entry = {"at": now}
+    else:
+        entry["failed_at"] = now
+    entry.update(extra)
+    sync[key] = entry
+
+
+def sync_gaps(ch: dict) -> List[dict]:
+    """Endpoints whose latest read failed: [{key, label, at (last success or None)}], in SYNC_LABELS order."""
+    sync = ch.get("sync") or {}
+    out = []
+    for key, label in SYNC_LABELS:
+        e = sync.get(key) or {}
+        if e.get("failed_at") and e["failed_at"] >= (e.get("at") or 0):
+            if key == "colony_details" and e.get("of") and e.get("failed") and e["failed"] < e["of"]:
+                label = f"details of {e['failed']} of {e['of']} colonies"
+            out.append({"key": key, "label": label, "at": e.get("at")})
+    return out
+
+
+def _merge_colony_details(colonies_raw: List[dict], details: list, previous: List[dict],
+                          previous_synced: Optional[float], now: float) -> List[dict]:
+    """The colony list with each colony's pins. When ESI didn't return a colony's details this time, keep the
+    last-known pins with the snapshot date they came from (never an empty colony that looks real); with nothing
+    known yet the colony is marked `details_missing` so Operate draws no conclusion from it."""
+    before = {c.get("planet_id"): c for c in previous}
+    out = []
+    for col, det in zip(colonies_raw, details):
+        col = dict(col)
+        if not isinstance(det, Exception):
+            col["pins"] = det.get("pins", [])
+            col.update(_layout_network(det))
+            col["details_at"] = now
+        else:
+            old = before.get(col.get("planet_id")) or {}
+            if "pins" in old and not old.get("details_missing"):
+                col["listed_update"] = col.get("last_update")
+                for k in ("pins", "links", "routes", "last_update"):
+                    if k in old:
+                        col[k] = old[k]
+                col["details_at"] = old.get("details_at") or previous_synced
+                col["details_stale"] = True
+            else:
+                col["details_missing"] = True
+        out.append(col)
+    return out
+
+
 # What a pilot recognises in each live character route, for "EVE hasn't updated this yet".
 LIVE_ROUTES = (("skills/", "skills"), ("planets/", "colonies"), ("assets/", "assets"),
                ("contracts/", "contracts"), ("orders/", "market orders"), ("wallet/", "wallet"))
@@ -292,17 +358,15 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
     skills = {name: int(levels.get(sid, 0)) for name, sid in SKILL_IDS.items()}
 
     colonies_raw: List[dict] = await esi.get(f"/characters/{cid}/planets/", token=token, owner=cid)
+    now = time.time()
+    sync = _start_sync(me, now, "skills", "colonies")
     details = await asyncio.gather(*[
         esi.get(f"/characters/{cid}/planets/{c['planet_id']}/", token=token, owner=cid)
         for c in colonies_raw
     ], return_exceptions=True)
-    colonies = []
-    for col, det in zip(colonies_raw, details):
-        col = dict(col)
-        if not isinstance(det, Exception):
-            col["pins"] = det.get("pins", [])
-            col.update(_layout_network(det))
-        colonies.append(col)
+    colonies = _merge_colony_details(colonies_raw, details, me.get("colonies") or [], me.get("synced_at"), now)
+    failed = sum(isinstance(d, Exception) for d in details)
+    _mark(sync, "colony_details", not failed, now, failed=failed, of=len(colonies_raw))
     await _name_colonies(esi, colonies)
 
     extra: Dict = {}
@@ -324,6 +388,7 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
         for a in assets:
             a["location"] = resolved[a["location_id"]]
         extra["assets"] = assets
+    _mark(sync, "assets", assets_raw is not None, now)
 
     # --- contracts (keep recent ones; items for courier providers / PI-relevant ones) ------------------
     contracts_raw = await _safe(esi.get(f"/characters/{cid}/contracts/", token=token, owner=cid), None)
@@ -408,7 +473,7 @@ async def sync_character(esi: ESIClient, character_id: int) -> Dict:
         extra["customs_offices"] = []
     db.set_character(
         cid,
-        skills=skills, colonies=colonies, synced_at=time.time(),
+        skills=skills, colonies=colonies, synced_at=now, sync=sync,
         slots=1 + skills["Interplanetary Consolidation"],
         ccu_level=skills["Command Center Upgrades"],
         **aff, **extra,

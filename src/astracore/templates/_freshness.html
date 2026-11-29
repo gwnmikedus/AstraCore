@@ -1,10 +1,11 @@
 {# How old the shown ESI data is, and a refresh on visit when it's stale (#75). `f` = core/freshness.state(). #}
 {% macro freshness_line(f, back, note) -%}
-<div class="freshness {{ 'is-fresh' if f.fresh and not f.stale else 'is-stale' }}" id="freshness"
+<div class="freshness {{ 'is-fresh' if f.fresh and not f.stale and not f.partial else 'is-stale' }}" id="freshness"
   {%- if f.auto %} data-auto-refresh="/refresh/auto"{% endif %}>
   {{ icon('refresh-cw') }}
   <span class="freshness-text" role="status">{% if f.synced_at %}Updated {{ f.synced_at|ago }}{% else %}Not read from ESI yet{% endif %}
     {%- for b in f.behind %} · {{ b.name }} {{ b.synced_at|ago if b.synced_at else 'never read' }}{% endfor %}
+    {%- for p in f.partial %} · {{ p.name }}: EVE didn't return {% for g in p.gaps %}{{ g.label }}{% if g.at %} (showing {{ g.at|ago }}){% else %} (not read yet){% endif %}{% if not loop.last %}, {% endif %}{% endfor %}{% endfor %}
     {%- if f.auto %} · <span class="freshness-busy">refreshing…</span>{% endif %}</span>
   {% if not f.auto and f.characters %}<form method="post" action="/profile/refresh" class="inline">
     <input type="hidden" name="csrf_token" value="{{ csrf_token }}"><input type="hidden" name="back" value="{{ back }}">

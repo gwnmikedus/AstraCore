@@ -284,8 +284,11 @@
       {% if u.output.expects %}<br><span class="st-{{ u.output.state }}">makes {{ u.output.product }}, plan expects {{ u.output.expects }}</span>
       {% elif u.output.planned %}<br><span class="st-{{ u.output.state }}">{{ u.output.pct }}% of planned {{ u.output.planned|num }}</span>{% elif plan %}<br><span class="muted">not in the active plan</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
-    <td class="{{ 'warn' if u.stale else 'muted' }}">{{ u.last_update|ago if u.last_update else 'unknown' }}
-      {% if not u.routes_known %}<br><span class="muted" title="Refresh from ESI to check that factories and extractors are routed.">routes not checked yet</span>{% endif %}</td></tr>
+    <td class="{{ 'warn' if u.stale or u.details_missing or u.details_stale else 'muted' }}">{% if u.details_missing %}not returned by EVE yet
+      <br><span class="muted">Refresh again; nothing here is judged until EVE returns this colony.</span>
+      {%- else %}{{ u.last_update|ago if u.last_update else 'unknown' }}
+      {%- if u.details_stale %}<br><span class="muted">last known: EVE didn't return this colony on the latest refresh</span>{% endif %}{% endif %}
+      {% if not u.routes_known and not u.details_missing %}<br><span class="muted" title="Refresh from ESI to check that factories and extractors are routed.">routes not checked yet</span>{% endif %}</td></tr>
   {% if u.issues %}<tr><td colspan="6"><details><summary class="warn">{{ icon('triangle-alert') }} Colony notes ({{ u.issues|length }})</summary>
     <ul class="wrap-text">{% for i in u.issues %}<li class="warn">{{ i }}</li>{% endfor %}</ul>
   </details></td></tr>{% endif %}

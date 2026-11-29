@@ -233,7 +233,7 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 const BUY_ENOUGH = 0.9;
 const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !res[o.id].home_sale_unverified);
 const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
-const SELF_HAUL_NOTE = 'Self-haul estimates exclude fuel and loss risk. Your time includes a rough estimate of the trip itself (about an hour per round trip, one per freighter load); compare the cargo per trip yourself before choosing.';
+const SELF_HAUL_NOTE = 'Self-haul estimates exclude fuel and loss risk. Your time includes the trip itself (the jumps to the hub and back, one round trip per freighter load), and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -1066,7 +1066,8 @@ function paint(step) {
     else if (step.metric === 'sell') primary.push([AC.icon('coins') + 'Per batch', isk(r.sell_net_per_cycle)]);
     else if (step.metric === 'buy') primary.push([AC.icon('wallet') + 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
     else primary.push(rows.shift());
-    if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip));
+    if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
+      ...[hubRow(r.self_haul_trip)].filter(Boolean));
     else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
     if (t.transfers) rows.push([AC.icon('handshake') + 'Transfers', t.transfers]);
     if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
@@ -1102,10 +1103,16 @@ function paint(step) {
   hourControl.setDisabled(saving);
 }
 
-// Own trip figures on an answer card (planner/haul.py): cargo per trip, and a warning when the trip needs
-// several freighter loads or the plan mostly resells bought inputs.
+// Own trip figures on an answer card (planner/haul.py): cargo per trip, how far the hub is (#389), and a warning
+// when the trip needs several freighter loads or the plan mostly resells bought inputs.
 function tripRow(trip) {
   return [AC.icon('truck') + 'Haul / trip', `${m3(trip.trip_m3)}${trip.trips > 1 ? ` · ${trip.trips} loads` : ''}`];
+}
+// The hub and its gate distance; a labelled estimate while the distance isn't known. None for plans saved before.
+function hubRow(trip) {
+  if (!trip.hub) return null;
+  return [AC.icon('map-pin') + 'Trip to hub', trip.jumps == null ? `${trip.hub} · ≈ ${trip.minutes_per_trip} min (estimate)`
+    : `${trip.hub} · ${trip.jumps} jumps`];
 }
 // Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs.
 function courierRow(c) {

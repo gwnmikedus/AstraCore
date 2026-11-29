@@ -35,7 +35,7 @@ test('a manually chosen self-haul answer explains missing trip cost instead of c
   const {ctx, step} = fixture();
   const html = ctx.advice(step, 'courier', 'self');
   assert.match(html, /exclude fuel and loss risk/);
-  assert.match(html, /estimate of the trip itself/);
+  assert.match(html, /includes the trip itself \(the jumps to the hub and back/);
   assert.doesNotMatch(html, /worth it|suggest|extra effort/);
 });
 
@@ -92,6 +92,16 @@ test('a self-haul card warns when bought inputs dominate, and stays quiet for a 
   assert.equal(ctx.tripWarningHTML({trip_m3: 12000, trips: 1, over_capacity: false, inputs_dominate: false}), '');
   assert.equal(ctx.tripWarningHTML(null), '');
   assert.doesNotMatch(ctx.tripRow({trip_m3: 12000, trips: 1})[1], /loads/);
+});
+
+// #389: the card says how far the hub is, or that the trip time is an estimate when the distance isn't known.
+test('a self-haul card shows the jumps to the hub, or a labelled estimate', () => {
+  const ctx = cardFixture();
+  assert.deepEqual(Array.from(ctx.hubRow({trip_m3: 12000, trips: 1, hub: 'Jita', jumps: 43, minutes_per_trip: 144})),
+    ['!Trip to hub', 'Jita · 43 jumps']);
+  assert.equal(ctx.hubRow({trip_m3: 12000, trips: 2, hub: 'Amarr', jumps: null, minutes_per_trip: 60})[1],
+    'Amarr · ≈ 60 min (estimate)');
+  assert.equal(ctx.hubRow({trip_m3: 12000, trips: 1}), null);      // saved before the distance was known
 });
 
 // #390: a courier card shows the fullest leg per batch and warns per leg past the route's maximum per contract.

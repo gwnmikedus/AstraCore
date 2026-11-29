@@ -6,8 +6,12 @@ other people's P1-P3 by the freighter load (#379). This puts the journey in view
 
 * volume per trip: products out and bought inputs in over one batch (`ship_every_days`), each leg against
   `TRIP_CAPACITY_M3`, about one freighter load, so a plan that needs several loads per trip says so;
-* trip time: `TRIP_MINUTES` per round trip, valued at the same hour as the planner's upkeep weights
+* trip time: the gate distance from the drop-off to the hub (planner/hub_reach.py) both ways at
+  `compare.MIN_PER_JUMP`, plus `DOCK_MINUTES` to dock, sell and buy (#389); `TRIP_MINUTES` as a labelled
+  estimate while the distance isn't known. Valued at the same hour as the planner's upkeep weights
   (settings.hour_value / time_weights), so it reads like the rest of the time estimate;
+* the solve charges that trip (#386): `isk_per_m3` is what one m³ to or from each hub costs in trip time
+  (a full load per round trip), at the pilot's hour value with `TRIP_FLOOR_HOUR_ISK` as a floor;
 * bought inputs dominate: when inputs cost at least `INPUTS_DOMINATE_SHARE` of what the products sell for,
   the plan is mostly reselling, not the pilot's own PI.
 
@@ -15,7 +19,8 @@ Courier plans (#390) get the same check per contract: products out to the hub an
 leg against its route's `max_m3` (one contract carries at most that), and the same "bought inputs dominate"
 share. A courier hauls it, so there is no trip time to add.
 
-Pure functions over a plan result, so cached and saved plans without these fields still work.
+Pure functions over a plan result (the hub distance is read from its cache), so cached and saved plans
+without these fields still work.
 """
 from __future__ import annotations
 
@@ -25,9 +30,14 @@ from typing import Any, Optional
 
 from ..settings import hour_value
 from ..static_data import carrier
+from . import compare, hub_reach
 
 TRIP_CAPACITY_M3 = 350_000      # about one freighter load per leg; more means several trips per batch
-TRIP_MINUTES = 60               # one round trip to the trade hub and back, docking and selling included
+TRIP_MINUTES = 60               # estimate for one round trip while the gate distance to the hub isn't known
+DOCK_MINUTES = 15               # docking, selling and buying at the hub, and undocking again
+# What the solve charges a "Max ISK" pilot (0 ISK/h) for an hour of hauling: the same floor the sell plan
+# uses before it sends a hangar on an extra trip (selling.EXTRA_TRIP_FLOOR_ISK per EXTRA_TRIP_MIN).
+TRIP_FLOOR_HOUR_ISK = 40e6
 INPUTS_DOMINATE_SHARE = 0.5     # inputs cost this share of product sales or more: mostly reselling
 
 
@@ -71,32 +81,89 @@ def _inputs(res: dict) -> dict:
     return {"bought_share": round(share, 3), "inputs_dominate": bought > 0 and share >= INPUTS_DOMINATE_SHARE}
 
 
+HUBS = (("jita", carrier.JITA, "Jita"), ("amarr", carrier.AMARR, "Amarr"))
+
+
+def round_trip_minutes(jumps: Optional[int]) -> float:
+    """One round trip to a hub `jumps` gates away and back, docking and selling included; the
+    `TRIP_MINUTES` estimate when the distance isn't known (None)."""
+    if jumps is None:
+        return float(TRIP_MINUTES)
+    return 2 * max(0, int(jumps)) * compare.MIN_PER_JUMP + DOCK_MINUTES
+
+
+def hub_trips(dropoff: str) -> dict:
+    """Per hub key ("jita", "amarr"): {"jumps": n or None, "minutes": round trip, "estimated": bool}."""
+    return {key: {"jumps": jumps, "minutes": round_trip_minutes(jumps), "estimated": jumps is None}
+            for key, jumps in hub_reach.cached(dropoff).items()}
+
+
+def charge_hour_isk(settings: Any) -> float:
+    """The hour value the solve charges own trips at: the pilot's, never below `TRIP_FLOOR_HOUR_ISK`, so a
+    "Max ISK" pilot (0 ISK/h) doesn't get a 40-jump trip for free."""
+    return max(_hour(settings), TRIP_FLOOR_HOUR_ISK)
+
+
+def isk_per_m3(settings: Any, dropoff: str) -> dict:
+    """What the solve charges per m³ hauled yourself between `dropoff` and each hub (either way): the
+    round trip's time at `charge_hour_isk`, spread over a full load of `TRIP_CAPACITY_M3`."""
+    hour = charge_hour_isk(settings)
+    return {key: hour / 60 * t["minutes"] / TRIP_CAPACITY_M3 for key, t in hub_trips(dropoff).items()}
+
+
+def _hub_of(channel: str) -> str:
+    return (channel or "").split("_", 1)[0]
+
+
 def trip(res: dict, settings: Any) -> Optional[dict]:
     """The self-haul trip of a solved plan, or None when nothing is hauled yourself.
 
     `out_m3` products to the hub and `in_m3` bought inputs back, per batch of `every_days`; `trips` round
-    trips per batch (the fuller leg in `TRIP_CAPACITY_M3` loads); `minutes_per_week` and `isk_per_day` what
-    those trips cost at your hour value."""
+    trips per batch (per hub, the fuller leg in `TRIP_CAPACITY_M3` loads); `minutes_per_week` and
+    `isk_per_day` what those trips cost at your hour value. `hubs` has each hub's jumps and round-trip
+    minutes; `estimated` = a hub's gate distance isn't known, so its trip time is the `TRIP_MINUTES` guess."""
     if not res or "error" in res:
         return None
     days = _days(settings)
-    batches = (res.get("selling") or {}).get("batches") or []
-    out_m3 = sum(float(b.get("m3") or 0) for b in batches if _self(b.get("channel")) and not b.get("hold"))
-    in_m3 = _bought_m3(res, days, _self)
-    if out_m3 <= 0 and in_m3 <= 0:
+    sp = res.get("selling") or {}
+    batches = sp.get("batches") or []
+    known = hub_trips(sp.get("dropoff") or res.get("dropoff") or "")
+    hubs = []
+    for key, _station, name in HUBS:
+        out_m3 = sum(float(b.get("m3") or 0) for b in batches
+                     if _self(b.get("channel")) and not b.get("hold") and _hub_of(b.get("channel")) == key)
+        in_m3 = _bought_m3(res, days, lambda c, k=key: _self(c) and _hub_of(c) == k)
+        if out_m3 <= 0 and in_m3 <= 0:
+            continue
+        info = known[key]
+        hubs.append({"hub": name, "jumps": info["jumps"], "estimated": info["estimated"],
+                     "minutes_per_trip": round(info["minutes"]), "out_m3": out_m3, "in_m3": in_m3,
+                     "trips": max(1, math.ceil(max(out_m3, in_m3) / TRIP_CAPACITY_M3))})
+    if not hubs:
         return None
-    trips = max(1, math.ceil(max(out_m3, in_m3) / TRIP_CAPACITY_M3))
-    minutes_week = trips * TRIP_MINUTES * 7 / days
+    out_m3 = sum(h["out_m3"] for h in hubs)
+    in_m3 = sum(h["in_m3"] for h in hubs)
+    trip_m3 = max(max(h["out_m3"], h["in_m3"]) for h in hubs)
+    trips = sum(h["trips"] for h in hubs)
+    minutes_batch = sum(h["trips"] * h["minutes_per_trip"] for h in hubs)
+    minutes_week = minutes_batch * 7 / days
     hour = _hour(settings)
+    main = max(hubs, key=lambda h: max(h["out_m3"], h["in_m3"]))
+    for h in hubs:
+        h["out_m3"], h["in_m3"] = round(h["out_m3"]), round(h["in_m3"])
     return {
         "every_days": days,
         "out_m3": round(out_m3),
         "in_m3": round(in_m3),
-        "trip_m3": round(max(out_m3, in_m3)),
+        "trip_m3": round(trip_m3),
         "capacity_m3": TRIP_CAPACITY_M3,
         "trips": trips,
-        "over_capacity": trips > 1,
-        "minutes_per_trip": TRIP_MINUTES,
+        "over_capacity": any(h["trips"] > 1 for h in hubs),
+        "hub": main["hub"],
+        "jumps": main["jumps"],
+        "estimated": any(h["estimated"] for h in hubs),
+        "hubs": hubs,
+        "minutes_per_trip": round(minutes_batch / trips),
         "minutes_per_week": round(minutes_week, 1),
         "isk_per_day": round(minutes_week / 60 * hour / 7),
         "hour_isk": round(hour),
@@ -104,7 +171,17 @@ def trip(res: dict, settings: Any) -> Optional[dict]:
     }
 
 
-HUBS = (("jita", carrier.JITA, "Jita"), ("amarr", carrier.AMARR, "Amarr"))
+def trip_text(t: dict) -> str:
+    """How far one round trip goes and how long it takes, per hub, for notes."""
+    parts = []
+    for h in t.get("hubs") or []:
+        if h.get("jumps") is None:
+            parts.append(f"{h['hub']} about {h['minutes_per_trip']} minutes per round trip "
+                         f"(an estimate: the gate distance isn't known yet)")
+        else:
+            parts.append(f"{h['hub']} {h['jumps']} jumps each way, about {h['minutes_per_trip']} minutes per "
+                         f"round trip")
+    return "; ".join(parts)
 
 
 def _couriered(channel: str, hub: str) -> bool:

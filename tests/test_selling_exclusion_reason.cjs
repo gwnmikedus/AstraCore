@@ -41,6 +41,20 @@ test('own hauling says whether its trip time is known, estimated or missing', ()
   assert.match(missing.text, /whose time isn’t known for this plan/);
 });
 
+test('a jump freighter trip names its cyno jumps and what it leaves unpriced (#427)', () => {
+  const jump = {hub: 'Jita', jumps: 40, estimated: false, minutes_per_trip: 77, ship: 'jump', anyway: false,
+    hubs: [{hub: 'Jita', cyno_jumps: 5, gate_jumps: 4}]};
+  const why = FLOW.exclusionReason({self_haul: true, self_haul_trip: jump});
+  assert.deepEqual(Array.from(why.keys), ['policy']);
+  assert.match(why.text, /because your cyno alt, jump fatigue and loss risk are not priced\. Your time does include the trip \(5 cyno jumps and 4 gates to Jita\)\.$/);
+  const flown = FLOW.exclusionReason({self_haul: true, self_haul_trip: {...jump, anyway: true}});
+  assert.match(flown.text, /You fly there anyway, so the trip \(5 cyno jumps and 4 gates to Jita\) isn’t charged\.$/);
+  const guess = FLOW.exclusionReason({self_haul: true, self_haul_trip: {...jump, estimated: true,
+    hubs: [{hub: 'Jita', cyno_jumps: 5, gate_jumps: 4, estimated: true}]}});
+  assert.deepEqual(Array.from(guess.keys), ['trip_estimate']);
+  assert.match(guess.text, /about 77 min per round trip, the star map isn’t loaded yet/);
+});
+
 test('every reason is listed, and a higher figure says it earns more than the suggestion', () => {
   const why = FLOW.exclusionReason({self_haul: true, self_haul_trip: estimate, home_sale_unverified: true},
     {higherThan: 'Courier to Jita / Amarr'});

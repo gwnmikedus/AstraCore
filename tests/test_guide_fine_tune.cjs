@@ -54,7 +54,7 @@ test('seven questions in the order a pilot decides, then the plan, with no hidde
 test('each fine-tune setting belongs to exactly one step', () => {
   const {run} = fixture();
   const hosts = JSON.parse(run("JSON.stringify(Object.keys(EXTRAS).map(id => [id, hostOf(id).id]))"));
-  assert.deepEqual(hosts, [['share', 'area'], ['chain', 'buy'], ['batch', 'sell']]);
+  assert.deepEqual(hosts, [['share', 'area'], ['chain', 'buy'], ['batch', 'sell'], ['ship', 'sell'], ['anyway', 'sell']]);
   assert.equal(run("hostOf('tier').id"), 'tier');
   // Result warnings keep the setting's own name ("Change Teamwork") and open its step.
   assert.match(guide, /\.\.\.Object\.values\(EXTRAS\)\]\.map\(s => \[s\.id, s\.title\]\)/);
@@ -99,6 +99,24 @@ test('Continue saves a changed fine-tune setting with its step, under its own id
   assert.equal(calls[0].body.cross_character, undefined);
   assert.deepEqual(state().answered, ['goal', 'cycle', 'home', 'sell', 'batch']);
   assert.equal(state().saved.ship_every_days, 14);
+});
+
+test('your own trip adds Ship and Trip to Selling\'s Fine-tune, and Continue saves a jump freighter (#427)', async () => {
+  const {run, calls, state} = fixture({guide_step: 3, answered: ['goal', 'cycle', 'home']});
+  const sell = () => run("fineTuneHTML(STEPS.find(s => s.id === 'sell'))");
+  assert.doesNotMatch(sell(), /Ship:|What ship do you haul it in/);          // a courier pilot isn't asked
+  run("cur = 3; picks.sell = 'self'; Object.assign(st, SELL.self);");
+  assert.match(sell(), /Batches: Every 21 days · Ship: Freighter, through gates · Trip: No, charge the trip/);
+  assert.doesNotMatch(sell(), /charge the isotopes/);                        // a gate freighter burns none
+  run("picks.ship = 'Rhea'; Object.assign(st, EXTRAS.ship.options.find(o => o.id === 'Rhea').patch);");
+  assert.match(sell(), /data-extra-option="&quot;anyway_fuel&quot;">Yes, but charge the isotopes/);
+  run("picks.anyway = 'anyway'; Object.assign(st, EXTRAS.anyway.options.find(o => o.id === 'anyway').patch);");
+  await run('save(STEPS[3], 4)');
+  assert.equal(calls[0].body.self_haul_ship, 'Rhea');
+  assert.equal(calls[0].body.self_haul_anyway, true);
+  assert.equal(calls[0].body.self_haul_anyway_fuel, false);
+  assert.equal(calls[0].body.use_self_haul, true);
+  assert.deepEqual(state().answered, ['goal', 'cycle', 'home', 'sell', 'batch', 'ship', 'anyway']);
 });
 
 test('leaving an unanswered step without Continue drops its fine-tune change too', async () => {

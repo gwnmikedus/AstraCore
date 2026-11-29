@@ -34,7 +34,7 @@ test('unknown journey costs cannot make self-haul the effort-adjusted suggestion
 test('a manually chosen self-haul answer explains missing trip cost instead of claiming it is worth it', () => {
   const {ctx, step} = fixture();
   const html = ctx.advice(step, 'courier', 'self');
-  assert.match(html, /exclude fuel and loss risk/);
+  assert.match(html, /exclude loss risk, and fuel unless you haul in a jump freighter/);
   assert.match(html, /includes the trip itself \(the jumps to the hub and back/);
   assert.doesNotMatch(html, /worth it|suggest|extra effort/);
 });

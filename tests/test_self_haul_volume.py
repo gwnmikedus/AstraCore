@@ -98,4 +98,4 @@ def test_selling_compares_own_production_with_bought_inputs_and_warns(browser, e
     assert 'self_haul_volume' in codes and codes['self_haul_volume']['level'] == 'warn'
     assert 'sell' in codes['self_haul_volume']['steps']
     assert 'self_haul_inputs' not in codes
-    assert 'minutes a week' in codes['self_haul']['text']
+    assert 'a week of your time' in codes['self_haul']['text']

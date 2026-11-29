@@ -62,6 +62,27 @@ def apply(s: Settings, seller: Optional[dict]) -> Settings:
     return out
 
 
+JUMP_SKILLS = ("Jump Drive Calibration", "Jump Fuel Conservation", "Jump Freighters")
+
+
+def jump_pilot(characters: List[dict]) -> Optional[dict]:
+    """The character who would fly a jump freighter (#427): one who has the Jump Freighters skill, the longest
+    jump range first, then the least fuel. None while no synced character's skills include it (characters synced
+    before these skills were read, or no jump freighter pilot): the trip then uses stated default skills."""
+    pilots = [c for c in characters if int((c.get("skills") or {}).get("Jump Freighters", 0) or 0) > 0]
+    if not pilots:
+        return None
+    best = max(pilots, key=lambda c: tuple(int(c["skills"].get(k, 0) or 0) for k in JUMP_SKILLS))
+    return {"name": best.get("name"), "levels": {k: int(best["skills"].get(k, 0) or 0) for k in JUMP_SKILLS}}
+
+
+def with_jump_pilot(s: Settings, characters: List[dict]) -> Settings:
+    """`s` carrying the jump freighter pilot's skills for planner/haul.py (not a saved setting)."""
+    out = copy.copy(s)
+    out.jump_pilot = jump_pilot(characters)
+    return out
+
+
 def for_character(s: Settings, ch: dict) -> Settings:
     """Settings for selling stock that one particular character holds."""
     return apply(s, character_rates(ch)) if ch.get("skills") else s

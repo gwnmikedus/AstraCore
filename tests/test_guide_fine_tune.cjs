@@ -34,6 +34,7 @@ function fixture(settings = {}) {
   vm.runInContext(guide.slice(guide.indexOf('// ---- question route'), guide.indexOf('// ---- tracker')), context);
   vm.runInContext(guide.slice(guide.indexOf('function drawTrack()'), guide.indexOf('// Leave the current question')), context);
   vm.runInContext(guide.slice(guide.indexOf('async function navigate('), guide.indexOf('// ---- a question')), context);
+  vm.runInContext(guide.slice(guide.indexOf('function sellBuyPatch()'), guide.indexOf('function splitSelfHaul(')), context);
   vm.runInContext(guide.slice(guide.indexOf('async function save('), guide.indexOf('// ---- the result')), context);
   const run = code => vm.runInContext(code, context);
   const state = () => JSON.parse(run('JSON.stringify({st, saved, answered:[...answered], cur, picks})'));

@@ -12,7 +12,6 @@ import time
 from typing import Dict, List, Optional
 
 from astracore import db
-from astracore.core import fmt
 from astracore.core.solvegate import GATE, Skipped, Superseded, cache_key
 from astracore.esi import errors as esi_errors
 from astracore.esi.client import ESIClient
@@ -641,23 +640,39 @@ def count_realistic(sp: dict, channels: List[dict], real: Dict[int, float]) -> N
     sp["net_per_day"] = round(total / max(1.0, float(sp.get("every_days") or 1.0)))
 
 
-def replan_summary(d: dict, quoted: float, real: float) -> str:
-    """One friendly line about the re-plan around thin markets; the details are in Market demand.
-    `quoted` and `real` are ISK/day of the first mix, the one the pilot never sees: at the quoted prices it was
-    solved with, and once its batches are really sold (realistic_isk). The plan shown is the re-planned mix,
-    whose own figure is the headline, so the line only says what the first mix would have done."""
+REPLAN_SLIGHT_CUT = 0.10   # a product re-valued less than 10% below its quoted price is priced "a bit lower"
+SLOW_SELL_REASON = "sell orders would take longer than your shipping cycle"   # demand.assess's reason
+
+
+def _replan_why(reason: str, cycle_days: float, n: int) -> str:
+    """A demand-check reason as the clause after the colon; the slow sell-order one in the pilot's terms."""
+    if reason == SLOW_SELL_REASON:
+        days = f"{cycle_days:g}-day " if cycle_days else ""
+        return f"at full price {'it' if n == 1 else 'they'} wouldn't sell within your {days}shipping cycle"
+    return reason
+
+
+def replan_summary(d: dict) -> str:
+    """One plain line about the re-plan around thin markets: which products changed and why, with no figures.
+    The mix the solver tried first is never shown, so the line doesn't compare against it (#467): the headline
+    is the kept plan's own figure, and the per-product values are under Market demand."""
     adjusted, dropped = d.get("replanned") or [], d.get("dropped") or []
-    parts = []
-    if adjusted:
-        parts.append(f"{_plural(len(adjusted), 'product', 'products')} counted at a lower price")
+    changes = []
     if dropped:
-        parts.append(f"{', '.join(r['item'] for r in dropped)} dropped")
-    week = real * 7
-    really = (f"it would lose about {fmt.isk(-week)} ISK a week" if week < 0
-              else f"it would make only about {fmt.isk(week)} ISK a week")
-    return (f"We adjusted the plan to what buyers can really take: {', '.join(parts)}. At quoted prices the first "
-            f"mix we tried looked like {fmt.isk(quoted * 7)} ISK a week, but sold at what buyers really pay {really}. "
-            f"Details under Market demand.")
+        changes.append(f"left out {notices.names([r['item'] for r in dropped])}")
+    if adjusted:
+        slight = all(r["realistic"] >= r["quoted"] * (1 - REPLAN_SLIGHT_CUT) for r in adjusted)
+        changes.append(f"priced {notices.names([r['item'] for r in adjusted])} {'a bit lower' if slight else 'lower'}")
+    rows = dropped + adjusted
+    cycle = float(d.get("cycle_days") or 0)
+    reasons = {r.get("reason") or "" for r in rows}
+    line = f"We {' and '.join(changes)}"
+    if len(reasons) == 1 and "" not in reasons:
+        line += f": {_replan_why(next(iter(reasons)), cycle, len(rows))}"
+    elif reasons - {""}:   # different reasons: each product with its own
+        line += " (" + "; ".join(f"{r['item']}: {_replan_why(r['reason'], cycle, 1)}"
+                                 for r in rows if r.get("reason")) + ")"
+    return f"{line}. Details under Market demand."
 
 
 def richness_sources(colonies: List[dict], manual: dict, measured: dict) -> None:
@@ -832,7 +847,7 @@ def _run_plan(ctx) -> dict:
                 _describe_replan(ctx["pi"], res, again, base, real)
                 count_realistic(again["selling"], again["channels"], real)
                 again["warnings"].append(notices.note(
-                    "replan", replan_summary(again["demand"], float(res["totals"]["isk_per_day"]), first),
+                    "replan", replan_summary(again["demand"]),
                     level="info"))
                 res = again
     if ctx.get("teamwork_auto"):

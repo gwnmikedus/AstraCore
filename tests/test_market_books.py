@@ -127,22 +127,38 @@ def test_replan_lists_kept_and_dropped_products_separately(pi):  # noqa: F811
     assert [r["item"] for r in d["replanned"]] == [pi.name(bacteria)] and d["replanned"][0]["realistic"] == 700.0
     assert d["dropped"] == [{"type_id": biofuels, "item": "Biofuels",
                              "reason": "buyers in Jita 4-4 can't take a full batch"}]
-    msg = service.replan_summary(d, 20_000_000.0, 14_172_551.4)
-    assert msg.startswith("We adjusted the plan to what buyers can really take: 1 product counted at a lower "
-                          "price, Biofuels dropped.")
-    assert "0.00" not in msg
-    # it names what it compares: the first mix at quoted prices against that same mix really sold
-    assert ("At quoted prices the first mix we tried looked like 140.0M ISK a week, but sold at what buyers really "
-            "pay it would make only about 99.2M ISK a week.") in msg
+    # different reasons: each product says its own; 700 of 800 is 12.5% lower, so not "a bit"
+    kept = pi.name(bacteria)
+    assert service.replan_summary(d) == (
+        f"We left out Biofuels and priced {kept} lower (Biofuels: buyers in Jita 4-4 can't take a full batch; "
+        f"{kept}: a full batch pushes the Jita 4-4 price down too far). Details under Market demand.")
 
 
-def test_replan_never_presents_a_gap_to_an_unseen_mix_as_this_plan_earning_more():
-    """A first mix that loses money once really sold made "this mix earns 1.02B a week more" on a 288M-a-week
-    plan: the difference to a plan the pilot never saw. The line now says what that first mix would do."""
-    d = {"replanned": [], "dropped": [{"type_id": 1, "item": "Product X", "reason": ""}]}
-    msg = service.replan_summary(d, 126_369_804.0, -103_512_275.0)
-    assert "looked like 884.6M ISK a week" in msg and "it would lose about 724.6M ISK a week" in msg
-    assert "more" not in msg and "1.02B" not in msg and "-" not in msg.replace("Product X", "")
+def test_replan_says_what_changed_and_why_without_figures_for_a_plan_never_shown():
+    """#467: "This mix earns about 1.02B ISK a week more" on a 288M-a-week plan was the gap to the first mix the
+    solver tried, which the pilot never sees. The line now names what changed and why, with no ISK figures."""
+    slow = "sell orders would take longer than your shipping cycle"
+    d = {"cycle_days": 7.0,
+         "dropped": [{"type_id": 1, "item": "Biotech Research Reports", "reason": slow}],
+         "replanned": [{"type_id": 2, "item": "Hermetic Membranes", "quoted": 96381.62, "realistic": 94806.24,
+                        "reason": slow}]}
+    msg = service.replan_summary(d)
+    assert msg == ("We left out Biotech Research Reports and priced Hermetic Membranes a bit lower: at full price "
+                   "they wouldn't sell within your 7-day shipping cycle. Details under Market demand.")
+    assert "ISK" not in msg and "more" not in msg
+    one = service.replan_summary({"cycle_days": 3.5, "dropped": [], "replanned": [
+        {"item": "Coolant", "quoted": 100.0, "realistic": 50.0, "reason": slow}]})
+    assert one == ("We priced Coolant lower: at full price it wouldn't sell within your 3.5-day shipping cycle. "
+                   "Details under Market demand.")
+    # a product without a recorded reason still says what changed
+    assert service.replan_summary({"dropped": [{"item": "Water", "reason": ""}], "replanned": []}) == (
+        "We left out Water. Details under Market demand.")
+
+
+def test_the_slow_sell_order_reason_is_the_one_demand_check_writes():
+    import inspect
+    from astracore.modules.pi.planner import demand
+    assert f'"{service.SLOW_SELL_REASON}"' in inspect.getsource(demand.assess)
 
 
 def test_sell_plan_counts_replanned_products_at_their_real_value():

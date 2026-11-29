@@ -743,7 +743,9 @@ function basesTableHTML(data, cards, done) {
   const best = values.length && done ? Math.max(...values) : null;
   const items = data.options.map(o => {
     const card = cards[o.id], picked = pendingBase && pendingBase.id === o.id;
-    const vsStay = (v, f) => stay && o.id !== 'stay' ? ` <small>${f(v)}</small>` : '';
+    // Against staying (#413): more ISK or less time is favourable (blue), clearly more time is a caution (amber), the rest neutral.
+    const tone = (v, f) => f === signedIsk ? (v > 0 ? 'ok' : '') : v >= 5 ? 'warn' : v <= -5 ? 'ok' : '';
+    const vsStay = (v, f) => stay && o.id !== 'stay' ? ` <small${tone(v, f) ? ` class="${tone(v, f)}"` : ''}>${f(v)}</small>` : '';
     let figures;
     if (!card) figures = `<p class="muted">${done ? 'Not planned' : 'Planning…'}</p>`;
     else if (card.error) figures = `<p class="muted">${esc(card.error)}</p>`;
@@ -1069,9 +1071,9 @@ function paint(step) {
     el.setAttribute('aria-disabled', String(saving || !!r?.error));
     el.tabIndex = id === pick || (pick == null && el === $('opts').firstElementChild) ? 0 : -1;
     el.classList.toggle('err', !!r?.error);
-    // One badge story: the picked card says "Suggested" when it is the suggestion, otherwise "Your pick".
-    el.querySelector('.badges').innerHTML = id !== pick ? '' :
-      (rec != null && id === rec ? '<span class="badge rec">Suggested</span>' : (step.isGoal ? '' : '<span class="badge mine">Your pick</span>'));
+    // Each label means one thing (#413): "Your pick" marks the selection, "Suggested" the suggestion, on whichever card.
+    el.querySelector('.badges').innerHTML = (id === pick && !step.isGoal ? `<span class="badge mine">${AC.icon('check')}Your pick</span>` : '') +
+      (rec != null && id === rec ? `<span class="badge rec">${AC.icon('lightbulb')}Suggested</span>` : '');
     if (routineOnly(step)) return;
     if (!r) { pendingFigures(el, !!comparisonFailed[step.id]); return; }
     if (r.error) { el.classList.add('err'); const box = el.querySelector('.res'); box.innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; pendingKind.delete(box); return; }

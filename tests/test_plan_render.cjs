@@ -183,6 +183,14 @@ test('isotopes for a trip that only brings inputs are paid apart from the batche
   assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /isotopes/);
 });
 
+test('products no courier pays to ship are named apart from held-back batches, not as paying out later', () => {
+  const {incomeCheckHTML} = load();
+  const html = incomeCheckHTML({income_check: {paid: 0, plan: -33e6, customs: 9e6, inputs: 24e6, held: 0, fuel: 0, unpaid: 74e6, other: 0}});
+  assert.match(html, /74000000 ISK ISK\/day of products no courier pays to ship isn't counted in either/);
+  assert.doesNotMatch(html, /held-back/);
+  assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /no courier/);
+});
+
 test('richness on the result is one short button until opened, labelled like the picker', () => {
   const {richnessToggleHTML, richnessLabel} = load();
   const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];

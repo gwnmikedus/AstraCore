@@ -332,7 +332,10 @@ async def courier_reach(dropoff: str, area: Optional[dict]) -> None:
     """Find the nearest courier pickup by gate distance for a drop-off whose area doesn't hold one
     (courier_reach.ensure; selling.courier_origin then reads it). Never fails a page: without ESI the
     drop-off simply has no courier until the next try."""
-    if not dropoff or selling.courier_origin(dropoff, area)[0]:
+    # Looked up also when a courier that quotes any route picks up at the drop-off (#429): a fixed pickup a few
+    # jumps away may ship for a fraction of a jump freighter's price per contract (selling.courier_origin).
+    if (not dropoff or dropoff in carrier.courier_origins() or dropoff in selling.HUB_SYSTEMS.values()
+            or selling.fixed_pickup(dropoff, area)[0]):
         return
     try:
         async with ESIClient() as esi:
@@ -503,7 +506,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     await courier_quotes(dropoff)
     await courier_reach(dropoff, area)
     await hub_distance(dropoff, area)
-    origin, origin_jumps = selling.courier_origin(dropoff, area)
+    origin, origin_jumps = selling.courier_origin(dropoff, area, s)
     seller = skills_mod.best_seller(chars)
     sell_s = skills_mod.with_jump_pilot(skills_mod.apply(s, seller), chars)   # taxes of the seller, jump skills
     if sell_s.use_self_haul and haul.ship(sell_s) != haul.GATE:
@@ -689,6 +692,24 @@ def isotopes_off(res: dict, trip: dict) -> None:
     sp["fuel_apart_per_day"] = max(0, round(fuel_day - in_batches / days))
 
 
+def unpaid_off(res: dict) -> None:
+    """Products in a batch no courier pays to ship (`selling.batches[].unpaid`) earn nothing: their value comes off
+    the plan's ISK/day (`totals.unpaid_isk_per_day`), so the headline only counts income a shipment pays out."""
+    sp = res.get("selling") or {}
+    items = {item for b in sp.get("batches") or [] if b.get("unpaid") for item in b.get("items") or {}}
+    unpaid = sum(x.get("isk_per_day") or 0 for x in res.get("sold") or [] if x.get("item") in items)
+    if unpaid <= 0:
+        return
+    totals = res["totals"]
+    totals["unpaid_isk_per_day"] = round(unpaid)
+    totals["isk_per_day"] = round(totals["isk_per_day"] - unpaid)
+    totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
+    res["warnings"].append(notices.note(
+        "courier_unpaid", f"No courier pays to ship {notices.names(sorted(items))} from "
+        f"{sp.get('origin') or sp.get('dropoff')}, so the plan's ISK/day leaves its {fmt.isk(unpaid)} ISK/day out. "
+        f"Why: under How you get paid.", steps=("sell", "batch")))
+
+
 def income_check(res: dict) -> Optional[dict]:
     """How the plan's ISK/day (`totals.isk_per_day`, the headline) and what its batches pay out per day
     (`selling.net_per_day`, the Selling and Batches cards) add up, so the result can show both:
@@ -700,12 +721,14 @@ def income_check(res: dict) -> Optional[dict]:
     sp, totals = res.get("selling") or {}, res.get("totals") or {}
     if sp.get("net_per_day") is None or totals.get("isk_per_day") is None:
         return None
-    held_items = {item for b in sp.get("batches") or [] if b.get("hold") for item in b.get("items") or {}}
+    held_items = {item for b in sp.get("batches") or [] if b.get("hold") and not b.get("unpaid")
+                  for item in b.get("items") or {}}
     held = sum(x.get("isk_per_day") or 0 for x in res.get("sold") or [] if x.get("item") in held_items)
     out = {"paid": round(sp["net_per_day"]), "plan": round(totals["isk_per_day"]),
            "customs": round(sum(c.get("tax_per_day") or 0 for c in res.get("colonies") or [])),
            "inputs": round(totals.get("buy_isk_per_day") or 0), "held": round(held),
-           "fuel": round(sp.get("fuel_apart_per_day") or 0)}   # isotopes for input-only trips (#448)
+           "fuel": round(sp.get("fuel_apart_per_day") or 0),   # isotopes for input-only trips (#448)
+           "unpaid": round(totals.get("unpaid_isk_per_day") or 0)}   # no courier pays: already off the plan
     out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] + out["fuel"] - out["held"])
     return out
 
@@ -723,7 +746,7 @@ def _area_context(ctx, candidate):
     out["solve_s"].hub_system = s.hub_system
     out["solve_s"].solver_time_limit = min(optimizer.SOLVER_SAFETY_SECONDS, s.solver_time_limit)
     out["local"] = selling.in_home(s.hub_system, ctx["area"])
-    out["origin"], out["origin_jumps"] = selling.courier_origin(s.hub_system, ctx["area"])
+    out["origin"], out["origin_jumps"] = selling.courier_origin(s.hub_system, ctx["area"], s)
     out["sell_channels"] = selling.sell_channels(ctx["pi"], s, ctx["books"], s.hub_system, out["local"],
                                                  out["origin"], ctx["history"])
     out["values"] = selling.best_values(ctx["pi"], s, ctx["books"], s.hub_system, channels=out["sell_channels"])
@@ -891,9 +914,18 @@ def _run_plan(ctx) -> dict:
             f"area, so products that need a courier are valued at 0. Pick a drop-off from "
             f"{', '.join(carrier.courier_origins())}.", steps=("area", "sell")))
     elif not ctx["s"].use_self_haul and ctx["origin"] != ctx["dropoff"]:
+        here = [r for r in (carrier.route(ctx["dropoff"], hub) for hub in (carrier.JITA, carrier.AMARR)) if r]
+        here = min(here, key=lambda r: carrier.shipment_fee(r, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL),
+                   default=None)
+        why = (f"{carrier.route_provider(here).name if carrier.route_provider(here) else 'A courier'} picks up in "
+               f"{ctx['dropoff']} too, but for about "
+               f"{fmt.isk(carrier.shipment_fee(here, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL))} a contract"
+               if here else f"No courier picks up in {ctx['dropoff']}")
         res["warnings"].append(notices.note(
-            "voc_origin", f"No courier picks up in {ctx['dropoff']}: courier values assume you move the goods to "
-            f"{ctx['origin']} ({notices.plural(ctx['origin_jumps'], 'jump')}) first.", steps=("area",), level="info"))
+            "voc_origin", f"{why}: courier values assume you take the goods to {ctx['origin']} "
+            f"({notices.plural(ctx['origin_jumps'], 'jump')}) and ship them with {carrier.pickup_name(ctx['origin'])} "
+            f"from there.", steps=("area",), level="info"))
+    unpaid_off(res)
     res["income_check"] = income_check(res)
     if (res.get("tier_need") or {}).get("dropouts"):   # #410: a higher tier whose buyers can't take a shipment
         dropouts.thin_bids(ctx["pi"], ctx["s"], ctx["books"], ctx.get("sell_channels"), res["tier_need"]["dropouts"])

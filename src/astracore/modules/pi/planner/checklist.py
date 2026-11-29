@@ -58,13 +58,14 @@ DST_M3 = 60_000                    # a Deep Space Transport's cargo, for the fly
 COURIER_HUBS = {"jita": carrier.JITA, "amarr": carrier.AMARR}
 
 
-def hauling_routes(dropoff: str, area: Optional[dict], routes: Optional[List[dict]] = None, self_haul: bool = False) -> Dict[str, dict]:
+def hauling_routes(dropoff: str, area: Optional[dict], routes: Optional[List[dict]] = None, self_haul: bool = False,
+                   settings: Optional[dict] = None) -> Dict[str, dict]:
     """How a purchase gets from each trade hub to the drop-off, per hub key:
       free      the drop-off is that hub;
       courier   a courier from the hub's station to the courier pickup nearest the drop-off. A tariff may
                 list only pickup -> hub; when the reverse isn't listed, the same tariff is assumed (`approx`);
       unpriced  no courier route is known: you haul it yourself and AstraCore doesn't price that."""
-    origin, origin_jumps = selling.courier_origin(dropoff, area) if dropoff else (None, 0)
+    origin, origin_jumps = selling.courier_origin(dropoff, area, settings) if dropoff else (None, 0)
     out: Dict[str, dict] = {}
     for key, label in HUBS:
         if dropoff and dropoff == selling.HUB_SYSTEMS[key]:
@@ -248,7 +249,8 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
                    if settings.get(flag, True)}
         books = {tid: {k: v for k, v in book.items() if k.split("_", 1)[0] in enabled}
                  for tid, book in books.items()}
-    hauls = hauling_routes(dropoff, area, routes, self_haul=settings is not None and settings.get("use_self_haul") is not False)
+    hauls = hauling_routes(dropoff, area, routes, self_haul=settings is not None and settings.get("use_self_haul") is not False,
+                           settings=settings)
     dist: dict = {}
     cc_lines = []
     for ptype, qty in sorted(cc_count.items()):

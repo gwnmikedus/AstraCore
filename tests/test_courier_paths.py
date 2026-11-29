@@ -1,0 +1,175 @@
+"""One shipping path for every courier batch: a flat-priced jump-freight contract never stands in for a cheap
+courier a few jumps away, and a batch no courier pays to ship isn't counted as income.
+
+Offline and fictional: the home is made up; the fixed pickups are Humpback's (R-ARKN, O4T-Z5), reached through
+the cached gate distances, and the jump-freight price is a synthetic Black Frog quote kept like a real one.
+"""
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from astracore import config, db
+from astracore.modules.pi import service
+from astracore.modules.pi.planner import courier_reach, selling
+from astracore.modules.pi.settings import Settings
+from astracore.modules.pi.static_data import carrier
+from astracore.modules.pi.static_data.sde_loader import PIData
+
+HOME = "Fictional deep null"
+M, BN = 1e6, 1e9
+METADATA = json.loads((Path(__file__).parent / "fixtures/sterile_conduits_metadata.json").read_text())
+PI = PIData.from_json(METADATA["pi"])
+P4, WATER = METADATA["target"], 3645          # 50 m³ and 0.38 m³ a unit
+
+
+@pytest.fixture(autouse=True)
+def humpback_and_black_frog(monkeypatch):
+    monkeypatch.setattr(config, "COURIERS", ["humpback", "blackfrog"])
+    for p in carrier.PROVIDERS:
+        db.kv_set(p.routes_key, {})
+        db.kv_set(p.quotes_key, {})
+    carrier.use_own([])
+    db.kv_set(courier_reach._key(HOME), None)
+    # Black Frog quotes a flat price per contract from the home itself, about a billion ISK from deep null-sec.
+    now = time.time()
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {"routes": {
+        f"{HOME}|{hub}": {"at": now, "route": carrier.black_frog_route(HOME, hub, price)}
+        for hub, price in ((carrier.JITA, 925 * M), (carrier.AMARR, 800 * M))}})
+    yield
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {})
+    db.kv_set(courier_reach._key(HOME), None)
+
+
+def pickup_in_reach(jumps=8):
+    db.kv_set(courier_reach._key(HOME), {"checked": ["O4T-Z5", "R-ARKN"], "jumps": {"R-ARKN": jumps, "O4T-Z5": jumps + 1}})
+
+
+def settings(**kw):
+    base = dict(max_tier=4, hub_system=HOME, use_buyback=False, use_sell_orders=False, use_local=False,
+                use_coalition=False, ship_every_days=7)
+    return Settings(**{**base, **kw})
+
+
+# --- where couriers start -----------------------------------------------------------------------------------
+def test_a_pickup_in_reach_beats_a_jump_freighter_that_picks_up_at_home():
+    s = settings()
+    assert carrier.quoted_from(HOME)
+    assert selling.courier_origin(HOME, None, s) == (HOME, 0)          # nothing else known: the jump freighter
+    pickup_in_reach(8)
+    assert selling.courier_origin(HOME, None, s) == ("R-ARKN", 8)
+    # the staging trip is part of the comparison: 8 jumps there and back at your hour, plus the courier's fee
+    assert selling.shipping_cost("R-ARKN", 8, s) < selling.shipping_cost(HOME, 0, s) == 800 * M
+    assert selling.coverage(HOME, None, s)["stage"] == {"pickup": "R-ARKN", "jumps": 8, "provider": "Humpback"}
+
+
+def test_a_cheap_courier_at_home_still_beats_a_long_staging_trip():
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {"routes": {
+        f"{HOME}|{carrier.JITA}": {"at": time.time(), "route": carrier.black_frog_route(HOME, carrier.JITA, 20 * M)}}})
+    pickup_in_reach(14)
+    assert selling.courier_origin(HOME, None, settings()) == (HOME, 0)
+
+
+def test_plans_look_for_a_pickup_even_when_a_quoting_courier_serves_the_home(monkeypatch):
+    calls = []
+
+    async def ensure(esi, dropoff, a=None):
+        calls.append(dropoff)
+        pickup_in_reach(8)
+
+    monkeypatch.setattr(courier_reach, "ensure", ensure)
+    loop = asyncio.new_event_loop()
+    try:
+        loop.run_until_complete(service.courier_reach(HOME, None))
+        loop.run_until_complete(service.courier_reach(HOME, None))   # known now: not asked again
+    finally:
+        loop.close()
+    assert calls == [HOME]
+    assert selling.courier_origin(HOME, None, settings()) == ("R-ARKN", 8)
+
+
+# --- the batch ships the way the plan valued it -------------------------------------------------------------
+BOOKS = {P4: {"jita_buy": 3_000_000.0, "amarr_buy": 3_100_000.0}}
+
+
+def test_the_batch_ships_from_the_pickup_the_values_were_priced_from():
+    pickup_in_reach(8)
+    s = settings()
+    origin, jumps = selling.courier_origin(HOME, None, s)
+    values = selling.channel_values(PI, s, BOOKS, P4, HOME, origin=origin)
+    plan = selling.sell_plan(PI, s, BOOKS, HOME, {P4: 100}, per_day=False, local=False, origin=origin,
+                             origin_jumps=jumps)
+    [batch] = plan["batches"]
+    assert batch["channel"] == max(values, key=values.get) == "amarr_buy"        # the planned hub
+    c = batch["contract"]
+    assert (c["courier"], c["from"], c["to"]) == ("Humpback", "R-ARKN", carrier.AMARR)
+    assert c["reward"] == pytest.approx(5000 * 1250 + 0.01 * 300 * M)        # per m³ + 1%, nowhere near 800M
+    assert not batch.get("hold") and plan["net_per_cycle"] == batch["net"] > 0
+    assert "R-ARKN first (8 jumps)" in c["move_first"]
+
+
+def test_a_jump_freight_contract_that_costs_more_than_the_batch_is_not_income():
+    s = settings()
+    plan = selling.sell_plan(PI, s, BOOKS, HOME, {P4: 100}, per_day=False, local=False, origin=HOME)
+    [batch] = plan["batches"]
+    # The planned hub stays (it used to swap Jita and Amarr until the loop ran out, ending at Jita).
+    assert batch["channel"] == "amarr_buy" and batch["contract"]["reward"] == 800 * M
+    assert batch["hold"] and batch["unpaid"] and batch["net"] < 0 and plan["net_per_cycle"] == 0
+    assert batch["note"].startswith("No courier pays for this batch: Black Frog charges 800.0M")
+    assert "about 0 m³" not in batch["note"]
+
+
+def test_a_batch_a_later_shipment_pays_for_says_how_much_to_wait_for():
+    pickup_in_reach(8)
+    s = settings(use_amarr=False)
+    plan = selling.sell_plan(PI, s, BOOKS, HOME, {P4: 2}, per_day=False, local=False, origin="R-ARKN",
+                             origin_jumps=8)
+    [batch] = plan["batches"]                              # 100 m³ worth 6M against a 5M minimum fee
+    assert batch["hold"] and not batch.get("unpaid")
+    assert batch["note"].startswith("Too small for Humpback's minimum fee (5.0M)")
+    need = float(batch["note"].split("about ")[1].split(" m³")[0].replace(",", ""))
+    assert 100 < need <= selling.HOLD_MAX_BATCHES * 100
+    assert carrier.shipment_fee(carrier.route("R-ARKN", carrier.JITA), need, need * 60_000) <= 0.25 * need * 60_000
+
+
+def test_cheap_bulky_goods_ship_when_a_bigger_batch_would_not_help():
+    # #435: the fee per m³ is the problem, not the minimum fee, so waiting for more never helps.
+    pickup_in_reach(8)
+    s = settings(use_amarr=False)
+    books = {WATER: {"jita_buy": 1000.0}}
+    plan = selling.sell_plan(PI, s, books, HOME, {WATER: 200_000}, per_day=False, local=False, origin="R-ARKN",
+                             origin_jumps=8)
+    [batch] = plan["batches"]
+    assert not batch.get("hold") and batch["net"] > 0 and plan["net_per_cycle"] == batch["net"]
+    assert "a bigger batch wouldn't change that" in batch["note"] and "about" not in batch["note"]
+
+
+def test_paying_m3_finds_the_smallest_shipment_that_pays():
+    hump = carrier.route("O4T-Z5", carrier.JITA)
+    # 5M minimum fee, 1,250 ISK/m³ + 1%: goods worth 10,000 ISK/m³ pay from 5M / (0.25 × 10,000) = 2,000 m³
+    assert carrier.paying_m3(hump, 10_000, 9_000, 0.25, 10_000) == pytest.approx(2000, abs=100)
+    assert carrier.paying_m3(hump, 2_000, 1_500, 0.25, 1e6) is None     # 1,270 ISK/m³ is over a quarter at any size
+    flat = carrier.black_frog_route(HOME, carrier.JITA, 925 * M)
+    assert carrier.paying_m3(flat, 28_000, 26_000, 0.25, 4 * 21_500) is None
+
+
+# --- the headline only counts what a shipment pays out ------------------------------------------------------
+def test_unpaid_products_come_off_the_plan_and_the_income_check_adds_up():
+    res = {"totals": {"isk_per_day": 41_000_000, "isk_per_week": 287_000_000},
+           "sold": [{"item": "Fictional P2", "isk_per_day": 75_000_000}, {"item": "Fictional P1", "isk_per_day": 5_000_000}],
+           "colonies": [{"tax_per_day": 9_000_000}], "warnings": [],
+           "selling": {"every_days": 7, "net_per_day": 5_000_000 + 0, "origin": HOME, "dropoff": HOME, "batches": [
+               {"channel": "jita_buy", "items": {"Fictional P2": 1}, "hold": True, "unpaid": True, "net": -300_000_000},
+               {"channel": "amarr_buy", "items": {"Fictional P1": 1}, "net": 35_000_000}]}}
+    res["totals"]["buy_isk_per_day"] = 30_000_000
+    service.unpaid_off(res)
+    assert res["totals"]["unpaid_isk_per_day"] == 75_000_000
+    assert res["totals"]["isk_per_day"] == -34_000_000 and res["totals"]["isk_per_week"] == -238_000_000
+    [note] = res["warnings"]
+    assert note["code"] == "courier_unpaid" and "Fictional P2" in note["text"] and "75.0M" in note["text"]
+    check = service.income_check(res)
+    assert check["unpaid"] == 75_000_000 and check["held"] == 0
+    assert check["paid"] == check["plan"] + check["customs"] + check["inputs"] + check["fuel"] - check["held"] + check["other"]
+    assert check["other"] == 0

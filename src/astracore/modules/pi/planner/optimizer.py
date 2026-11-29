@@ -676,10 +676,11 @@ def _assign_teamwork(pi: PIData, instances: List[dict], characters: List[dict], 
                      ) -> Tuple[Dict[int, int], List[Tuple[int, int, int, float]]]:
     """Teamwork: characters may supply each other, but only for what a chain can't do on one character.
 
-    Each factory, highest tier first, goes to the character with the most free slots, which then fills its other
-    slots with that factory's feeders, one input at a time: an input made in full on the character needs no
-    transfer, while spreading every input thinly would need one for each. Colonies outside a chain go to a
-    character whose factories still lack what they make, then to systems the character already visits. Feeder
+    Each factory, highest tier first, goes to a character with room for its whole chain, preferring one already in
+    its system (free slots only break ties, so factories without feeders never spread over everyone). That
+    character fills its other slots with the factory's feeders, one input at a time: an input made in full on the
+    character needs no transfer, while spreading every input thinly would need one for each. Colonies outside a
+    chain go to a character already in their system, then to one whose factories lack what they make. Feeder
     links are drawn only once everyone has their colonies (`_owner_links`), so a character's own output feeds
     its own factories first and two characters never swap the same goods."""
     sl = _Slots(instances, characters, planets)
@@ -697,7 +698,12 @@ def _assign_teamwork(pi: PIData, instances: List[dict], characters: List[dict], 
             opts = [c for c in sl.free if sl.can(f, c)]
             if not opts:
                 continue
-            cid = max(opts, key=lambda c: (sl.free[c], sl.sys(f) in sl.systems_of[c]))
+            # Room for the whole chain first (free slots count only up to its size), then a character already in
+            # this system, then one with fewer systems: a factory without feeders never opens a new stop.
+            size = _chain_size(instances, sl, f)
+            sid = sl.sys(f)
+            cid = max(opts, key=lambda c: (min(sl.free[c], size), sid in sl.systems_of[c],
+                                           -len(sl.systems_of[c]), sl.free[c]))
             sl.place(f, cid)
         chain.add(f)
         queue = [f]
@@ -746,7 +752,7 @@ def _assign_teamwork(pi: PIData, instances: List[dict], characters: List[dict], 
         opts = [c for c in sl.free if sl.can(i, c)]
         if not opts:
             continue
-        cid = max(opts, key=lambda c: (any(lack[(c, t)] > 1e-6 for t in out), sid in sl.systems_of[c],
+        cid = max(opts, key=lambda c: (sid in sl.systems_of[c], any(lack[(c, t)] > 1e-6 for t in out),
                                        any(lack[(c, t)] < -1e-6 for t in out), -len(sl.systems_of[c]), sl.free[c]))
         sl.place(i, cid)
         for t, q in out.items():
@@ -763,6 +769,23 @@ def _assign_teamwork(pi: PIData, instances: List[dict], characters: List[dict], 
         sl.unplace(c)   # a factory its inputs can't reach: its feeders' output is sold instead
         links = [lk for lk in links if c not in (lk[0], lk[1])]
     return sl.owner, [tuple(lk) for lk in links]
+
+
+def _chain_size(instances: List[dict], sl: "_Slots", f: int) -> int:
+    """Slots factory `f` and the unplaced feeders that would cover its inputs take (largest feeders first; an
+    input nobody in the plan makes is bought and takes none)."""
+    size = 1
+    x = instances[f]
+    for t, q in x["setup"].inputs.items():
+        need = q * x["util"]
+        outs = sorted((instances[p]["setup"].out[t] * instances[p]["util"] for p in range(len(instances))
+                       if p not in sl.owner and p != f and t in instances[p]["setup"].out), reverse=True)
+        for o in outs:
+            if need <= 1e-6:
+                break
+            size += 1
+            need -= o
+    return size
 
 
 def _owner_links(pi: PIData, instances: List[dict], owner: Dict[int, int],

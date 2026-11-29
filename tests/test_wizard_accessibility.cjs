@@ -212,7 +212,18 @@ test('Products starts with market access, and explains why no tier changes a hom
   context.SELL_COVERAGE = {local: true, courier: true, trade_hub: false};   // a courier: the cards really compare
   assert.equal(context.cannotChangeHTML(step, res), '');
   context.showQuestion(step);
-  assert.match($('q').innerHTML, /<p class="market-access" id="market-access"><span>Market access from Fictional Home: home market \(Fictional Region\) and courier to Jita \/ Amarr\.<\/span><\/p>/);
+  assert.match($('q').innerHTML, /<p class="market-access" id="market-access"><span>Market access from Fictional Home: home market \(Fictional Region\) and courier to Jita \/ Amarr\. Until you choose at Selling, these cards assume the best-paying route: courier to Jita \/ Amarr and list sell orders\. Selling then compares it with simpler routes\.<\/span><\/p>/);
+  // #391: Products and Buying are planned with that route until Selling is answered; other steps keep the saved one.
+  assert.equal(context.compareBase(step).use_sell_orders, true);
+  assert.equal(context.compareBase({id: 'buy'}).use_jita, true);
+  assert.equal(context.compareBase({id: 'share'}).use_sell_orders, undefined);
+  context.answered.add('sell');
+  Object.assign(context.st, {use_jita: true, use_amarr: true});
+  context.STEPS = [{id: 'sell', match: () => 'courier', options: [{id: 'courier', label: 'Courier to Jita / Amarr'}]}];
+  assert.equal(context.compareBase(step).use_sell_orders, undefined);   // the pilot's own Selling answer
+  context.showQuestion(step);
+  assert.match($('q').innerHTML, /and courier to Jita \/ Amarr\. These cards use your Selling answer: Courier to Jita \/ Amarr\.<\/span>/);
+  context.answered.delete('sell');
   context.showQuestion({...step, id: 'share'});                    // other steps: no summary
   assert.doesNotMatch($('q').innerHTML, /market-access/);
 });

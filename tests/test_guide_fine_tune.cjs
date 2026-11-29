@@ -1,0 +1,128 @@
+// #425: the wizard asks in the pilot's order, and the settings that used to be "More options" stops (Planets,
+// Teamwork, Batches) are fine-tune settings on the step they belong to. Fictional data only.
+const assert = require('node:assert/strict');
+const {readFileSync} = require('node:fs');
+const {test} = require('node:test');
+const vm = require('node:vm');
+const path = require('node:path');
+const guide = readFileSync(path.join(__dirname, '../src/astracore/modules/pi/templates/pi/guide.html'), 'utf8') + readFileSync(path.join(__dirname, '../src/astracore/static/js/guide.js'), 'utf8');
+
+function fixture(settings = {}) {
+  const calls = [], visits = [], nodes = new Map();
+  const $ = id => {
+    if (!nodes.has(id)) nodes.set(id, {style: {setProperty(key, value) { this[key] = value; }}});
+    return nodes.get(id);
+  };
+  const context = {FLOW: require('../src/astracore/static/js/guide-flow.js'), S: {home_system: 'Fictional Home', guide_step: 0, answered: [], effort: 50, per_planet: 2, cross_character: true,
+    ship_every_days: 21, hour_isk: -1, ...settings}, SELLER: {}, HOME_MARKET: 'Home', API: '/pi/api', PLANNABLE: 1,
+    Promise, window: {}, document: {querySelectorAll: () => []}, $, stepHelp: () => '',
+    go(index) { visits.push(index); }, setHint() {},
+    commit: async (step, target) => { await context.save(step, target); return true; },
+  };
+  context.window = context;
+  vm.createContext(context);
+  for (const file of ['fmt.js', 'plan-compare.js'])
+    vm.runInContext(readFileSync(path.join(__dirname, '../src/astracore/static/js', file), 'utf8'), context);
+  context.AC.post = async (url, body) => { calls.push({url, body: JSON.parse(JSON.stringify(body))}); return context.reply || {ok: true}; };
+  context.esc = context.AC.esc;
+  context.AC.icon = () => '';
+  vm.runInContext(guide.slice(guide.indexOf('const SELL ='), guide.indexOf('// ---- state')), context);
+  vm.runInContext(guide.slice(guide.indexOf('const st ='), guide.indexOf('const STEP_CONTEXT')), context);
+  vm.runInContext(guide.match(/^const optOf = .*$/m)[0] + guide.match(/^const answerOf = .*$/m)[0] +
+    guide.match(/^const labelOf = .*$/m)[0], context);
+  vm.runInContext(guide.slice(guide.indexOf('// ---- question route'), guide.indexOf('// ---- tracker')), context);
+  vm.runInContext(guide.slice(guide.indexOf('function drawTrack()'), guide.indexOf('// Leave the current question')), context);
+  vm.runInContext(guide.slice(guide.indexOf('async function navigate('), guide.indexOf('// ---- a question')), context);
+  vm.runInContext(guide.slice(guide.indexOf('async function save('), guide.indexOf('// ---- the result')), context);
+  const run = code => vm.runInContext(code, context);
+  const state = () => JSON.parse(run('JSON.stringify({st, saved, answered:[...answered], cur, picks})'));
+  return {context, calls, visits, run, state, $};
+}
+
+const IDS = ['goal', 'cycle', 'home', 'sell', 'area', 'tier', 'buy'];
+
+test('seven questions in the order a pilot decides, then the plan, with no hidden stops', () => {
+  const {run} = fixture();
+  assert.deepEqual(JSON.parse(run('JSON.stringify(STEPS.map(s => s.id))')), [...IDS, 'plan']);
+  assert.equal(run('QUESTIONS'), 7);
+  assert.equal(run('nextIndex(2)'), 3);    // Home → Selling: how you sell from there comes before what it values
+  assert.equal(run('nextIndex(6)'), 7);    // Buying → the plan
+  assert.equal(run('cur = 4; backIndex()'), 3);
+  assert.equal(run('cur = 0; backIndex()'), 0);
+});
+
+test('each fine-tune setting belongs to exactly one step', () => {
+  const {run} = fixture();
+  const hosts = JSON.parse(run("JSON.stringify(Object.keys(EXTRAS).map(id => [id, hostOf(id).id]))"));
+  assert.deepEqual(hosts, [['share', 'area'], ['chain', 'buy'], ['batch', 'sell']]);
+  assert.equal(run("hostOf('tier').id"), 'tier');
+  // Result warnings keep the setting's own name ("Change Teamwork") and open its step.
+  assert.match(guide, /\.\.\.Object\.values\(EXTRAS\)\]\.map\(s => \[s\.id, s\.title\]\)/);
+});
+
+test('Fine-tune shows what is set now, including a custom saved value, without saving anything', () => {
+  const {run, state} = fixture();
+  const before = state();
+  const sell = run("fineTuneHTML(STEPS.find(s => s.id === 'sell'))");
+  assert.match(sell, /<summary>Fine-tune <span class="muted">· Batches: Every 21 days<\/span><\/summary>/);
+  assert.match(sell, /<legend>How often do you want to sell a batch\?<\/legend>/);
+  assert.match(sell, /class="outline on" role="radio" aria-checked="true"\s+data-extra-option="21">Every 21 days/);
+  assert.match(sell, /aria-checked="false"\s+data-extra-option="7">Every week/);
+  const area = run("fineTuneHTML(STEPS.find(s => s.id === 'area'))");
+  assert.match(area, /Planets: Up to 2/);
+  assert.match(area, /Expert: how much an extra colony yields/);
+  assert.equal(run("fineTuneHTML(STEPS.find(s => s.id === 'tier'))"), '');
+  assert.deepEqual(state(), before);
+});
+
+test('Teamwork follows Up to P3/P4 until the pilot chooses it, and Fine-tune at Buying says so', () => {
+  const {run} = fixture({cross_character: false, max_tier: 4});
+  run('PLANNABLE = 3');
+  assert.equal(run('EXTRAS.chain.match(st)'), true);
+  assert.match(run("fineTuneHTML(STEPS.find(s => s.id === 'buy'))"), /Teamwork: Yes, they can trade[\s\S]*on right now because you chose Up to P3 or P4/);
+  run('st.cross_character_set = true');
+  assert.equal(run('EXTRAS.chain.match(st)'), false);
+  run('st.cross_character_set = false; st.max_tier = 2');
+  assert.equal(run('EXTRAS.chain.match(st)'), false);
+  const answers = JSON.parse(run('JSON.stringify(EXTRAS.chain.options.map(o => o.patch))'));
+  assert.ok(answers.every(p => p.cross_character_set === true));   // picking Teamwork is the pilot's own choice
+});
+
+test('Continue saves a changed fine-tune setting with its step, under its own id', async () => {
+  const {run, state, calls} = fixture({guide_step: 3, answered: ['goal', 'cycle', 'home']});
+  run("cur = 3; picks.sell = 'courier'; picks.batch = 14; Object.assign(st, SELL.courier, {ship_every_days: 14});");
+  await run('save(STEPS[3], 4)');
+  assert.equal(calls[0].body.ship_every_days, 14);
+  assert.equal(calls[0].body.use_jita, true);
+  assert.equal(calls[0].body.guide_step, 4);
+  assert.equal(calls[0].body.per_planet, undefined);
+  assert.equal(calls[0].body.cross_character, undefined);
+  assert.deepEqual(state().answered, ['goal', 'cycle', 'home', 'sell', 'batch']);
+  assert.equal(state().saved.ship_every_days, 14);
+});
+
+test('leaving an unanswered step without Continue drops its fine-tune change too', async () => {
+  const {run, state, visits} = fixture({guide_step: 4, answered: ['goal', 'cycle', 'home', 'sell']});
+  run('cur = 4; picks.share = 3; st.per_planet = 3;');
+  await run('navigate(3)');
+  assert.equal(state().st.per_planet, 2);
+  assert.equal(state().picks.share, undefined);
+  assert.deepEqual(visits, [3]);
+});
+
+test('a failed save keeps the saved settings and does not mark the step answered', async () => {
+  const {context, run, state} = fixture({answered: ['goal', 'cycle', 'home']});
+  context.reply = {error: 'Not saved'};
+  run("picks.batch = 7; st.ship_every_days = 7;");
+  const before = state();
+  await run('save(STEPS[3], 4)');
+  assert.deepEqual(state(), before);
+});
+
+test('the tracker opens the result once every question is answered, and counts seven questions', () => {
+  const {run, $} = fixture({guide_step: 6, answered: IDS});
+  run('cur = 6; drawTrack()');
+  assert.ok(Math.abs(parseFloat($('track').style['--progress-scale']) - 6 / 7) < 0.001);
+  assert.equal($('step-name').textContent, 'Step 7 of 7 · Buying');
+  assert.doesNotMatch($('track').innerHTML, /data-i="7"[^>]*locked|locked[^"]*" data-i="7"/);
+});

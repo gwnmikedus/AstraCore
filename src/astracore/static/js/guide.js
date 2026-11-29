@@ -17,7 +17,9 @@ const API = PLAN_DATA.api, SETTINGS_URL = PLAN_DATA.settings_url;
 let EXPORT = PLAN_DATA.export, EXPORT_Q = '?current=1';
 
 // ---- the questions --------------------------------------------------------------------------
-// Lifestyle constraints first (goal, logins, area), then how to produce, then how to sell.
+// In the order a pilot decides (#425): their routine (goal, logins), where they live and how they sell from there,
+// then where the colonies go and what they make. Each step values its answers with the steps before it, so Selling
+// comes before the steps whose cards depend on a selling route.
 // Options are listed from least to most effort; the suggestion is the cheapest answer that earns
 // close enough to the best, where "close enough" comes from what an hour of your time is worth.
 let SELL_COVERAGE = PLAN_DATA.selling_coverage || {};
@@ -50,7 +52,20 @@ const STEPS = [
    custom: st => ({id: +st.cycle_days, icon: 'map-pin', label: `Every ${st.cycle_days} days`, patch: {cycle_days: +st.cycle_days}, blurb: 'Your current setting.'})},
   {id: 'home', title: 'Home', q: 'Where are you based?', options: [], match: st => st.home_system || null,
    custom: st => ({label: st.home_system || 'Choose a home system'})},
-  {id: 'area', title: 'Travel range', q: 'How far from home will you travel for colonies?', isArea: true,
+  {id: 'sell', title: 'Selling', extras: ['batch'], q: 'How do you want to turn products into ISK?',
+   intro: '',
+   options: [
+     {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
+     {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
+     {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
+     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your time includes a trip estimate; fuel and loss risk are not priced.'},
+     {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
+   match: st => {
+     const k = Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null;
+     const own = k === 'self' ? 'self_own' : k === 'courier' || k === 'orders' ? 'courier_own' : null;
+     return own && sellBuyPatch() && !st.buy_inputs ? own : k;
+   }},
+  {id: 'area', title: 'Travel range', extras: ['share'], q: 'How far from home will you travel for colonies?', isArea: true,
    intro: 'More systems mean more planets to choose from (better types, richer deposits), but every system is a stop on your pickup round.',
    options: [
      {id: 'compact', icon: 'map-pin', label: 'One system', patch: {max_systems: 1, max_jumps: 0}, blurb: 'All colonies in your home system.'},
@@ -68,7 +83,7 @@ const STEPS = [
      {id: 3, icon: 'factory', label: 'Up to P3', patch: {max_tier: 3}, blurb: 'Longer chains: more inputs to move between planets.'},
      {id: 4, icon: 'rocket', label: 'Up to P4', patch: {max_tier: 4}, blurb: 'Allows any factory. The planner only uses one if the ISK justifies it.'}],
    match: st => +st.max_tier},
-  {id: 'buy', title: 'Buying', q: 'May your factories run on inputs you buy?', metric: 'buy',
+  {id: 'buy', title: 'Buying', extras: ['chain'], q: 'May your factories run on inputs you buy?', metric: 'buy',
    intro: 'Most pilots who make P3 or P4 don’t mine every input: they buy P1, P2 or P3 in Jita, Amarr or at home (' + esc(HOME_MARKET) + ') and run a few factory planets on it. ' +
           'The planner counts the price, the courier to your drop-off and customs, never buys more than 10% of what a market trades a day, and keeps the ISK tied up in inputs within your budget. ' +
           'Bought inputs are paid back when you sell, so they cost ISK up front, not per day.',
@@ -79,6 +94,11 @@ const STEPS = [
      {id: 'free', icon: 'coins', label: 'Buy whatever pays', patch: {buy_inputs: true, input_budget_isk: 0}, blurb: 'No budget limit: the market’s volume is the only cap.'}],
    match: st => !st.buy_inputs ? 'own' : +st.input_budget_isk === 1e9 ? 'b1' : +st.input_budget_isk === 5e9 ? 'b5' : +st.input_budget_isk === 0 ? 'free' : 'custom',
    custom: st => ({id: 'custom', icon: 'wallet', label: `Buy, up to ${isk(+st.input_budget_isk)} ISK tied up`, patch: {buy_inputs: true, input_budget_isk: +st.input_budget_isk}, blurb: 'Your current setting.'})},
+  {id: 'plan', title: 'Your plan'},
+];
+// Fine-tune settings (#425): each belongs to one step and is set on that step's screen, under Fine-tune, so it never
+// needs a step of its own. Same shape as a step's question (labelOf, answerOf and stepHelp work on them).
+const EXTRAS = Object.fromEntries([
   {id: 'share', title: 'Planets', q: 'May several of your characters use the same planet?',
    intro: 'A character can only have one colony per planet. Putting 2–3 of your characters on one good planet means fewer systems to visit, but colonies on the same resource share its deposits (each extra one counts at a lower yield).',
    options: [
@@ -92,20 +112,7 @@ const STEPS = [
      {id: false, icon: 'user', label: 'No, each character on its own', patch: {cross_character: false, cross_character_set: true}, blurb: 'No contracts between your characters. A P3/P4 chain must then fit one character, or run on bought inputs.'},
      {id: true, icon: 'handshake', label: 'Yes, they can trade', patch: {cross_character: true, cross_character_set: true}, blurb: 'More factories fit, but there are contracts to create on every haul.'}],
    match: st => !!st.cross_character || autoTeamwork(st)},
-  {id: 'sell', title: 'Selling', q: 'How do you want to turn products into ISK?',
-   intro: '',
-   options: [
-     {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
-     {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
-     {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
-     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your time includes a trip estimate; fuel and loss risk are not priced.'},
-     {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
-   match: st => {
-     const k = Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null;
-     const own = k === 'self' ? 'self_own' : k === 'courier' || k === 'orders' ? 'courier_own' : null;
-     return own && sellBuyPatch() && !st.buy_inputs ? own : k;
-   }},
-  {id: 'batch', title: 'Batches', q: 'How often do you want to sell a batch?', metric: 'sell',
+  {id: 'batch', title: 'Batches', q: 'How often do you want to sell a batch?',
    intro: 'Couriers charge a minimum fee per contract. Bigger, less frequent batches spread that fee; smaller ones turn into ISK sooner.',
    options: [
      {id: 7, icon: 'package', label: 'Every week', patch: {ship_every_days: 7}, blurb: 'ISK comes in quickly; more frequent trips with smaller batches.'},
@@ -113,13 +120,14 @@ const STEPS = [
      {id: 28, icon: 'boxes', label: 'Every 4 weeks', patch: {ship_every_days: 28}, blurb: 'One big haul a month: fewer trips with more cargo.'}],
    match: st => +st.ship_every_days,
    custom: st => ({id: +st.ship_every_days, icon: 'map-pin', label: `Every ${st.ship_every_days} days`, patch: {ship_every_days: +st.ship_every_days}, blurb: 'Your current setting.'})},
-  {id: 'plan', title: 'Your plan'},
-];
-const OPTIONAL_IDS = new Set(['share', 'chain', 'batch']);
-const MAIN = STEPS.map((step, i) => OPTIONAL_IDS.has(step.id) ? -1 : i).filter(i => i >= 0);
+].map(x => [x.id, x]));
+const MAIN = STEPS.map((step, i) => i);
 const RESULT = STEPS.length - 1;
 const QUESTIONS = MAIN.length - 1;
-STEPS.find(s => s.id === 'share').intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
+const extrasOf = step => (step.extras || []).map(id => EXTRAS[id]);
+// A result note or warning that names a fine-tune setting links to the step that holds it.
+const hostOf = id => EXTRAS[id] ? STEPS.find(s => (s.extras || []).includes(id)) : STEPS.find(s => s.id === id);
+EXTRAS.share.intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
 const routineOnly = step => step.isGoal || (step.id === 'cycle' && (!st.home_system || !st.selected_constellations?.length));
 STEPS.find(s => s.id === 'sell').intro = 'The plan uses only your chosen selling route, after transport fees and your taxes. Local prices remain conditional until you verify an actual buyer. Corp buyback uses the site’s configured terms; it does not discover private corp arrangements' +
   (SELLER.name ? ` (${esc(SELLER.name)} sells: ${AC.pct(SELLER.sales_tax_pct, 2)} sales tax, ${AC.pct(SELLER.broker_fee_pct, 2)} broker fee).` : '.');
@@ -152,10 +160,7 @@ const STEP_CONTEXT = {
   area: 'Every distance is measured from your home. The planner keeps that home as your drop-off.',
   tier: 'More processing saves cargo space, but factories need supplies.',
   buy: 'Buying inputs lets a few factory planets make P3 or P4. It ties up ISK until you sell.',
-  share: 'Decide how tightly to group your characters on useful planets.',
-  chain: 'Choose whether moving inputs between alts is worth the extra logistics.',
-  sell: 'Compare enabled selling channels after fees and your character’s taxes.',
-  batch: 'Balance quicker payouts against courier minimum fees.',
+  sell: 'Choose how products reach a buyer from your home. The next steps value their answers with this route.',
 };
 
 // A "?" under a question's explanation, for the outcomes that surprise pilots (glossary.answers()).
@@ -274,29 +279,61 @@ const iskText = d => d.isk ? `${d.isk > 0 ? '+' : '−'}${isk(Math.abs(d.isk))}/
 const sentence = d => iskText(d) + (d.parts.length ? ` for ${d.parts.join(', ')}` : '');
 
 // ---- question route -------------------------------------------------------------------------
-// Saved answers identify the questions; older setups confirm Home before resuming the route.
-const optionalConfirmed = () => [...OPTIONAL_IDS].every(id => answered.has(id));
+// One step after another; a step's fine-tune settings are part of it, never a stop of their own (#425).
 const firstMainQuestion = () => MAIN.find(i => STEPS[i].options && !answered.has(STEPS[i].id)) ?? RESULT;
-let optionalReturn = firstMainQuestion();
-const nextIndex = (index = cur) => OPTIONAL_IDS.has(STEPS[index].id)
-  ? (optionalReturn === RESULT && !optionalConfirmed() ? STEPS.findIndex(s => s.id === 'sell') : optionalReturn)
-  : MAIN[Math.min(MAIN.indexOf(index) + 1, MAIN.length - 1)];
-const backIndex = () => OPTIONAL_IDS.has(STEPS[cur].id) ? optionalReturn : MAIN[Math.max(0, MAIN.indexOf(cur) - 1)];
-const questionPosition = () => MAIN.indexOf(cur) + 1;
+const nextIndex = (index = cur) => Math.min(index + 1, RESULT);
+const backIndex = () => Math.max(0, cur - 1);
+const questionPosition = () => cur + 1;
 
-function additionalChoicesHTML() {
-  const optional = STEPS.filter(step => OPTIONAL_IDS.has(step.id));
-  return `<div class="additional-choices">
-    <p class="muted">Additional choices: ${optional.map(step => `<b>${step.title}:</b> ${esc(labelOf(step))}${step.id === 'chain' && autoTeamwork(st) ? ' (on for P3/P4)' : ''}`).join(' · ')}</p>
-    <details class="question-explainer"><summary>More options</summary>
-      <p>Keep these choices, or compare and change one. Your saved settings stay in place.</p>
-      <div class="toolbar">${optional.map(step => `<button type="button" class="outline" data-optional-i="${STEPS.indexOf(step)}">Change ${step.title}</button>`).join('')}</div>
-    </details>
-    ${STEPS[cur].id === 'sell' ? '<p class="muted">Confirming and building your plan also confirms the additional choices shown above.</p>' : ''}
-  </div>`;
+// ---- fine-tune: the settings that belong to a step (#425) --------------------------------------
+// Collapsed under the step's answers: the summary says what is set now, and changing one plans the cards again,
+// so the comparison always shows it. Continue saves it with the step's answer.
+const fineTuneOpen = new Set();   // step ids whose Fine-tune stays open (opened, or reached from a result link)
+const extraIntro = x => x.id === 'batch' && st.use_self_haul
+  ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each freighter load is an extra trip. Your time includes about an hour per trip; fuel and loss risk are not priced.'
+  : x.intro;
+function extraOptions(x) {
+  const options = [...x.options], m = x.match(st);
+  if (x.custom && m != null && !options.some(o => o.id === m)) options.push({...x.custom(st), isCustom: true});
+  return options;
 }
-function wireAdditionalChoices() {
-  document.querySelectorAll('[data-optional-i]').forEach(button => button.onclick = () => navigate(+button.dataset.optionalI));
+function fineTuneHTML(step) {
+  const extras = extrasOf(step);
+  if (!extras.length) return '';
+  return `<details class="question-explainer fine-tune" id="fine-tune" ${fineTuneOpen.has(step.id) ? 'open' : ''}>
+    <summary>Fine-tune <span class="muted">· ${extras.map(x => `${esc(x.title)}: ${esc(labelOf(x))}`).join(' · ')}</span></summary>
+    ${extras.map(x => {
+      const now = x.match(st), options = extraOptions(x), current = options.find(o => o.id === now);
+      return `<fieldset class="fine-tune-part" data-extra="${esc(x.id)}">
+        <legend>${esc(x.q)}</legend>
+        <p>${extraIntro(x)}</p>
+        ${x.id === 'chain' && autoTeamwork(st) ? '<p>This is on right now because you chose Up to P3 or P4: those chains rarely fit one character’s slots. Pick an answer to decide yourself.</p>' : ''}
+        <div class="fine-tune-options" role="radiogroup" aria-label="${esc(x.q)}">${options.map(o =>
+          `<button type="button" class="outline${o.id === now ? ' on' : ''}" role="radio" aria-checked="${o.id === now}"
+            data-extra-option="${esc(JSON.stringify(o.id))}">${esc(o.label)}</button>`).join('')}</div>
+        ${current && current.blurb ? `<p class="muted fine-tune-blurb">${esc(current.blurb)}</p>` : ''}
+        ${stepHelp(x)}
+      </fieldset>`;
+    }).join('')}
+  </details>`;
+}
+function wireFineTune(step) {
+  const box = $('fine-tune');
+  if (!box || !box.addEventListener) return;
+  box.addEventListener('toggle', () => { if (box.open) fineTuneOpen.add(step.id); else fineTuneOpen.delete(step.id); });
+  box.querySelectorAll('[data-extra-option]').forEach(button => button.onclick = () => {
+    if (saving) return;
+    const x = EXTRAS[button.closest('[data-extra]').dataset.extra], id = JSON.parse(button.dataset.extraOption);
+    const o = extraOptions(x).find(option => option.id === id);
+    if (!o || x.match(st) === id && picks[x.id] !== undefined) return;
+    picks[x.id] = id;
+    Object.assign(st, o.patch);
+    fineTuneOpen.add(step.id);
+    box.outerHTML = fineTuneHTML(step);
+    wireFineTune(step);
+    $('fine-tune')?.querySelector(`[data-extra="${x.id}"] .on`)?.focus();
+    load(step);   // the cards are planned with every setting on screen
+  });
 }
 
 // ---- tracker --------------------------------------------------------------------------------
@@ -310,10 +347,9 @@ function drawTrack() {
     const isDone = i !== cur && answered.has(s.id);
     const ans = s.options && answered.has(s.id) && i !== cur ? labelOf(s) : '';
     const dot = result ? AC.icon('layers') : (isDone ? AC.icon('check') : position + 1);
-    const locked = i !== cur && (position > reachPosition || (result && !optionalConfirmed()) || saving);
+    const locked = i !== cur && (position > reachPosition || saving);
     // A step that can't be opened yet says why (Finish the Area step first): on the button and when tried.
-    const reason = locked ? (FLOW.trackLockReason(lockSteps, position, {saving, optionalConfirmed: optionalConfirmed(),
-      current: MAIN.indexOf(cur)}) || 'Answer the current question first') : '';
+    const reason = locked ? (FLOW.trackLockReason(lockSteps, position, {saving}) || 'Answer the current question first') : '';
     const hint = i === cur ? '' : locked ? ` (locked: ${reason})` : i > cur ? ' (jump ahead)' : ' (change)';
     return `<li class="${isDone ? 'done' : i === cur ? 'cur' : ''} ${result ? 'result' : ''} ${locked ? 'locked' : ''}" data-i="${i}">
       <button type="button" ${locked ? 'aria-disabled="true"' : ''} ${i === cur ? 'aria-current="step"' : ''} data-reason="${esc(reason)}"
@@ -322,13 +358,12 @@ function drawTrack() {
       </button></li>`;
   }).join('');
 
-  const position = Math.max(0, MAIN.indexOf(OPTIONAL_IDS.has(STEPS[cur].id) ? optionalReturn : cur));
+  const position = Math.max(0, MAIN.indexOf(cur));
   $('track').style.setProperty('--progress-scale', String(FLOW.progressScale(position, QUESTIONS)));
   $('progress-label').textContent = cur === RESULT ? 'Your flight plan'
     : `Setup ${Math.round(done / QUESTIONS * 100)}% complete · ${QUESTIONS - done} main question${QUESTIONS - done === 1 ? '' : 's'} remaining`;
   // The one place the step number is shown (the question card no longer repeats it).
-  $('step-name').textContent = OPTIONAL_IDS.has(STEPS[cur].id) ? `More options · ${STEPS[cur].title}`
-    : cur === RESULT ? STEPS[cur].title : `Step ${questionPosition()} of ${QUESTIONS} · ${STEPS[cur].title}`;
+  $('step-name').textContent = cur === RESULT ? STEPS[cur].title : `Step ${questionPosition()} of ${QUESTIONS} · ${STEPS[cur].title}`;
 
   $('track-reason').textContent = '';
   document.querySelectorAll('.track li button').forEach(button => {
@@ -346,23 +381,24 @@ function drawTrack() {
 // Later answers are never cleared: a step whose saved answer no longer works says so when opened.
 async function navigate(target) {
   if (saving || target === cur) return;
-  if (OPTIONAL_IDS.has(STEPS[target].id) && !OPTIONAL_IDS.has(STEPS[cur].id)) optionalReturn = cur;
   const step = STEPS[cur];
   if (step.id === 'home') { go(target); return; }
   if (!step.options) { go(target); return; }
   const pick = picks[step.id], o = answerOf(step, pick), res = results[step.id] || {};
   const valid = !!o && (step.isGoal || !!(res[pick] && !res[pick].error));
-  const changed = !!o && Object.entries(o.patch).some(([k, v]) => JSON.stringify(saved[k]) !== JSON.stringify(v));
-  const action = AC.tourLeave({forward: target > cur && !OPTIONAL_IDS.has(step.id) && !OPTIONAL_IDS.has(STEPS[target].id), valid, wasAnswered: answered.has(step.id), changed});
+  const patches = [o, ...extrasOf(step).map(x => picks[x.id] !== undefined && answerOf(x, picks[x.id]))].filter(Boolean);
+  const changed = patches.some(p => Object.entries(p.patch).some(([k, v]) => JSON.stringify(saved[k]) !== JSON.stringify(v)));
+  const action = AC.tourLeave({forward: target > cur, valid, wasAnswered: answered.has(step.id), changed});
   if (action === 'revert') revert(step);
   if (action === 'save' && !(await commit(step, target))) return;
-  const needsConfirmation = target === RESULT && !optionalConfirmed();
-  go(needsConfirmation ? STEPS.findIndex(s => s.id === 'sell') : target);
-  if (needsConfirmation) setHint('Confirm the additional choices shown here before building your plan.');
+  go(target);
 }
+// Leaving without Continue: the step's answer and its fine-tune settings fall back to what is saved.
 function revert(step) {
-  for (const o of step.options) for (const k of Object.keys(o.patch)) st[k] = saved[k];
-  delete picks[step.id];
+  for (const q of [step, ...extrasOf(step)]) {
+    for (const o of q.options) for (const k of Object.keys(o.patch)) st[k] = saved[k];
+    delete picks[q.id];
+  }
 }
 
 // ---- a question -----------------------------------------------------------------------------
@@ -452,7 +488,7 @@ function ownTripNoteHTML(step) {
     ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. Journey time, fuel and loss risk are not priced.</p></div></div>'
     : '<p class="muted own-trip-note" id="own-trip-note">No courier serves this drop-off, so these estimates assume you haul to Jita or Amarr yourself. You choose how to sell at the Selling step.</p>';
 }
-// Products and Buying are scored before Selling (#377): their start says which markets value the cards,
+// Products and Buying start by saying which markets value their cards (#377), with the Selling answer (#425),
 // and when no courier or trade hub is reachable, why higher tiers or bigger budgets can't change the plan.
 const MARKET_STEPS = new Set(['tier', 'buy']);
 function marketAccess() {
@@ -511,7 +547,7 @@ function stageText(stage) {
 // with bought inputs. Every other selling answer keeps the Buying answer, so picking one after "own
 // production only" restores it. null = Buying is own production already: one own-trip answer.
 function sellBuyPatch() {
-  return saved.buy_inputs ? {buy_inputs: true, input_budget_isk: +saved.input_budget_isk || 0} : null;
+  return saved.buy_inputs && answered.has('buy') ? {buy_inputs: true, input_budget_isk: +saved.input_budget_isk || 0} : null;
 }
 function splitSelfHaul(options) {
   const buy = sellBuyPatch();
@@ -560,6 +596,23 @@ function queueText(q) {
   return `AstraCore is busy: ${q.ahead} pilot${q.ahead === 1 ? '' : 's'} ahead of you, about ${wait}. Answers appear as they are ready.`;
 }
 
+// Save a checked home (GET /home's answer) with a travel range and the answered steps: used by the Home step and
+// by "Use this" in the result's where-to-run comparison. Every comparison was planned from the old home: drop them.
+async function saveHome(data, range, nextAnswered, guideStep) {
+  const patch = {home_system: data.home_system, hub_system: data.home_system, auto_area: false,
+    selected_constellations: data.selected_constellations, ...range,
+    answered: [...nextAnswered], guide_step: guideStep};
+  const result = await AC.post(API + '/save', patch);
+  if (result.error || !result.ok) throw new Error(result.error || 'Could not save your home. Try again.');
+  Object.assign(st, patch); Object.assign(saved, patch);
+  answered.clear(); nextAnswered.forEach(id => answered.add(id));
+  SELL_COVERAGE = data.selling_coverage;
+  if ($('home-context')) $('home-context').textContent = '· home ' + data.home_system;
+  Object.keys(results).forEach(id => delete results[id]);
+  Object.keys(complete).forEach(id => delete complete[id]);
+  Object.keys(picks).forEach(id => delete picks[id]);
+}
+
 function showHome(step) {
   $('q').dataset.step = 'home';
   $('q').innerHTML = `<h2 id="question-title" tabindex="-1">Where are you based?</h2>
@@ -572,17 +625,14 @@ function showHome(step) {
         <ul id="home-system-list" class="system-list" aria-label="Matching systems" hidden></ul>
       </div>
       <p id="home-system-status" class="sr-only" aria-live="polite"></p>
-      <p class="muted" id="home-system-help">Type two or more letters: your area and courier pickups are listed first. You will choose how far to travel from here next.</p>
+      <p class="muted" id="home-system-help">Type two or more letters: your area and courier pickups are listed first. Next you choose how to sell from here, then how far to travel for colonies.</p>
       <p id="home-error" class="bad" role="status"></p>
       <section id="home-reach" class="home-reach" aria-live="polite" hidden></section>
       <div class="nav"><button type="button" class="outline" id="back">Back</button><button type="submit" id="home-next">Continue</button></div>
     </form>`;
   $('back').onclick = () => { if (!saving) go(backIndex()); };
   let reachFor = null;
-  pendingBase = null;
   const reach = name => {
-    // Typing or choosing another system drops a "Where should I run PI?" pick for a different one.
-    if (pendingBase && pendingBase.home_system.toLowerCase() !== name.toLowerCase()) pendingBase = null;
     if (name !== reachFor) { reachFor = name; loadHomeReach(name); }
   };
   $('home-system').onchange = () => reach($('home-system').value.trim());
@@ -611,32 +661,10 @@ function showHome(step) {
       if (visit !== seq) return;
       if (!response.ok || data.error) throw new Error(data.error || 'Could not check your home system. Try again.');
       const changed = data.home_system !== saved.home_system;
-      // A "Where should I run PI?" pick brings its travel range; Travel range then asks to confirm it.
-      const picked = pendingBase && pendingBase.home_system.toLowerCase() === data.home_system.toLowerCase();
-      const range = picked ? {max_jumps: pendingBase.max_jumps, max_systems: pendingBase.max_systems}
-        : {max_jumps: Math.min(6, +st.max_jumps)};
-      const rangeChanged = picked && (range.max_jumps !== +saved.max_jumps || range.max_systems !== +saved.max_systems);
       const nextAnswered = new Set(answered);
       nextAnswered.add('home');
       if (changed) { nextAnswered.delete('area'); nextAnswered.delete('sell'); }
-      if (rangeChanged) nextAnswered.delete('area');
-      const patch = {home_system: data.home_system, hub_system: data.home_system, auto_area: false,
-        selected_constellations: data.selected_constellations, ...range,
-        answered: [...nextAnswered], guide_step: nextIndex()};
-      const result = await AC.post(API + '/save', patch);
-      if (result.error || !result.ok) throw new Error(result.error || 'Could not save your home. Try again.');
-      Object.assign(st, patch); Object.assign(saved, patch);
-      answered.clear(); nextAnswered.forEach(id => answered.add(id));
-      SELL_COVERAGE = data.selling_coverage;
-      if ($('home-context')) $('home-context').textContent = '· home ' + data.home_system;
-      Object.keys(results).forEach(id => delete results[id]);
-      Object.keys(complete).forEach(id => delete complete[id]);
-      Object.keys(picks).forEach(id => delete picks[id]);
-      if (picked) {   // Travel range opens with the picked option's range selected; its Continue confirms it
-        const area = STEPS.find(s => s.id === 'area'), range = area.match(st);
-        if (optOf(area, range)) picks.area = range;
-        pendingBase = null;
-      }
+      await saveHome(data, {max_jumps: Math.min(6, +st.max_jumps)}, nextAnswered, nextIndex());
       saving = false;
       saveStatus('Saved', {fade: true});
       go(nextIndex());
@@ -659,10 +687,10 @@ function ownControl(card, target) {
   return !!control && control !== card && (!card.contains || card.contains(control));
 }
 
-// ---- Home: markets from here and "Where should I run PI?" (#378, #393) ---------------------------
-// The panel only informs: "Use this" fills the home field and the travel range, and Continue still saves
-// the pilot's choice. Each option is a real plan with the answers so far (planner/bases.py decision).
-let homeReachSeq = 0, basesRequest = null, pendingBase = null;
+// ---- Home: markets from here (#378); the result: "Could another base earn more?" (#393, #425) -------
+// Home only says what a home reaches. The where-to-run comparison waits for the result: each option is a real plan
+// with every answer (planner/bases.py decision), so it never shows figures that later answers would change.
+let homeReachSeq = 0, basesRequest = null;
 const jumpsText = n => `${n} jump${n === 1 ? '' : 's'}`;
 const hoursText = m => m == null ? '–' : `${(m / 60).toFixed(m < 600 ? 1 : 0)} h`;
 const WHERE_TITLE = {stay: o => `Stay at ${o.system}`, best_area: () => 'Best area in your space',
@@ -684,16 +712,23 @@ function homeReachHTML(data) {
   const hubText = r.trade_hub.at_hub ? `You are at ${esc(r.trade_hub.name)}.`
     : r.trade_hub.by_courier ? `Jita / Amarr buy orders, by courier from ${esc(c.system)}.`
     : 'Jita / Amarr only if you haul yourself.';
-  const others = (data.options || []).length - 1;
   return `<h3>From ${esc(data.home_system)}</h3>
     <dl class="home-reach-list">
       <div><dt>Home market</dt><dd>${marketText}</dd></div>
       <div><dt>Courier pickup</dt><dd>${courierText}</dd></div>
       <div><dt>Trade hub</dt><dd>${hubText}</dd></div>
     </dl>
-    ${others ? `<h3 class="where-title">Where should I run PI?</h3>
-    <p class="muted">Staying has trade-offs, and so has moving. Plan your answers so far for ${others + 1} options side by side: staying at ${esc(data.home_system)}, ${whereList(data)}. Nothing changes unless you pick one and press Continue.</p>
-    <button type="button" class="outline" id="compare-bases">Compare where to run PI</button>` : ''}
+    <p class="muted">You choose how to sell from here at the next step.</p>`;
+}
+
+// The result's where-to-run section: what it compares, and the button that plans it.
+function whereRunHTML(data) {
+  const others = (data.options || []).length - 1;
+  if (!others) return (data.notes || []).includes('home_scores_best')
+    ? `<p class="muted">${esc(data.home_system)} already scores best in your space within ${jumpsText(WIDER_JUMPS)}: no other base to compare.</p>` : '';
+  return `<h3 class="where-title">Could another base earn more?</h3>
+    <p class="muted">Staying has trade-offs, and so has moving. Plan every answer above for ${others + 1} options side by side: staying at ${esc(data.home_system)}, ${whereList(data)}. Nothing changes unless you pick one.</p>
+    <button type="button" class="outline" id="compare-bases">Compare where to run PI</button>
     <div id="bases-result"></div>`;
 }
 
@@ -734,7 +769,7 @@ function whereAdviceHTML(data, cards) {
     text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
   }
   return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
-    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK/day than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option and press Continue.</p></div>`;
+    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK/day than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
 }
 
 function basesTableHTML(data, cards, done) {
@@ -745,7 +780,7 @@ function basesTableHTML(data, cards, done) {
   const values = data.options.map(o => cards[o.id]).filter(c => c && !c.error).map(c => c.totals.isk_per_day);
   const best = values.length && done ? Math.max(...values) : null;
   const items = data.options.map(o => {
-    const card = cards[o.id], picked = pendingBase && pendingBase.id === o.id;
+    const card = cards[o.id];
     // Against staying (#413): more ISK or less time is favourable (blue), clearly more time is a caution (amber), the rest neutral.
     const tone = (v, f) => f === signedIsk ? (v > 0 ? 'ok' : '') : v >= 5 ? 'warn' : v <= -5 ? 'ok' : '';
     const vsStay = (v, f) => stay && o.id !== 'stay' ? ` <small${tone(v, f) ? ` class="${tone(v, f)}"` : ''}>${f(v)}</small>` : '';
@@ -763,7 +798,7 @@ function basesTableHTML(data, cards, done) {
         <div><dt>How sure</dt><dd>${esc(f.uncertainty?.label || '–')}</dd></div>
       </dl>`;
     }
-    return `<article class="where-option${o.id === 'stay' ? ' current' : ''}${picked ? ' picked' : ''}" data-option="${esc(o.id)}">
+    return `<article class="where-option${o.id === 'stay' ? ' current' : ''}" data-option="${esc(o.id)}">
       <h4>${esc(WHERE_TITLE[o.id](o))}</h4>
       <p class="where-sub">${esc(o.system)} · ${rangeText(o)}</p>
       ${figures}
@@ -772,8 +807,8 @@ function basesTableHTML(data, cards, done) {
         <div><dt>Markets</dt><dd>${sameAsStay(o, marketsText)}</dd></div>
         <div><dt>Customs offices</dt><dd>${sameAsStay(o, x => esc(x.access.text))}</dd></div>
       </dl>
-      ${picked ? '<p class="where-picked" role="status">Picked. Press Continue to save it.</p>'
-        : `<button type="button" class="outline" data-use-option="${esc(o.id)}">${o.id === 'stay' ? 'Keep this' : 'Use this'}</button>`}
+      ${o.id === 'stay' ? '<p class="where-picked where-current">Your plan now</p>'
+        : `<button type="button" class="outline" data-use-option="${esc(o.id)}" ${done ? '' : 'disabled'}>${o.moves ? `Move to ${esc(o.system)}` : 'Use this range'}</button>`}
     </article>`;
   }).join('');
   const notes = [];
@@ -804,28 +839,62 @@ async function loadHomeReach(name) {
   }
   if (my !== homeReachSeq) return;
   panel.innerHTML = homeReachHTML(data);
+}
+
+// The result: load the options for the saved home, then plan them on request.
+async function loadWhereRun() {
+  const panel = $('where-run');
+  if (!panel || !st.home_system) return;
+  const my = ++homeReachSeq;
+  let data;
+  try {
+    const response = await fetch(API + '/home/bases?' + new URLSearchParams({name: st.home_system}), {credentials: 'same-origin'});
+    data = await response.json();
+    if (!response.ok || data.error) return;
+  } catch (error) { return; }
+  if (my !== homeReachSeq || !panel.isConnected) return;
+  const html = whereRunHTML(data);
+  if (!html) return;
+  panel.innerHTML = html;
+  panel.hidden = false;
   if ($('compare-bases')) $('compare-bases').onclick = () => compareBases(data, my);
 }
 
-// Picking fills the home field and remembers the option's travel range for Continue (showHome's submit).
-function pickBase(option) {
-  pendingBase = {id: option.id, home_system: option.system, max_jumps: option.max_jumps, max_systems: option.max_systems};
-  $('home-system').value = option.system;
+// "Move to …" / "Use this range" on the result: saved straight away. A move changes which markets the home reaches,
+// so Selling asks again; a wider range from the same home only plans the result again.
+async function useBase(option) {
+  if (saving) return;
+  saving = true;
+  saveStatus('Saving…');
+  const out = $('bases-result');
+  try {
+    const response = await fetch(API + '/home?' + new URLSearchParams({name: option.system}), {credentials: 'same-origin'});
+    const data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || 'Could not check that system. Try again.');
+    const moved = data.home_system !== saved.home_system;
+    const nextAnswered = new Set(answered);
+    if (moved) nextAnswered.delete('sell');
+    const sell = STEPS.findIndex(s => s.id === 'sell');
+    await saveHome(data, {max_jumps: option.max_jumps, max_systems: option.max_systems}, nextAnswered, moved ? sell : RESULT);
+    saving = false;
+    saveStatus('Saved', {fade: true});
+    if (moved) { go(sell); setHint(`Home is now ${data.home_system}. Check how to sell from there, then continue to your plan.`); }
+    else go(RESULT);
+  } catch (error) {
+    saving = false;
+    saveStatus('Not saved');
+    out?.insertAdjacentHTML('beforeend', `<p class="bad" role="status">${esc(error.message || 'Could not save. Try again.')}</p>`);
+  }
 }
 
 async function compareBases(data, my) {
   basesRequest?.abort();
   basesRequest = new AbortController();
   const cards = {}, out = $('bases-result'), button = $('compare-bases');
-  let finished = false;
   const draw = done => {
     if (my !== homeReachSeq || !out.isConnected) return;
     out.innerHTML = basesTableHTML(data, cards, done);
-    out.querySelectorAll('[data-use-option]').forEach(b => b.onclick = () => {
-      pickBase(data.options.find(o => o.id === b.dataset.useOption));
-      draw(finished);
-      $('home-next').focus();
-    });
+    out.querySelectorAll('[data-use-option]').forEach(b => b.onclick = () => useBase(data.options.find(o => o.id === b.dataset.useOption)));
   };
   button.disabled = true;
   draw(false);
@@ -834,7 +903,6 @@ async function compareBases(data, my) {
     {signal: basesRequest.signal,
      onEvent: event => { if (event.card) { cards[event.card.id] = event.card; draw(false); } }});
   if (my !== homeReachSeq || end.superseded) return;
-  finished = true;
   draw(true);
   button.disabled = false;
   if (end.error || end.busy) out.insertAdjacentHTML('beforeend', `<p class="muted">${esc(end.error || 'AstraCore is busy. Try again in a moment.')}</p>`);
@@ -859,15 +927,13 @@ function showQuestion(step) {
   if (!routineOnly(step)) dropStaleResults(step);
   const m = step.match(st);
   $('q').innerHTML = `
-    ${OPTIONAL_IDS.has(step.id) ? '<div class="eyebrow">More options</div>' : ''}
     <h2 id="question-title" tabindex="-1">${step.q}</h2>
-    <p class="intro">${step.id === 'batch' && st.use_self_haul ? 'Balance quicker payouts against fewer trips and more cargo.' : STEP_CONTEXT[step.id]}</p>
+    <p class="intro">${STEP_CONTEXT[step.id]}</p>
     ${routineOnly(step) ? '' : '<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.</p>'}
     ${ownTripNoteHTML(step)}
     ${marketAccessHTML(step)}
-    ${step.id === 'chain' && autoTeamwork(st) ? '<p class="muted">This is on right now because you chose Up to P3 or P4: those chains rarely fit one character’s slots. Pick an answer to decide yourself.</p>' : ''}
     ${cur <= 1 ? blockedNote() : ''}
-    <details class="question-explainer"><summary>How this affects your plan</summary><p>${step.id === 'batch' && st.use_self_haul ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each freighter load is an extra trip. Your time includes about an hour per trip; fuel and loss risk are not priced.' : step.intro}</p></details>
+    <details class="question-explainer"><summary>How this affects your plan</summary><p>${step.intro}</p></details>
     ${stepHelp(step)}
     <div class="opts" id="opts" role="radiogroup" aria-label="${esc(step.q)}">${step.options.map((o, index) => `
       <div class="opt" data-id="${esc(JSON.stringify(o.id))}" role="radio" tabindex="-1" aria-checked="false"
@@ -878,25 +944,25 @@ function showQuestion(step) {
         ${routineOnly(step) ? '' : `<div class="res" id="answer-results-${index}"><div class="skel"></div><div class="skel skel-medium"></div></div>`}
       </div>`).join('')}</div>
     ${step.isArea ? areaAdvanced() : ''}
+    ${fineTuneHTML(step)}
     <div id="advice"></div>
     <div id="compare"></div>
     ${step.isGoal ? hourPicker() : `<details class="question-explainer time-settings"><summary>Change the value of your time</summary>${hourPicker()}</details>`}
-    ${OPTIONAL_IDS.has(step.id) ? '' : additionalChoicesHTML()}
     <div class="nav">
       <button class="outline secondary ${cur === 0 ? 'nav-first' : ''}" id="back" ${cur === 0 ? 'hidden' : ''}>${AC.icon('arrow-left')} <span class="nav-label">Back</span></button>
       <span class="hint" id="navhint"></span>
       <span class="next-reason" id="next-reason"></span>
-      <button id="next" aria-describedby="next-reason" aria-disabled="${routineOnly(step) ? 'false' : 'true'}">${OPTIONAL_IDS.has(step.id) ? 'Save and return' : step.id === 'sell' ? 'Confirm and build' : 'Continue'} ${AC.icon('arrow-right')}</button>
+      <button id="next" aria-describedby="next-reason" aria-disabled="${routineOnly(step) ? 'false' : 'true'}">${nextIndex() === RESULT ? 'Confirm and build' : 'Continue'} ${AC.icon('arrow-right')}</button>
     </div>`;
   const see = $('see-characters');
   if (see) see.onclick = () => { $('characters-panel').open = true; };
   $('back').onclick = () => navigate(backIndex());
-  wireAdditionalChoices();
+  wireFineTune(step);
   $('next').onclick = async () => {
     // Not ready: say why (the reason is also shown next to the button), never a silent dead button.
     if ($('next').getAttribute('aria-disabled') === 'true') { setHint($('next-reason').textContent || 'Pick an answer to continue'); return; }
     const target = nextIndex();
-    if (await commit(step, target, step.id === 'sell')) go(target);
+    if (await commit(step, target)) go(target);
   };
   document.querySelectorAll('.opt').forEach(el => {
     const pick = () => {
@@ -934,7 +1000,7 @@ function showQuestion(step) {
   // First visit to this question: the suggestion is pre-selected once it's known. Afterwards: the saved answer.
   // A saved answer this drop-off no longer offers (Sell at home only, without a home market) isn't pre-selected:
   // the suggestion is, once the cards are in.
-  if (picks[step.id] === undefined && (answered.has(step.id) || routineOnly(step) || OPTIONAL_IDS.has(step.id)) && m != null &&
+  if (picks[step.id] === undefined && (answered.has(step.id) || routineOnly(step)) && m != null &&
       optOf(step, m)) picks[step.id] = m;
   paint(step);
   setHint(step.isGoal ? 'Your routine comes first. No commitment yet.' : 'Comparing setups with your characters…');
@@ -1226,7 +1292,7 @@ function tripWarningHTML(trip) {
 // Products step: a card planned with Teamwork turned on for its tier says so, when its plan uses it.
 function teamworkNoteHTML(r) {
   if (!r.teamwork_auto || !r.totals.transfers) return '';
-  return `<div class="same-plan">Your characters supply each other here (${r.totals.transfers} transfer${r.totals.transfers === 1 ? '' : 's'}): turned on for P3/P4. Change it under Teamwork.</div>`;
+  return `<div class="same-plan">Your characters supply each other here (${r.totals.transfers} transfer${r.totals.transfers === 1 ? '' : 's'}): turned on for P3/P4. Change it at Buying, under Fine-tune.</div>`;
 }
 // A contained plan can be the best current result while the wider requested answer stays allowed.
 function sameAsHTML(step, r) {
@@ -1394,14 +1460,14 @@ async function wireArea(step) {
 }
 
 // Save the answer on screen, with the buttons locked meanwhile. False (and a message) if it failed.
-async function commit(step, target, confirmOptions = false) {
+async function commit(step, target) {
   if (!hourControl.reportValidity()) return false;
   saving = true;
   hourControl.setDisabled(true);
   setNext(nextReason(step));
   drawTrack();
   saveStatus('Saving…');
-  const result = await save(step, target, confirmOptions);
+  const result = await save(step, target);
   saving = false;
   hourControl.setDisabled(false);
   if (result.error || result.superseded) {
@@ -1415,27 +1481,24 @@ async function commit(step, target, confirmOptions = false) {
   return true;
 }
 
-// Saves only what was picked (or seen pre-selected) on this question, never stale fields.
-async function save(step, target, confirmOptions = false) {
+// Saves only what was picked (or seen pre-selected) on this question and its fine-tune settings, never stale fields.
+// The step's fine-tune settings count as answered with it: they were on screen, under its answers (#425).
+async function save(step, target) {
   await hourSave;
   const id = picks[step.id];
   const o = answerOf(step, id);
-  const body = {answered: [...new Set([...answered, step.id])], guide_step: target, hour_isk: st.hour_isk ?? -1};
+  const extras = extrasOf(step);
+  const tuned = extras.map(x => picks[x.id] !== undefined && answerOf(x, picks[x.id])).filter(Boolean);
+  const body = {answered: [...new Set([...answered, step.id, ...extras.map(x => x.id)])], guide_step: target, hour_isk: st.hour_isk ?? -1};
   if (o) Object.assign(body, o.patch);
-  if (confirmOptions) {
-    body.answered = [...new Set([...body.answered, ...OPTIONAL_IDS])];
-    Object.assign(body, {per_planet: st.per_planet, cross_character: st.cross_character, ship_every_days: st.ship_every_days});
-  }
+  tuned.forEach(t => Object.assign(body, t.patch));
   if (step.isArea) Object.assign(body, {auto_area: !!st.auto_area, selected_constellations: st.selected_constellations, hub_system: st.hub_system || '', extra_area: st.extra_area || ''});
   if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(body, SELL.self);
   const result = await AC.post(API + '/save', body);
   if (result.ok) {
     answered.add(step.id);
-    if (confirmOptions) {
-      OPTIONAL_IDS.forEach(id => answered.add(id));
-      Object.assign(saved, {per_planet: body.per_planet, cross_character: body.cross_character, ship_every_days: body.ship_every_days});
-    }
-    Object.assign(saved, o ? o.patch : {}, {hour_isk: body.hour_isk});
+    extras.forEach(x => answered.add(x.id));
+    Object.assign(saved, o ? o.patch : {}, ...tuned.map(t => t.patch), {hour_isk: body.hour_isk});
     if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
     if (step.id === 'sell') delete st.area_self_haul_preview;
   }
@@ -1450,7 +1513,6 @@ async function showPlan() {
     <div class="eyebrow">Plan result</div>
     <h2 id="question-title" tabindex="-1">Checking your setup…</h2>
     <p class="muted chips-note">Change any answer in the steps above: the others stay as they are.</p>
-    ${additionalChoicesHTML()}
     <div id="planbar" role="status" aria-live="polite"></div>
     <div id="plan-compare"></div>
     <div class="todo" id="build-instructions" hidden><h6 class="no-margin">What to do now</h6><ol>
@@ -1460,11 +1522,11 @@ async function showPlan() {
     </ol></div>
     <div id="planres" aria-busy="true"><p class="plan-progress" id="plan-progress" role="status" aria-live="polite">${esc(FLOW.planStage(0))}</p>
       <div class="skel skel-tall"></div><div class="skel"></div><div class="skel skel-wide"></div></div>
+    <section class="home-reach where-run" id="where-run" aria-live="polite" hidden></section>
     <div class="nav">
       <button class="outline secondary" id="back">${AC.icon('arrow-left')} Back</button>
       <span id="operate-handoff"></span>
     </div>`;
-  wireAdditionalChoices();
   $('back').onclick = () => navigate(backIndex());
   operateHandoff(PLANS.some(p => p.active), 'Calculating your plan…');
   // Staged progress words while the plan is worked out (it can take a while with market checks), in a live region.
@@ -1500,6 +1562,7 @@ async function showPlan() {
   fillYieldBand();
   $('tpl-link').href = EXPORT + '/templates.zip' + EXPORT_Q;
   planBar(res.result_id);
+  loadWhereRun();
 }
 
 // Ticking "Never produce" or saying what a scan showed on the result: saved, then the plan is worked out again.
@@ -1512,8 +1575,9 @@ async function onNeverProduce(names) {
 }
 function onRichnessSaved() { showPlan(); }
 
-// Warnings on the result link to the question that changes them ("Change Area").
-const stepNames = () => Object.fromEntries(STEPS.filter(s => s.options).map(s => [s.id, s.title]));
+// Warnings on the result link to the question that changes them ("Change Area"). A fine-tune setting keeps its own
+// name ("Change Teamwork") and opens its step with Fine-tune unfolded.
+const stepNames = () => Object.fromEntries([...STEPS.filter(s => s.options), ...Object.values(EXTRAS)].map(s => [s.id, s.title]));
 function stepLinks(ids) {
   const names = stepNames();
   const links = (ids || []).filter(id => names[id]).map(id => `<a href="#" data-step="${esc(id)}">Change ${esc(names[id])}</a>`);
@@ -1522,8 +1586,10 @@ function stepLinks(ids) {
 function linkSteps(root) {
   root.querySelectorAll('a[data-step]').forEach(a => a.onclick = e => {
     e.preventDefault();
-    const i = STEPS.findIndex(s => s.id === a.dataset.step);
-    if (i >= 0) navigate(i);
+    const host = hostOf(a.dataset.step), i = STEPS.indexOf(host);
+    if (i < 0) return;
+    if (EXTRAS[a.dataset.step]) fineTuneOpen.add(host.id);
+    navigate(i);
   });
 }
 

@@ -4,16 +4,23 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const flow = require('../src/astracore/static/js/guide-flow.js');
 const source = fs.readFileSync('src/astracore/static/js/guide.js', 'utf8');
-const steps = ['goal', 'cycle', 'home', 'area', 'tier', 'buy', 'share', 'chain', 'sell', 'batch']
+const steps = ['goal', 'cycle', 'home', 'sell', 'area', 'tier', 'buy']
   .map(id => ({id, options: []})).concat({id: 'plan'});
 
 test('older fully answered setups return to Home without discarding their other answers', () => {
-  const settings = {guide_step: 9, answered: ['goal', 'cycle', 'area', 'tier', 'buy', 'sell']};
+  const settings = {guide_step: 6, answered: ['goal', 'cycle', 'area', 'tier', 'buy', 'sell']};
   assert.equal(flow.resumeStep(steps, settings), 2);
   assert.deepEqual(settings.answered, ['goal', 'cycle', 'area', 'tier', 'buy', 'sell']);
   assert.equal(flow.resumeStep(steps, {...settings, home_system: 'Fictional Home'}), 2);
   assert.equal(flow.resumeStep(steps, {...settings, home_system: 'Fictional Home',
-    answered: [...settings.answered, 'home'], guide_step: 8}), 8);
+    answered: [...settings.answered, 'home'], guide_step: 6}), 6);
+});
+
+test('a setup with open questions resumes at the first one, whatever position was saved (#425)', () => {
+  // Saved with the old order: index 8 was Selling, and Travel range and Products are still open.
+  const settings = {home_system: 'Fictional Home', guide_step: 8, answered: ['goal', 'cycle', 'home', 'sell', 'share', 'batch']};
+  assert.equal(flow.resumeStep(steps, settings), 4);   // Travel range, the first open question
+  assert.equal(flow.resumeStep(steps, {...settings, answered: [...settings.answered, 'area', 'tier', 'buy'], guide_step: 99}), 7);
 });
 
 test('selling route choices cannot silently enable local sales or a buyback', () => {
@@ -46,7 +53,7 @@ function fixture() {
       selected_constellations: [1], selling_coverage: {local: true}})}),
     AC: {post: async (url, body) => { posts.push(body); return {ok: true}; }}};
   vm.createContext(ctx);
-  vm.runInContext(source.slice(source.indexOf('function showHome('), source.indexOf('function showQuestion(')), ctx);
+  vm.runInContext(source.slice(source.indexOf('async function saveHome('), source.indexOf('function showQuestion(')), ctx);
   ctx.showHome({id: 'home'});
   get('home-system').value = 'Fictional Home';
   return {ctx, get, posts, visits};

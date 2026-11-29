@@ -16,7 +16,7 @@ function fixture(active = false) {
   };
   const calls = [];
   const context = {setInterval: () => 0, clearInterval() {}, Date, FLOW: require('../src/astracore/static/js/guide-flow.js'), seq: 0, PLANS: active ? [{id: 5, active: true, label: 'Original', totals: {isk_per_day: 100}}] : [],
-    OPTIONAL_IDS: new Set(['share','chain','batch']), additionalChoicesHTML: () => '', wireAdditionalChoices() {}, backIndex: () => 6,
+    backIndex: () => 6, loadWhereRun() {}, EXTRAS: {}, hostOf: () => null, fineTuneOpen: new Set(),
     $, API: '/pi/api', EXPORT: '/pi/export', EXPORT_Q: '', STEPS: [], cur: 8, OPERATE_URL: '/pi/operate', EXPERT_URL: '/pi/settings?expert=1#expert', ADVANCED_URL: '/pi/plan?view=advanced',
     AC: {icon: () => '', compareTableHTML: () => '', post: (url, body) => new Promise(resolve => calls.push({url, body, resolve}))},
     document: {querySelectorAll: () => []}, esc: String, isk: String, encodeURIComponent,

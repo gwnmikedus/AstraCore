@@ -1,4 +1,4 @@
-// Guided Home: markets from the home and "Where should I run PI?" (#378, #393). Fictional geography only.
+// Guided Home: markets from the home (#378); the result's "Could another base earn more?" (#393, #425). Fictional geography only.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -39,19 +39,24 @@ function context(extra = {}) {
   return {ctx, node};
 }
 
-test('the Home panel names the markets from home and offers the where-to-run comparison', () => {
+test('the Home panel names the markets from home; the where-to-run comparison waits for the result (#425)', () => {
   const {ctx} = context();
   const html = ctx.homeReachHTML(DATA);
   assert.match(html, /From Fictional Home/);
   assert.match(html, /Fictional Region regional buy orders/);
   assert.match(html, /Fictional Pickup, 4 jumps from home · Fictional Freight to Jita and Amarr/);
-  assert.match(html, /Where should I run PI\?/);
-  assert.match(html, /4 options side by side: staying at Fictional Home, the best-scoring base in your space \(Fictional Rich\), next to the courier pickup \(Fictional Pickup\) and colonies up to 6 jumps from home/);
-  assert.match(html, /id="compare-bases"/);
+  assert.match(html, /You choose how to sell from here at the next step/);
+  assert.doesNotMatch(html, /compare-bases|Where should I run|another base/);
   const alone = ctx.homeReachHTML({...DATA, options: [DATA.options[0]],
     reach: {...DATA.reach, courier: null, trade_hub: {at_hub: false, by_courier: false}}});
   assert.match(alone, /None found near this home/);
-  assert.doesNotMatch(alone, /compare-bases/);
+  const where = ctx.whereRunHTML(DATA);
+  assert.match(where, /Could another base earn more\?/);
+  assert.match(where, /Plan every answer above for 4 options side by side: staying at Fictional Home, the best-scoring base in your space \(Fictional Rich\), next to the courier pickup \(Fictional Pickup\) and colonies up to 6 jumps from home/);
+  assert.match(where, /id="compare-bases"/);
+  assert.equal(ctx.whereRunHTML({...DATA, options: [DATA.options[0]]}), '');
+  assert.match(ctx.whereRunHTML({...DATA, options: [DATA.options[0]], notes: ['home_scores_best']}),
+    /Fictional Home already scores best in your space within 6 jumps: no other base to compare\./);
 });
 
 test('every option shows its trade-offs in plain words, as plans arrive', () => {
@@ -82,7 +87,12 @@ test('every option shows its trade-offs in plain words, as plans arrive', () => 
   assert.match(done, /How sure<\/dt><dd>Medium/);
   assert.match(done, /assumed at 10%/);
   assert.match(done, /Moving to Fictional Pickup earns about \+3M\/day for about 30 min a week less, mainly because the courier picks up there, so there’s no 4-jump staging trip/);
-  assert.equal((done.match(/data-use-option=/g) || []).length, 4);
+  // Staying is the plan on screen; the others each save straight away once every plan is in.
+  assert.equal((done.match(/data-use-option=/g) || []).length, 3);
+  assert.match(done, /data-option="stay">[\s\S]*Your plan now/);
+  assert.match(done, /data-use-option="courier" >Move to Fictional Pickup/);
+  assert.match(done, /data-use-option="wider" >Use this range/);
+  assert.equal((partial.match(/data-use-option="[a-z_]+" disabled/g) || []).length, 3);
 });
 
 test('the recommendation stays home when a move gains too little, and says when the home already scores best', () => {
@@ -93,9 +103,15 @@ test('the recommendation stays home when a move gains too little, and says when 
   assert.match(html, /Fictional Home already scores best in the space within 6 jumps/);
 });
 
-test('picking an option fills the home and its travel range, and never saves by itself', async () => {
-  const calls = [];
-  const {ctx, node} = context({AbortController: class { abort() {} },
+test('a move saves the new home and asks Selling again; a wider range from the same home plans the result again', async () => {
+  const calls = [], homes = [], visits = [];
+  const {ctx, node} = context({AbortController: class { abort() {} }, saving: false, saved: {home_system: 'Fictional Home'},
+    answered: new Set(['goal', 'cycle', 'home', 'sell', 'area', 'tier', 'buy']), RESULT: 7,
+    STEPS: [{id: 'goal'}, {id: 'cycle'}, {id: 'home'}, {id: 'sell'}, {id: 'area'}, {id: 'tier'}, {id: 'buy'}, {id: 'plan'}],
+    saveStatus() {}, setHint() {}, go: i => visits.push(i),
+    fetch: async url => ({ok: true, json: async () => ({home_system: new URLSearchParams(url.split('?')[1]).get('name'),
+      selected_constellations: [1], selling_coverage: {courier: true}})}),
+    saveHome: async (data, range, answered, step) => homes.push({home: data.home_system, range, answered: [...answered], step}),
     AC: {icon: () => '', postStream: async (url, body, opts) => {
       calls.push({url, body});
       for (const o of body.options) opts.onEvent({card: {id: o.id, ...card(1e6, 60)}});
@@ -108,13 +124,14 @@ test('picking an option fills the home and its travel range, and never saves by 
   assert.deepEqual(JSON.parse(JSON.stringify(calls[0].body.options)), DATA.options.map(o => ({id: o.id, patch: o.patch})));
   assert.match(node('bases-result').innerHTML, /Fictional Rich/);
   assert.equal(node('compare-bases').disabled, false);
-  ctx.pickBase(DATA.options[3]);
-  assert.equal(node('home-system').value, 'Fictional Home');
-  assert.deepEqual(JSON.parse(JSON.stringify(vm.runInContext('pendingBase', ctx))),
-    {id: 'wider', home_system: 'Fictional Home', max_jumps: 6, max_systems: 0});
-  assert.match(ctx.basesTableHTML(DATA, {}, true), /data-option="wider">[\s\S]*Picked\. Press Continue to save it\./);
-  // Continue sends the pick's travel range with the home (showHome's submit).
-  assert.match(source, /picked \? \{max_jumps: pendingBase\.max_jumps, max_systems: pendingBase\.max_systems\}/);
+  await ctx.useBase(DATA.options[3]);   // same home, wider range: the result is planned again, Selling stays answered
+  assert.deepEqual(JSON.parse(JSON.stringify(homes[0])), {home: 'Fictional Home', range: {max_jumps: 6, max_systems: 0},
+    answered: ['goal', 'cycle', 'home', 'sell', 'area', 'tier', 'buy'], step: 7});
+  await ctx.useBase(DATA.options[2]);   // a move: other markets are in reach, so Selling asks again
+  assert.equal(homes[1].home, 'Fictional Pickup');
+  assert.equal(homes[1].answered.includes('sell'), false);
+  assert.equal(homes[1].step, 3);
+  assert.deepEqual(visits, [7, 3]);
 });
 
 test('cards repeat only what differs from staying, keep their rows while planning, and call the move hurdle a rule of thumb (#412)', () => {

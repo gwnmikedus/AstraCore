@@ -6,7 +6,7 @@
   const neb = [[-0.9, -0.4, 900, '255,106,26', 0.10], [0.8, 0.5, 1100, '79,157,255', 0.08], [0.2, -0.9, 700, '255,138,71', 0.06], [-0.4, 0.9, 1000, '79,157,255', 0.05], [1.2, -0.6, 800, '255,106,26', 0.05]];
   const WARPS = [[3.5, 950], [11, 800], [14, 450], [31, 950], [47, 1000], [51, 850], [55, 650]];
   const Z = (T) => { let z = 70 * T; for (const [c, w] of WARPS) z += w * eio(seg(T, c - 0.55, c + 0.4)); return z; };
-  const STEPS = ['Goal', 'Logins', 'Home', 'Travel range', 'Products', 'Buying', 'Selling', 'Your plan'];   // the wizard's seven main questions
+  const STEPS = ['Goal', 'Logins', 'Home', 'Selling', 'Travel range', 'Products', 'Buying', 'Your plan'];   // the wizard's seven main questions
   const LAST = STEPS.length - 1;
   window.UI = {
     grain(st, t) { const f = Math.floor(t * 24); st.transform = 'translate(' + ((f * 37) % 60) + 'px,' + ((f * 53) % 60) + 'px)'; },

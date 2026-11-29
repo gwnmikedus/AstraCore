@@ -14,16 +14,12 @@
     return '';
   }
 
-  // Why a step on the tracker can't be opened yet: the first main question still open before it.
-  // steps: [{id, title, answered}] in order (main questions, then the result); index: the step asked about.
-  function trackLockReason(steps, index, {saving = false, optionalConfirmed = true, current = -1} = {}) {
+  // Why a step on the tracker can't be opened yet: the first question still open before it.
+  // steps: [{id, title, answered}] in order (the questions, then the result); index: the step asked about.
+  function trackLockReason(steps, index, {saving = false} = {}) {
     if (saving) return 'Saving your answer…';
     const open = steps.slice(0, index).find(s => !s.answered && !s.result);
-    if (open) return `Finish the ${open.title} step first`;
-    const step = steps[index];
-    if (step && step.result && !optionalConfirmed) return current >= 0 && steps[current] && steps[current].id === 'sell'
-      ? 'Confirm and build first' : 'Confirm the Selling step first';
-    return '';
+    return open ? `Finish the ${open.title} step first` : '';
   }
 
   // What the result says while the plan is worked out: honest stages, not a promise of how long it takes.
@@ -51,16 +47,18 @@
     return to > from ? 'forward' : to < from ? 'back' : '';
   }
 
+  // Where the wizard opens: the first question still open, by its id. Only a fully answered setup uses the saved
+  // position, so a position saved with another step order (#425) never opens the wrong question.
   function resumeStep(steps, settings) {
     const answered = new Set(settings.answered || []);
-    const first = steps.findIndex(step => step.options && !['share', 'chain', 'batch'].includes(step.id) &&
+    const first = steps.findIndex(step => step.options &&
       (!answered.has(step.id) || (step.id === 'home' && !settings.home_system)));
-    if ((!settings.home_system || !answered.has('home')) && first >= 0) return first;
+    if (first >= 0) return first;
     return Math.max(0, Math.min(+settings.guide_step || 0, steps.length - 1));
   }
 
   // Market access from the drop-off (#377), shown at the start of Products and Buying: those cards are
-  // valued with these markets, and Selling comes later. coverage = the server's selling_coverage
+  // valued with these markets (and, once it is answered, the Selling route, #425). coverage = the server's selling_coverage
   // ({local, buyback, courier, trade_hub}); selfHaul = the cards assume the pilot's own trip to Jita/Amarr.
   // Returns {limited, summary, why}: limited = no courier, trade hub or own trip reaches Jita or Amarr,
   // so only the home market (and a buyback) values products and sells inputs. `why` explains, in plain words,
@@ -84,11 +82,11 @@
       : `every product is valued at ${market} only: P3 and P4 have few or no buyers there, and inputs can only be bought from what’s for sale there`;
     return {limited: true, summary: `Market access${from}: ${joined} only.`,
       why: `No courier or trade hub is reachable${from}, so ${sale}. ` +
-           'You choose how to sell at the Selling step, where you can also haul to Jita or Amarr yourself.'};
+           'To reach Jita or Amarr, change your Selling step to haul there yourself.'};
   }
 
-  // Which selling route Products and Buying cards are valued with (#391). Those steps come before Selling, so
-  // until Selling is answered they assume the best-paying route the drop-off reaches: with a courier (or at a
+  // Which selling route Products and Buying cards are valued with (#391). Selling is asked before them (#425), so
+  // they normally use that answer; should it still be open (an older setup), they assume the best-paying route the drop-off reaches: with a courier (or at a
   // trade hub) that's Jita / Amarr with sell orders listed, which also covers selling into buy orders. Without
   // one it's the pilot's own trip ('own', said by the own-trip note) or the home market ('', explained by
   // marketAccess). Once Selling is answered the cards use that answer. Returns {route, text}:

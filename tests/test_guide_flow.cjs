@@ -29,9 +29,9 @@ test('a locked tracker step names the first step still open before it', () => {
   assert.equal(flow.trackLockReason(steps, 5), 'Finish the Area step first');
   assert.equal(flow.trackLockReason(steps, 2), '');
   assert.equal(flow.trackLockReason(steps, 3, {saving: true}), 'Saving your answer…');
+  // Fine-tune settings are part of their step (#425): once every question is answered, the result opens.
   const allAnswered = steps.map(s => ({...s, answered: !s.result}));
-  assert.equal(flow.trackLockReason(allAnswered, 5, {optionalConfirmed: false}), 'Confirm the Selling step first');
-  assert.equal(flow.trackLockReason(allAnswered, 5, {optionalConfirmed: false, current: 4}), 'Confirm and build first');
+  assert.equal(flow.trackLockReason(allAnswered, 5), '');
 });
 
 test('plan progress moves through honest stages and stays on the last one', () => {

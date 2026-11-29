@@ -201,7 +201,8 @@ function incomeCheckHTML(res) {
   const c = res.income_check; if (!c) return '';
   const small = x => Math.abs(x) < Math.max(5e5, 0.01 * Math.max(Math.abs(c.plan), Math.abs(c.paid)));
   const day = x => `${isk(x)} ISK/day`;
-  const costs = [!small(c.customs) && `customs (${isk(c.customs)})`, !small(c.inputs) && `bought inputs (${isk(c.inputs)})`].filter(Boolean);
+  const costs = [!small(c.customs) && `customs (${isk(c.customs)})`, !small(c.inputs) && `bought inputs (${isk(c.inputs)})`,
+    !small(c.fuel || 0) && `isotopes for the trip that brings inputs (${isk(c.fuel)})`].filter(Boolean);
   const parts = [];
   if (costs.length) parts.push(`that figure is after ${costs.join(' and ')}, which you pay apart from the batches`);
   if (!small(c.held)) parts.push(`${day(c.held)} sits in held-back batches and pays out with a later one`);
@@ -276,7 +277,7 @@ function planHTML(res, opts = {}) {
   const tags = [homeSaleUnverified(res) && estTag('buyer unverified', 'Home-market sale: see Assumptions'),
     (planUsesExtraction(res) && res.yield && res.yield.head_yield && !res.yield.calibrated) && estTag('est. yield', 'Yield is an estimate: see Assumptions')].filter(Boolean).join('');
   let h = `<div class="cards plan-cards">
-    <div class="card card-hero"><div class="v">${isk(t.isk_per_day)}<small> ISK / day</small></div><div class="l">${res.self_haul ? 'after taxes &amp; fees, before your own trip' : 'after taxes, hauling &amp; fees'} · ${isk(t.isk_per_week)} / week${tags}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
+    <div class="card card-hero"><div class="v">${isk(t.isk_per_day)}<small> ISK / day</small></div><div class="l">${res.self_haul ? (t.fuel_isk_per_day ? 'after taxes, fees &amp; isotopes, before your trip time' : 'after taxes &amp; fees, before your own trip') : 'after taxes, hauling &amp; fees'} · ${isk(t.isk_per_week)} / week${tags}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
     <div class="card"><div class="v">${m3(t.m3_per_week)}</div><div class="l">to haul / week</div></div>
     <div class="card"><div class="v">${t.colonies}/${t.slots_total}</div><div class="l">slots used</div></div>
     <div class="card"><div class="v">${count(t.restarts_per_week)}</div><div class="l">extractor restarts / week</div></div>

@@ -538,10 +538,12 @@ def _sell_side(ctx, res: dict) -> None:
     """Selling plan, channel table and market-demand check for a solved plan (in place)."""
     units = {x["type_id"]: x["units_per_day"] for x in res["sold"]}
     history = ctx.get("history")
+    inbound = {src["channel"].split("_", 1)[0] for row in res.get("bought") or [] for src in row.get("sources") or []
+               if (src.get("channel") or "").endswith("_self") and src.get("units_per_day")}
     res["selling"] = selling.sell_plan(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"], units,
                                        local=ctx["local"], origin=ctx["origin"],
                                        origin_jumps=ctx["origin_jumps"], history=history,
-                                       market_access=ctx.get("market_access"))
+                                       market_access=ctx.get("market_access"), inbound_hubs=inbound)
     res["channels"] = selling.compare_table(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"],
                                             list(units), ctx["local"], ctx["origin"], history)
     available = {k for row in res["channels"] for k in row["channels"]}
@@ -668,10 +670,28 @@ def sell_order_fallback_note(rows: List[dict]) -> dict:
         "Refresh prices, or check back once the trade history has loaded.", steps=("sell",), level="info")
 
 
+def isotopes_off(res: dict, trip: dict) -> None:
+    """A jump freighter's isotopes are cash, like a courier fee (#448): they come off the plan's ISK/day
+    (`totals.fuel_isk_per_day`). The trips that sell products already paid theirs in their batches
+    (`selling.batches[].fuel_isk`, so `selling.net_per_day` is after them); a trip only for bought inputs, or the
+    extra loads inputs need, pay the rest (`selling.fuel_apart_per_day`). Trip time stays out of the ISK."""
+    fuel_day = float(trip.get("fuel_isk_per_day") or 0) if trip.get("fuel_charged") and trip.get("fuel_priced") else 0.0
+    if fuel_day <= 0:
+        return
+    totals, sp = res["totals"], res.get("selling") or {}
+    totals["fuel_isk_per_day"] = round(fuel_day)
+    totals["isk_per_day"] = round(totals["isk_per_day"] - fuel_day)
+    totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
+    in_batches = sum(b.get("fuel_isk") or 0 for b in sp.get("batches") or [] if not b.get("hold"))
+    days = max(1.0, float(sp.get("every_days") or trip.get("every_days") or 7))
+    sp["fuel_apart_per_day"] = max(0, round(fuel_day - in_batches / days))
+
+
 def income_check(res: dict) -> Optional[dict]:
     """How the plan's ISK/day (`totals.isk_per_day`, the headline) and what its batches pay out per day
     (`selling.net_per_day`, the Selling and Batches cards) add up, so the result can show both:
-    paid = plan + customs + inputs - held + other. The plan figure is after customs and bought inputs,
+    paid = plan + customs + inputs + fuel - held + other. The plan figure is after customs, bought inputs and
+    the isotopes of trips that only bring inputs (#448),
     which you pay apart from the batches; batches held back count in the plan but pay out with a later
     batch; `other` is courier minimum fees, the channel each batch really uses and rounding.
     None without a selling plan."""
@@ -682,8 +702,9 @@ def income_check(res: dict) -> Optional[dict]:
     held = sum(x.get("isk_per_day") or 0 for x in res.get("sold") or [] if x.get("item") in held_items)
     out = {"paid": round(sp["net_per_day"]), "plan": round(totals["isk_per_day"]),
            "customs": round(sum(c.get("tax_per_day") or 0 for c in res.get("colonies") or [])),
-           "inputs": round(totals.get("buy_isk_per_day") or 0), "held": round(held)}
-    out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] - out["held"])
+           "inputs": round(totals.get("buy_isk_per_day") or 0), "held": round(held),
+           "fuel": round(sp.get("fuel_apart_per_day") or 0)}   # isotopes for input-only trips (#448)
+    out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] + out["fuel"] - out["held"])
     return out
 
 
@@ -822,6 +843,7 @@ def _run_plan(ctx) -> dict:
     trip = haul.trip(res, ctx["s"])
     if trip:
         res["self_haul_trip"] = trip
+        isotopes_off(res, trip)
         if trip["over_capacity"]:
             res["warnings"].append(notices.note("self_haul_volume", haul.volume_text(trip),
                                                  steps=("sell", "buy", "batch"), level="warn"))

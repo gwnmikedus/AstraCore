@@ -18,8 +18,9 @@ fee is handled per shipment in `sell_plan`; per-unit values use the variable par
 """
 from __future__ import annotations
 
+import math
 from collections import defaultdict
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple
 
 from ..settings import Settings, hour_value
 from ..static_data import buyback as buyback_mod
@@ -127,6 +128,30 @@ EXTRA_TRIP_FLOOR_ISK = 20e6
 def extra_trip_isk(s: Settings) -> float:
     """What one extra self-haul trip to a trade hub costs you, in ISK."""
     return max(EXTRA_TRIP_FLOOR_ISK, hour_value(s) * EXTRA_TRIP_MIN / 60)
+
+
+def _trips_pay(choice: Dict[int, str], per_item: Dict[int, dict], pi: PIData, trip_isk: Dict[str, float],
+               load: float, inbound: set) -> None:
+    """Each hub's self-hauled batch makes a round trip (or one per load), whatever it carries (#448). When what
+    the batch gains over each product's next-best channel doesn't pay for those trips, it goes that way instead.
+    A hub you fly to anyway for bought inputs (`inbound`) needs no trip of its own. Changes `choice` in place."""
+    for hub in {c.split("_", 1)[0] for c in choice.values() if c.endswith("_self")}:
+        if hub in inbound:
+            continue
+        members = [t for t, c in choice.items() if c == f"{hub}_self"]
+        alt = {}
+        for t in members:
+            others = {k: v for k, v in per_item[t]["charged"].items() if not k.endswith("_self")}
+            alt[t] = max(others, key=others.get) if others else None
+        if any(a is None for a in alt.values()):
+            continue    # some products sell no other way: the trip is made for them
+        m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
+        trips = max(1, math.ceil(m3 / load)) if load > 0 else 1
+        gain = sum(per_item[t]["qty"] * (per_item[t]["charged"][f"{hub}_self"] - per_item[t]["charged"][alt[t]])
+                   for t in members)
+        if gain < trips * float(trip_isk.get(hub) or 0.0):
+            for t in members:
+                choice[t] = alt[t]
 
 
 def _one_hub(choice: Dict[int, str], per_item: Dict[int, dict], trip_isk: float) -> None:
@@ -398,19 +423,21 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
               units_per_day: Dict[int, float], per_day: bool = True, local: bool = True,
               origin: Optional[str] = None, origin_jumps: int = 0, self_haul: bool = False,
               history: Optional[History] = None, trip_note: bool = True,
-              market_access: Optional[Dict[str, str]] = None) -> dict:
+              market_access: Optional[Dict[str, str]] = None, inbound_hubs: Iterable[str] = ()) -> dict:
     """Per shipment cycle (every `ship_every_days`): which products go where, with exact
     courier contract values. If a courier batch is too small to beat the minimum fee, those
     products fall back to their next-best channel. `history` as in channel_values: products whose
     sell order would pay best but has no evidence it sells are listed in `sell_order_fallback`.
     `trip_note=False` leaves the unpriced own-trip sentence off haul-it-yourself batches, for a page
     that says it once for everything (Operate, #370). `market_access` = destinations.access for the pilot's
-    characters: a coalition-market batch says when docking access there isn't confirmed."""
+    characters: a coalition-market batch says when docking access there isn't confirmed. `inbound_hubs` = hubs
+    you fly to anyway for bought inputs, so selling there needs no trip of its own (#448)."""
     from . import haul
     routes = carrier.routes_cached()
     origin = origin or dropoff
     days = max(1.0, float(s.ship_every_days)) if per_day else 1.0
-    per_m3 = haul.isk_per_m3(s, dropoff)   # your own trip to the hub, as the solve charges it (#386)
+    fuel = haul.fuel_per_trip(s, dropoff)   # a jump freighter's isotopes per round trip: cash (#448)
+    load = haul.capacity_m3(s)
     per_item = {}
     fallback = []
     for t, q in units_per_day.items():
@@ -418,7 +445,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             continue
         ch = channel_values(pi, s, books, t, dropoff, routes, local, origin, self_haul, history)
         if ch:
-            per_item[t] = {"qty": q * days, "channels": ch, "charged": charged_values(ch, per_m3, pi.volume(t))}
+            per_item[t] = {"qty": q * days, "channels": ch, "charged": dict(ch)}
         if s.use_sell_orders and history is not None:
             unchecked = channel_values(pi, s, books, t, dropoff, routes, local, origin, self_haul)
             best = max(unchecked, key=unchecked.get) if unchecked else None
@@ -427,11 +454,13 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 fallback.append({"item": pi.name(t), "market": HUB_MARKETS[hub],
                                  "reason": sell_order_gap(books.get(t, {}), history, t, hub)})
 
-    # Channels are compared with the own trip charged, so a product the solve valued at a home buyer isn't
-    # sent on a 40-jump trip for a slightly better Jita price; batch proceeds below stay what the buyer pays.
+    # Your own trip is charged per round trip, as in the solve (#448): a hub's batch goes on a trip only when
+    # what it gains over each product's next-best channel pays for the trip, so a product the solve valued at a
+    # home buyer isn't sent on a 40-jump trip for a slightly better Jita price. Proceeds stay what the buyer pays.
     choice = {t: max(v["charged"], key=v["charged"].get) for t, v in per_item.items()}
     if self_haul or s.use_self_haul:
         _one_hub(choice, per_item, extra_trip_isk(s))
+        _trips_pay(choice, per_item, pi, haul.trip_isk(s, dropoff), load, set(inbound_hubs))
     for _ in range(3):  # re-check courier batches against the minimum fee
         changed = False
         for dest_key, dest in courier_dests(routes):
@@ -490,9 +519,15 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
             # Only point at a courier pickup that courier_origin actually found within reach of this hangar.
             via = (f" (or move it to the {carrier.pickup_name(origin)} pickup in {origin}, {origin_jumps} jumps, and courier it from there)"
                    if origin != dropoff and origin in carrier.courier_origins() else "")
+            isotopes = fuel.get(c.split("_", 1)[0], 0.0) * max(1, math.ceil(m3 / load))
+            net -= isotopes
+            if isotopes:
+                batch["fuel_isk"] = round(isotopes)
             batch.update(note=f"Haul it to {'Jita' if c.startswith('jita') else 'Amarr'} "
                               f"yourself{via}, then sell."
-                              + (" Proceeds are before your own trip and its loss risk." if trip_note else ""))
+                              + ((" Proceeds are after the jump freighter's isotopes, before your trip time and "
+                                  "its loss risk." if isotopes else
+                                  " Proceeds are before your own trip and its loss risk.") if trip_note else ""))
         elif courier_channel(c) and origin not in HUB_SYSTEMS.values():
             dest = coalition.system if coalition else carrier.JITA if c.startswith("jita") else carrier.AMARR
             r = carrier.route(origin, dest, routes)

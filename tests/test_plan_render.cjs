@@ -176,6 +176,13 @@ test('the result reconciles what the batches pay out with the plan figure (#246)
   assert.match(same, /about the same as the 80000000 ISK ISK\/day above\.<\/p>$/);
 });
 
+test('isotopes for a trip that only brings inputs are paid apart from the batches (#448)', () => {
+  const {incomeCheckHTML} = load();
+  const html = incomeCheckHTML({income_check: {paid: 90e6, plan: 74e6, customs: 0, inputs: 0, held: 0, fuel: 16e6, other: 0}});
+  assert.match(html, /after isotopes for the trip that brings inputs \(16000000 ISK\), which you pay apart from the batches\.<\/p>$/);
+  assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /isotopes/);
+});
+
 test('richness on the result is one short button until opened, labelled like the picker', () => {
   const {richnessToggleHTML, richnessLabel} = load();
   const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];

@@ -13,6 +13,7 @@ from astracore import db
 from astracore.modules.pi.planner import haul, hub_reach, skills
 from astracore.modules.pi.settings import Settings, time_weights
 from astracore.modules.pi.static_data import jump_map
+from test_planner import pi  # noqa: F401
 
 HUB = 30000142                     # hub_reach.HUB_SYSTEM_IDS["jita"]
 DROP = "Fictional Drop"
@@ -55,6 +56,7 @@ def star_map(monkeypatch):
     m = jump_map.loaded(RAW)
     monkeypatch.setattr(jump_map, "loaded", lambda raw=None: m)
     monkeypatch.setattr(jump_map, "fuel_prices", lambda: {17888: 500.0})   # Nitrogen Isotopes, the Rhea's
+    monkeypatch.setattr(jump_map, "ships", lambda: {n: {**b, "sde": False} for n, b in jump_map.SHIPS.items()})
     for name in (DROP, "Highsec Drop", "Unknown Drop"):
         db.kv_set(hub_reach._key(name), {"jumps": {"jita": 40}})
     return m
@@ -199,6 +201,8 @@ def test_jump_data_refresh_reads_dogma_and_isotope_prices(monkeypatch):
     assert ships["Rhea"]["sde"] and ships["Rhea"]["range_ly"] == 6.0 and ships["Rhea"]["fuel_per_ly"] == 9000.0
     assert not ships["Ark"]["sde"] and ships["Ark"]["fuel_per_ly"] == jump_map.SHIPS["Ark"]["fuel_per_ly"]
     assert jump_map.fuel_prices() == {17888: 610.0}
+    db.kv_set(jump_map.SHIPS_KEY, None)       # later tests use the stated values
+    db.kv_set(jump_map.FUEL_KEY, None)
 
 
 def test_star_map_refresh_failure_keeps_going_offline():
@@ -252,3 +256,70 @@ def test_a_batch_that_sells_in_one_hub_and_buys_in_the_other_names_both_trips():
     # one hub only: its loads are loads
     single = haul.trip(_res(700_000.0), Settings(effort=50, ship_every_days=7))
     assert "That's 2 round trips (2 loads of up to 350,000 m³)." in single["priced"]
+
+
+# #448: a jump freighter's isotopes are cash, taken off the ISK like a courier fee, and the solve charges a whole
+# trip, not a trip spread over a full load.
+def test_a_trip_costs_its_time_and_isotopes_once(star_map):
+    s = Settings(effort=50, self_haul_ship="Rhea", use_self_haul=True, hub_system=DROP)
+    trip = haul.hub_trips(DROP, s)["jita"]
+    hour = haul.charge_hour_isk(s)
+    assert haul.trip_isk(s, DROP)["jita"] == pytest.approx(hour / 60 * trip["minutes"] + trip["fuel_isk"])
+    assert haul.fuel_per_trip(s, DROP)["jita"] == trip["fuel_isk"] == 2 * 32 * 3600 * 500.0
+    assert time_weights(s)["self_haul_trips"]["jita"] == {"isk": haul.trip_isk(s, DROP)["jita"], "load": haul.JF_CAPACITY_M3}
+    flown = Settings(self_haul_ship="Rhea", self_haul_anyway=True)
+    assert haul.trip_isk(flown, DROP)["jita"] == 0 and haul.fuel_per_trip(flown, DROP)["jita"] == 0
+    paid = Settings(self_haul_ship="Rhea", self_haul_anyway=True, self_haul_anyway_fuel=True)
+    assert haul.fuel_per_trip(paid, DROP)["jita"] == trip["fuel_isk"] == haul.trip_isk(paid, DROP)["jita"]
+    assert haul.fuel_per_trip(Settings(effort=50), DROP)["jita"] == 0          # a gate freighter burns none
+
+
+def test_the_batch_pays_its_trip_isotopes_and_the_totals_all_of_them(star_map, pi, monkeypatch):
+    from astracore.modules.pi import service
+    from astracore.modules.pi.planner import optimizer, selling
+    monkeypatch.setattr(selling.carrier, "routes_cached", lambda: [])
+    books = {2396: {"jita_buy": 500.0, "amarr_buy": 400.0}}
+    s = Settings(effort=50, self_haul_ship="Rhea", use_self_haul=True, use_local=False, use_buyback=False,
+                 sales_tax_pct=0, ship_every_days=7)
+    fuel = 2 * 32 * 3600 * 500.0
+    sp = selling.sell_plan(pi, s, books, DROP, {2396: 10_000})
+    batch = sp["batches"][0]
+    assert batch["channel"] == "jita_self" and batch["fuel_isk"] == round(fuel)
+    assert batch["net"] == round(500 * 70_000 - fuel) and sp["net_per_cycle"] == batch["net"]
+    assert "after the jump freighter's isotopes" in batch["note"]
+    # flown anyway: no isotopes come off
+    flown = selling.sell_plan(pi, Settings(**{**s.__dict__, "self_haul_anyway": True}), books, DROP, {2396: 10_000})
+    assert "fuel_isk" not in flown["batches"][0] and flown["batches"][0]["net"] == 500 * 70_000
+
+    # The plan's ISK/day is after every trip's isotopes: here a second trip only brings inputs from Amarr.
+    res = {"totals": {"isk_per_day": 100_000_000, "isk_per_week": 700_000_000}, "selling": sp, "colonies": [],
+           "sold": [], "bought": []}
+    trip = {"fuel_charged": True, "fuel_priced": True, "fuel_isk_per_day": round(2 * fuel / 7), "every_days": 7}
+    service.isotopes_off(res, trip)
+    assert res["totals"]["fuel_isk_per_day"] == round(2 * fuel / 7)
+    assert res["totals"]["isk_per_day"] == round(100_000_000 - 2 * fuel / 7)
+    assert res["totals"]["isk_per_week"] == res["totals"]["isk_per_day"] * 7
+    assert sp["fuel_apart_per_day"] == round(fuel / 7)       # the input-only trip's isotopes, paid apart
+    c = service.income_check(res)
+    assert c["fuel"] == round(fuel / 7)
+    assert c["paid"] == c["plan"] + c["customs"] + c["inputs"] + c["fuel"] - c["held"] + c["other"]
+    # nothing to take off: a trip you fly anyway, or isotopes whose price isn't loaded
+    for skip in ({**trip, "fuel_charged": False}, {**trip, "fuel_priced": False}):
+        again = {"totals": {"isk_per_day": 1, "isk_per_week": 7}, "selling": {}}
+        service.isotopes_off(again, skip)
+        assert again["totals"] == {"isk_per_day": 1, "isk_per_week": 7}
+    # the export adds up: colony rows, the isotopes row and the rest make the headline
+    ex = optimizer.export_rows({"totals": res["totals"], "colonies": []})
+    assert ex["fuel"] == -round(2 * fuel / 7) and ex["total"] + 0 == ex["fuel"] + ex["rest"]
+
+
+def test_a_trip_that_doesnt_pay_sends_the_batch_another_way_unless_inputs_come_from_there(star_map, pi, monkeypatch):
+    from astracore.modules.pi.planner import selling
+    monkeypatch.setattr(selling.carrier, "routes_cached", lambda: [])
+    books = {2396: {"jita_buy": 500.0, "amarr_buy": 400.0, "home_buy": 480.0}}
+    s = Settings(effort=50, self_haul_ship="Rhea", use_self_haul=True, use_local=True, use_buyback=False,
+                 sales_tax_pct=0)
+    small = selling.sell_plan(pi, s, books, DROP, {2396: 10_000})      # gains 20 x 70,000 = 1.4M < one trip
+    assert [b["channel"] for b in small["batches"]] == ["local_buy"]
+    anyway = selling.sell_plan(pi, s, books, DROP, {2396: 10_000}, inbound_hubs={"jita"})
+    assert [b["channel"] for b in anyway["batches"]] == ["jita_self"]   # you fly there for inputs anyway

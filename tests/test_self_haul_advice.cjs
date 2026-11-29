@@ -31,6 +31,20 @@ test('unknown journey costs cannot make self-haul the effort-adjusted suggestion
   assert.equal(ctx.recommend(step), 'courier');
 });
 
+// #448: an own-trip answer whose trip doesn't pay hauls nothing and earns 0, but it is still never the suggestion,
+// and its card says why.
+test('an own-trip answer that makes no trip is never suggested and says why', () => {
+  const {ctx} = fixture();
+  const step = {id: 'sell', options: [{id: 'courier', patch: {use_self_haul: false}}, {id: 'self', patch: {use_self_haul: true}}]};
+  ctx.results.sell = {courier: {income: 22e6, minutes: 187}, self: {income: 0, minutes: 5, self_haul: false}};
+  assert.equal(ctx.recommend(step), 'courier');
+  const card = guide.slice(guide.indexOf('function noTripNoteHTML'), guide.indexOf('// Products step: a card planned'));
+  vm.runInContext(card, ctx);
+  assert.match(ctx.noTripNoteHTML(step.options[1], {self_haul: false}), /one trip to the hub costs more .* than this cargo earns there/);
+  assert.equal(ctx.noTripNoteHTML(step.options[1], {self_haul: true, self_haul_trip: {}}), '');
+  assert.equal(ctx.noTripNoteHTML(step.options[0], {self_haul: false}), '');
+});
+
 test('a manually chosen self-haul answer explains missing trip cost instead of claiming it is worth it', () => {
   const {ctx, step} = fixture();
   const html = ctx.advice(step, 'courier', 'self');

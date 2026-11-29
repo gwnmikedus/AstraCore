@@ -256,7 +256,9 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 // Buying: ISK tied up isn't a daily cost, so the suggestion is the smallest stake that earns at least
 // BUY_ENOUGH of the best answer, not simply the biggest budget.
 const BUY_ENOUGH = 0.9;
-const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !res[o.id].home_sale_unverified);
+// An own-trip answer is never suggested, also when its trip doesn't pay and it hauls nothing at all (#448).
+const ownTripAnswer = o => !!(o.patch && o.patch.use_self_haul);
+const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) && !res[o.id].home_sale_unverified);
 const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
 const SELF_HAUL_NOTE = 'Self-haul estimates exclude loss risk, and fuel unless you haul in a jump freighter. Your time includes the trip itself (the jumps to the hub and back, one round trip per load) unless you fly there anyway, and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
 function recommend(step) {
@@ -1341,7 +1343,7 @@ function paint(step) {
       more: `<div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
       notes: `${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
-        ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : ''}
+        ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r)}
         ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`,
     };
     paintAnswerFigures(el, detailsKey, o, parts);
@@ -1454,7 +1456,7 @@ function hubRow(trip) {
 // A jump freighter's isotopes per day, when they are charged (#427).
 function fuelRow(trip) {
   if (trip.ship !== 'jump' || !trip.fuel_charged || !trip.fuel_isk_per_day) return null;
-  return [AC.icon('coins') + 'Isotopes / day', `≈ ${isk(trip.fuel_isk_per_day)}`];
+  return [AC.icon('coins') + 'Isotopes / day (taken off)', `≈ ${isk(trip.fuel_isk_per_day)}`];
 }
 // Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
 // below counts one leg's contracts, so each number says which it covers (#411).
@@ -1476,6 +1478,11 @@ function tripWarningHTML(trip) {
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';
 }
 
+// An own-trip answer whose plan makes no trip: a whole trip (time and isotopes) costs more than its cargo earns.
+function noTripNoteHTML(o, r) {
+  if (!(o && o.patch && o.patch.use_self_haul) || r.self_haul || r.self_haul_trip) return '';
+  return `<p class="help-line not-suggested" data-reasons="no_trip">${AC.icon('info')} Not suggested: one trip to the hub costs more (its time and any isotopes) than this cargo earns there, so this plan makes none. Bigger batches (Batches, under Fine-tune) spread each trip over more cargo.</p>`;
+}
 // Products step: a card planned with Teamwork turned on for its tier says so, when its plan uses it.
 function teamworkNoteHTML(r) {
   if (!r.teamwork_auto || !r.totals.transfers) return '';

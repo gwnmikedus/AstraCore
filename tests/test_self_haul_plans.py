@@ -3,7 +3,7 @@ import copy
 import re
 
 from astracore.modules.pi import service, store
-from astracore.modules.pi.planner import selling, prices
+from astracore.modules.pi.planner import haul, selling, prices
 from astracore.modules.pi.settings import Settings
 from test_core import browser, csrf, eve, me, new_id, sso_login  # noqa: F401
 from test_planner import pi, _area, CHARS, TEMPLATES, BOOKS  # noqa: F401
@@ -51,6 +51,8 @@ def test_explicit_own_trip_overrides_courier_without_changing_default(pi, monkey
 
 def test_outside_plan_choice_persists_and_values_sales_demand_and_comparisons(browser, eve, pi, monkeypatch):
     outside_context(monkeypatch, pi)
+    # about the answer and its sales, not the trip: this small fixture doesn't pay for a whole trip (#448)
+    monkeypatch.setattr(haul, 'trip_isk', lambda s, dropoff: {})
     client = browser()
     sso_login(client, eve, new_id(), 'Fictional outside pilot')
     pid = me(client)

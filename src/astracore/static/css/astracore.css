@@ -64,7 +64,7 @@
   --on-signal: #ffffff;
   --scan: #2a5f8a;
   --status-ok: #1b66b3;
-  --status-warn: #8a6400;
+  --status-warn: #7a5800;                    /* 5.1:1 on void, 5.2:1 on the selected tint (was 4.2 / 4.3, #413) */
   --status-danger: #c2183c;
   --on-status: #ffffff;
   --shadow-lift: 0 12px 32px rgba(40, 30, 10, .14);
@@ -531,8 +531,12 @@ button.copy, .copy { min-height: 24px; padding: 0 var(--space-2); font-size: var
 .page-guide .opt.pick { --edge: var(--signal); background: var(--signal-tint); }
 .page-guide .opt.err { opacity: .55; cursor: not-allowed; }
 .page-guide .opt .badges { position: absolute; top: var(--space-2); left: var(--space-4); display: flex; gap: var(--space-1); }
-.page-guide .badge.rec { background: var(--signal); color: var(--on-signal); box-shadow: none; }
-.page-guide .badge.mine { color: var(--ink); }
+/* One meaning per colour (#413): orange is your selection only. "Your pick" carries a check in the selection colour;
+   "Suggested" is a neutral tag with its own icon, on whichever card is suggested, so neither relies on colour alone. */
+.page-guide .badge.rec { color: var(--ink); }
+.page-guide .badge.mine { color: var(--ink); box-shadow: inset 0 0 0 var(--stroke-hair) var(--signal); }
+.page-guide .badge .ic { width: 12px; height: 12px; flex: none; }
+.page-guide .badge.mine .ic { color: var(--signal); }
 .page-guide .opt .ic-wrap { color: var(--ink-muted); line-height: 1; margin-top: var(--space-2); }
 .page-guide .opt.pick .ic-wrap { color: var(--signal); }
 .page-guide .opt .nm { font-family: var(--font-display); font-size: var(--fs-xl); line-height: 24px; font-weight: 600; margin: var(--space-2) 0 var(--space-1); }
@@ -1537,8 +1541,8 @@ html[data-theme-changing] body *::after { transition: none !important; }
 .home-reach h3.where-title { margin: var(--space-4) 0 var(--space-2); }
 .where-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); margin: var(--space-3) 0; }
 .where-option { border: var(--stroke-hair) solid var(--line-strong); background: var(--hull-raised); padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
-.where-option.current { box-shadow: inset 2px 0 0 var(--signal); }
-.where-option.picked { border-color: var(--scan); box-shadow: inset 0 0 0 1px var(--scan); }
+.where-option.current { box-shadow: inset 2px 0 0 var(--ink-muted); }   /* where you are now: neutral; its title says "Stay at" */
+.where-option.picked { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }   /* orange = your selection */
 .where-option h4 { margin: 0; font-size: var(--fs-md); }
 .home-reach .where-option p.where-sub { margin: 0; font-size: var(--fs-xs); color: var(--ink-muted); }
 .where-figures { display: grid; gap: var(--space-1); margin: 0; font-size: var(--fs-sm); }
@@ -1546,9 +1550,10 @@ html[data-theme-changing] body *::after { transition: none !important; }
 .where-figures dt { color: var(--ink-muted); font-size: var(--fs-xs); padding-top: 2px; }
 .where-figures dd { margin: 0; overflow-wrap: anywhere; }
 .where-figures small { display: block; color: var(--ink-muted); font-size: var(--fs-xs); }
+.where-figures small.ok { color: var(--status-ok); } .where-figures small.warn { color: var(--status-warn); }   /* more ISK or less time; more time */
 .where-facts { border-top: var(--stroke-hair) solid var(--line); padding-top: var(--space-2); }
 .where-option button { margin: auto 0 0; min-height: 36px; font-size: var(--fs-sm); }
-.home-reach .where-option p.where-picked { margin: auto 0 0; color: var(--scan); font-size: var(--fs-sm); }
+.home-reach .where-option p.where-picked { margin: auto 0 0; color: var(--signal); font-size: var(--fs-sm); }
 .where-advice { margin: var(--space-3) 0 0; }
 /* The options side by side (#412): four across when the panel is wide, a deliberate 2 + 2 on tablets, one column on
    phones. Each card spans ten rows of one shared grid (subgrid), so income, time, haul, certainty, move, markets and

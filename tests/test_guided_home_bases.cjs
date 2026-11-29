@@ -68,8 +68,10 @@ test('every option shows its trade-offs in plain words, as plans arrive', () => 
   assert.match(done, /Best area in your space/);
   assert.match(done, /Next to the courier pickup/);
   assert.match(done, /Best within 6 jumps of home/);
-  assert.match(done, /5M\/day <span class="badge">Most ISK<\/span> <small>\+3M\/day<\/small>/);
-  assert.match(done, /about 30 min a week less/);
+  assert.match(done, /5M\/day <span class="badge">Most ISK<\/span> <small class="ok">\+3M\/day<\/small>/);
+  assert.match(done, /<small class="ok">about 30 min a week less/);
+  // #413: more time is a caution, a small difference stays neutral.
+  assert.match(done, /data-option="best_area">[\s\S]*<small class="ok">\+0\.1M\/day<\/small>[\s\S]*<small class="warn">about 5 min a week more/);
   assert.match(done, /No usable plan\./);
   assert.match(done, /4 jumps: a move \(clones, assets, jump clone\)/);
   assert.match(done, /No move/);

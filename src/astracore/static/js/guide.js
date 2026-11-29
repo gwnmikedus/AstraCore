@@ -533,12 +533,16 @@ function showHome(step) {
       <input id="home-system" name="home_system" value="${esc(st.home_system || '')}" maxlength="100" autocomplete="off" required placeholder="Full solar-system name">
       <p class="muted">Use the full EVE system name. You will choose how far to travel from here next.</p>
       <p id="home-error" class="bad" role="status"></p>
+      <section id="home-reach" class="home-reach" aria-live="polite" hidden></section>
       <div class="nav"><button type="button" class="outline" id="back">Back</button><button type="submit" id="home-next">Continue</button></div>
     </form>`;
   $('back').onclick = () => { if (!saving) go(backIndex()); };
+  $('home-system').onchange = () => loadHomeReach($('home-system').value.trim());
+  if (st.home_system) loadHomeReach(st.home_system);
   $('home-form').onsubmit = async event => {
     event.preventDefault();
     if (saving) return;
+    basesRequest?.abort();
     const name = $('home-system').value.trim();
     if (!name) { $('home-error').textContent = 'Enter your home system.'; return; }
     saving = true;
@@ -588,6 +592,105 @@ const CARD_CONTROLS = 'summary, button, a, input, select, textarea, label';
 function ownControl(card, target) {
   const control = target?.closest?.(CARD_CONTROLS);
   return !!control && control !== card && (!card.contains || card.contains(control));
+}
+
+// ---- Home: markets from here and an optional base comparison (#378) ----------------------------
+// The panel only informs: "Use as home" fills the field, and Continue still saves the pilot's choice.
+let homeReachSeq = 0, basesRequest = null;
+const BASE_KIND = {home: 'Your home', courier: 'Courier pickup', area: 'Nearby system'};
+const jumpsText = n => `${n} jump${n === 1 ? '' : 's'}`;
+const hoursText = m => m == null ? '–' : `${(m / 60).toFixed(m < 600 ? 1 : 0)} h`;
+
+function homeReachHTML(data) {
+  const r = data.reach, c = r.courier, market = r.home_market;
+  const marketText = market.local
+    ? `${esc(market.label)} regional buy orders. An estimate: confirm a buyer’s location and order range.`
+    : `Not in ${esc(market.label || 'the home market')}. Local sales are not priced from here.`;
+  const courierText = c
+    ? `${esc(c.system)}${c.jumps ? `, ${jumpsText(c.jumps)} from home` : ' (your home)'} · ${esc(c.provider)} to ${c.hubs.map(esc).join(' and ')}`
+    : 'None found near this home. Selling at Jita or Amarr means hauling yourself.';
+  const hubText = r.trade_hub.at_hub ? `You are at ${esc(r.trade_hub.name)}.`
+    : r.trade_hub.by_courier ? `Jita / Amarr buy orders, by courier from ${esc(c.system)}.`
+    : 'Jita / Amarr only if you haul yourself.';
+  const others = data.bases.length - 1;
+  return `<h3>From ${esc(data.home_system)}</h3>
+    <dl class="home-reach-list">
+      <div><dt>Home market</dt><dd>${marketText}</dd></div>
+      <div><dt>Courier pickup</dt><dd>${courierText}</dd></div>
+      <div><dt>Trade hub</dt><dd>${hubText}</dd></div>
+    </dl>
+    ${others ? `<p class="muted">Would another base pay more? Plan your answers so far from ${esc(data.home_system)} and ${others} other base${others === 1 ? '' : 's'}: courier pickups and the best-scoring systems near you. Your home only changes if you pick one and press Continue.</p>
+    <button type="button" class="outline" id="compare-bases">Compare bases</button>` : ''}
+    <div id="bases-result"></div>`;
+}
+
+function basesTableHTML(data, cards, done) {
+  const values = data.bases.map(b => cards[b.system]).filter(c => c && !c.error).map(c => c.totals.isk_per_day);
+  const best = values.length && done ? Math.max(...values) : null;
+  const rows = data.bases.map(b => {
+    const card = cards[b.system];
+    const away = b.jumps ? ` · ${jumpsText(b.jumps)} from home` : '';
+    const where = b.kind === 'courier' ? ` · ${esc(b.provider)}${away}` : away;
+    const isHome = b.kind === 'home';
+    let figures;
+    if (!card) figures = `<td colspan="2" class="muted" data-label="Plan">${done ? 'Not planned' : 'Planning…'}</td>`;
+    else if (card.error) figures = `<td colspan="2" class="muted" data-label="Plan">${esc(card.error)}</td>`;
+    else figures = `<td class="num" data-label="Income">${isk(card.totals.isk_per_day)}/day${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}</td>
+      <td class="num" data-label="Your time / week">${hoursText(card.facts?.minutes_per_week)}</td>`;
+    return `<tr${isHome ? ' class="current"' : ''}><th scope="row">${esc(b.system)}<small>${BASE_KIND[b.kind]}${where}</small></th>${figures}
+      <td>${isHome ? '' : `<button type="button" class="outline" data-use-base="${esc(b.system)}">Use as home</button>`}</td></tr>`;
+  }).join('');
+  return `<div class="scroll bases-scroll"><table class="bases-table">
+    <caption>Plans with your answers so far, within ${jumpsText(data.max_jumps)} of each base. Check that you can live and fly there.</caption>
+    <thead><tr><th scope="col">Base</th><th scope="col">Income</th><th scope="col">Your time / week</th><th scope="col"><span class="sr-only">Choose</span></th></tr></thead>
+    <tbody>${rows}</tbody></table></div>`;
+}
+
+async function loadHomeReach(name) {
+  const panel = $('home-reach');
+  basesRequest?.abort();
+  const my = ++homeReachSeq;
+  if (!panel || !name) { if (panel) panel.hidden = true; return; }
+  panel.hidden = false;
+  panel.innerHTML = `<p class="muted">Checking markets from ${esc(name)}…</p>`;
+  let data;
+  try {
+    const response = await fetch(API + '/home/bases?' + new URLSearchParams({name}), {credentials: 'same-origin'});
+    data = await response.json();
+    if (!response.ok || data.error) throw new Error(data.error || 'Could not check markets from this home.');
+  } catch (error) {
+    if (my === homeReachSeq) panel.innerHTML = `<p class="muted">${esc(error.message || 'Could not check markets from this home.')}</p>`;
+    return;
+  }
+  if (my !== homeReachSeq) return;
+  panel.innerHTML = homeReachHTML(data);
+  if ($('compare-bases')) $('compare-bases').onclick = () => compareBases(data, my);
+}
+
+async function compareBases(data, my) {
+  basesRequest?.abort();
+  basesRequest = new AbortController();
+  const cards = {}, out = $('bases-result'), button = $('compare-bases');
+  const draw = done => {
+    if (my !== homeReachSeq || !out.isConnected) return;
+    out.innerHTML = basesTableHTML(data, cards, done);
+    out.querySelectorAll('[data-use-base]').forEach(b => b.onclick = () => {
+      $('home-system').value = b.dataset.useBase;
+      $('home-system').focus();
+      loadHomeReach(b.dataset.useBase);
+    });
+  };
+  button.disabled = true;
+  draw(false);
+  const options = data.bases.map(b => ({id: b.system,
+    patch: {home_system: b.system, hub_system: b.system, auto_area: false, max_jumps: data.max_jumps}}));
+  const end = await AC.postStream(API + '/whatif', {base: compareBase(), options},
+    {signal: basesRequest.signal,
+     onEvent: event => { if (event.card) { cards[event.card.id] = event.card; draw(false); } }});
+  if (my !== homeReachSeq || end.superseded) return;
+  draw(true);
+  button.disabled = false;
+  if (end.error || end.busy) out.insertAdjacentHTML('beforeend', `<p class="muted">${esc(end.error || 'AstraCore is busy. Try again in a moment.')}</p>`);
 }
 
 function showQuestion(step) {

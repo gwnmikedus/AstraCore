@@ -8,6 +8,62 @@
   {{ stats.sessions }} signed-in browsers · solves running {{ stats.solving }}, waiting {{ stats.waiting }}</p>
 </header>
 
+<article id="statistics">
+  <header><strong>Statistics</strong> <span class="muted">· from AstraCore’s own data{% if stats_usage.admins_excluded %}, admin profiles left out{% endif %}</span></header>
+  {% set u = stats_usage %}
+  <div class="stat-tiles">
+    <div class="stat-tile"><span class="stat-value">{{ u.pilots }}</span><span class="stat-label">pilots (profiles)</span></div>
+    <div class="stat-tile"><span class="stat-value">{{ u.characters }}</span><span class="stat-label">characters · {{ u.per_pilot }} per pilot</span></div>
+    {% for w in u.active %}<div class="stat-tile"><span class="stat-value">{{ w.count }}</span><span class="stat-label">active in the last {{ w.label }}</span></div>{% endfor %}
+  </div>
+
+  <h4 class="stat-heading">New pilots per month</h4>
+  {% if not u.months|selectattr('count')|list %}<p class="muted">No new pilots in the last {{ u.months|length }} months.</p>{% else %}
+  {% set bar_w, gap, top, h = 40, 16, 22, 110 %}
+  <svg class="stat-chart" viewBox="0 0 {{ u.months|length * (bar_w + gap) }} {{ top + h + 26 }}" role="img"
+       aria-label="New pilots per month: {% for m in u.months %}{{ m.label }} {{ m.count }}{% if m.partial %} so far{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}">
+    <line class="stat-axis" x1="0" x2="{{ u.months|length * (bar_w + gap) }}" y1="{{ top + h }}" y2="{{ top + h }}"></line>
+    {% for m in u.months %}{% set x = loop.index0 * (bar_w + gap) + gap / 2 %}{% set bh = [m.share * h, 2 if m.count else 0]|max %}
+    <g class="stat-month">
+      <title>{{ m.label }}: {{ m.count }} new pilot{{ 's' if m.count != 1 }}{% if m.partial %} so far{% endif %}</title>
+      <rect class="stat-hit" x="{{ x - gap / 2 }}" y="0" width="{{ bar_w + gap }}" height="{{ top + h + 26 }}"></rect>
+      {% if bh %}<rect class="stat-bar{% if m.partial %} partial{% endif %}" x="{{ x }}" y="{{ top + h - bh }}" width="{{ bar_w }}" height="{{ bh }}" rx="4"></rect>{% endif %}
+      <text class="stat-num" x="{{ x + bar_w / 2 }}" y="{{ top + h - bh - 6 }}">{{ m.count }}</text>
+      <text class="stat-tick" x="{{ x + bar_w / 2 }}" y="{{ top + h + 18 }}">{{ m.label }}{% if m.partial %}*{% endif %}</text>
+    </g>{% endfor %}
+  </svg>
+  <p class="muted">* this month so far. Counts profiles created that month that still exist.</p>{% endif %}
+
+  <div class="grid">
+    <div>
+      <h4 class="stat-heading">Planning</h4>
+      <table class="stat-table"><tbody>
+        <tr><td>Pilots with a saved plan</td><td>{{ u.planned }}</td></tr>
+        <tr><td>Pilots running a plan (active plan)</td><td>{{ u.active_plan }}</td></tr>
+        {% for w in u.planning %}<tr><td>Saved a plan in the last {{ w.label }}</td><td>{{ w.pilots }} pilot{{ 's' if w.pilots != 1 }} · {{ w.plans }} plan{{ 's' if w.plans != 1 }}</td></tr>{% endfor %}
+      </tbody></table>
+    </div>
+    <div>
+      <h4 class="stat-heading">Community</h4>
+      <table class="stat-table"><tbody>
+        <tr><td>Feedback reports</td><td>{{ u.community.reports }} · {{ u.community.published }} on GitHub</td></tr>
+        <tr><td>Quick notes</td><td>{{ u.community.notes }}</td></tr>
+        <tr><td>Votes</td><td>{{ u.community.votes }} by {{ u.community.voters }} pilot{{ 's' if u.community.voters != 1 }}</td></tr>
+      </tbody></table>
+    </div>
+    <div>
+      <h4 class="stat-heading">Largest alliances</h4>
+      <table class="stat-table"><tbody>
+        {% for a in u.alliances %}<tr><td>{{ a.name }}</td><td>{{ a.pilots }}</td></tr>{% else %}<tr><td class="muted" colspan="2">No alliances yet</td></tr>{% endfor %}
+        <tr><td class="muted">No alliance</td><td>{{ u.no_alliance }}</td></tr>
+      </tbody></table>
+    </div>
+  </div>
+  <p class="muted">Active = signed in or used the site in that window. A removed profile takes its history with it, sessions
+    expire and each pilot keeps only their most recent plans, so these are current snapshots and recent windows, not a
+    month-by-month usage history.</p>
+</article>
+
 <article>
   <header><strong>Who can log in</strong> {% if not gate %}<span class="muted">(the invite gate is off in local mode; this list applies in production)</span>{% endif %}</header>
   <form method="post" action="/admin/access/open" class="inline">

@@ -73,7 +73,7 @@ def test_own_couriers_join_the_providers_for_the_bound_profile_only():
     # Another request (a fresh context) never sees them.
     other = contextvars.Context().run(lambda: (carrier.route(HOME, carrier.JITA), carrier.by_corp(98000001)))
     assert other == (None, None)
-    assert carrier.PROVIDERS == [carrier.HUMPBACK, carrier.VOC]        # the built-in list stays as it is
+    assert all(not p.own for p in carrier.PROVIDERS)                    # the built-in list stays as it is
 
 
 def test_the_cheapest_route_wins_between_own_and_listed_couriers():

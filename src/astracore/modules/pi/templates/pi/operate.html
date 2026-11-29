@@ -498,11 +498,13 @@
     <div class="card"><div class="v">{{ earned.market_sales|isk }}</div><div class="l">market sales (PI)</div></div>
     <div class="card"><div class="v">{{ earned.buyback|isk }}</div><div class="l">Buyback payouts</div></div>
     <div class="card"><div class="v">{{ (-earned.courier_costs)|isk }}</div><div class="l">Courier rewards paid</div></div>
-    <div class="card"><div class="v">{{ (-earned.taxes)|isk }}</div><div class="l">POCO, sales &amp; broker taxes</div></div>
-    <div class="card"><div class="v {{ 'ok' if earned.net > 0 else '' }}">{{ earned.net|isk }}</div><div class="l">net · {{ earned.net_per_day|isk }}/day</div></div>
+    <div class="card"><div class="v">{{ (-earned.taxes)|isk }}</div><div class="l">POCO, sales &amp; broker taxes{% if not earned.selling_costs_known %} (incomplete){% endif %}</div></div>
+    <div class="card"><div class="v">{{ (-earned.input_costs)|isk }}</div><div class="l">PI inputs bought{% if not earned.inputs_known %} (incomplete, not deducted){% endif %}</div></div>
+    <div class="card"><div class="v {{ 'ok' if earned.net > 0 else '' }}">{{ earned.net|isk }}</div><div class="l">{{ 'net after inputs' if earned.inputs_known else 'proceeds before inputs' }} · {{ earned.net_per_day|isk }}/day</div></div>
     <div class="card"><div class="v">{{ (plan.totals.isk_per_day if plan and plan.totals else none)|isk }}</div><div class="l">active plan expects / day</div></div>
     <div class="card"><div class="v">{{ earned.balance|isk }}</div><div class="l">wallet balance (all characters)</div></div>
   </div>
+  <p class="muted compact-copy">{% if earned.inputs_known %}Net is PI sales and buyback payouts, less courier rewards, taxes and fees AstraCore can match to PI trades, less PI goods your characters bought on the market. Like the plan forecast, it charges bought inputs; unlike it, it counts trades in this window, not a steady day.{% else %}Proceeds before inputs: PI goods your characters bought aren't deducted, because the purchase history didn't load for every character (or was last refreshed before AstraCore kept purchases). Refresh before comparing it with the plan forecast, which does charge bought inputs.{% endif %}{% if not earned.selling_costs_known %} Some wallet journals didn't load, so taxes, fees and courier rewards may be missing.{% endif %}</p>
 </div>
 </section>
 {% endblock %}

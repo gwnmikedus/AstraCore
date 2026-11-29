@@ -90,6 +90,6 @@ def test_legacy_regional_plan_exports_keep_conditional_value_evidence(browser, e
     assert selling.HOME_SALE_NOTE in markdown.text
     assert selling.LABELS['local_buy'] in markdown.text
     exported = client.get(f'/pi/export/plan.csv?plan={run}')
-    rows = list(csv.DictReader(io.StringIO(exported.text)))
+    rows = [row for row in csv.DictReader(io.StringIO(exported.text)) if row['planet']]   # colony rows (#407)
     assert rows and all(row['valuation_note'] == selling.HOME_SALE_NOTE for row in rows)
-    assert [float(row['isk_per_day']) for row in rows] == [col['value_per_day'] for col in plan['colonies']]
+    assert [float(row['value_added_per_day']) for row in rows] == [col['value_per_day'] for col in plan['colonies']]

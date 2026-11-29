@@ -324,15 +324,30 @@ def earnings(pi: PIData, characters: List[dict], days: int = 7) -> dict:
     before transaction ids were kept, it has the sale's timestamp) and a `brokers_fee` when it
     belongs to a PI sell order AstraCore still sees (its context is the order id, or it has the
     order's issue time). Fees of PI orders that already closed before the last refresh can be
-    missed: Earned may under-count those fees, but never books a non-PI fee."""
+    missed: Earned may under-count those fees, but never books a non-PI fee.
+
+    PI goods the characters bought in the window (factory inputs) are `input_costs` and come off `net`,
+    so it compares with the Plan forecast, which also charges bought inputs (#407). `inputs_known` /
+    `selling_costs_known` say whether every character's wallet transactions / journal came through:
+    when inputs aren't known (a failed request, or data synced before purchases were kept) `net` is
+    proceeds less known selling costs only, `basis` "before_inputs", and Operate labels it so."""
     cutoff = time.time() - days * 86400
-    sales = buyback = costs = 0.0
+    sales = buyback = costs = inputs = 0.0
     taxes = 0.0
+    inputs_known = selling_known = bool(characters)
     locs = locations()
     shipments = {c["contract_id"] for ch in characters for c in ch.get("contracts", []) if pi_shipment(c, locs)}
     buybacks = {c["contract_id"] for ch in characters for c in ch.get("contracts", []) if pi_buyback(c)}
     for ch in characters:
         w = ch.get("wallet") or {}
+        done = w.get("complete") or {}
+        if not w or "purchases" not in w or done.get("transactions") is False:
+            inputs_known = False
+        if not w or done.get("journal") is False:
+            selling_known = False
+        for t in w.get("purchases", []):
+            if (_ts(t["date"]) or 0) >= cutoff:
+                inputs += t["qty"] * t["unit_price"]
         pi_sales = w.get("sales", [])
         sale_ids = {t["transaction_id"] for t in pi_sales if t.get("transaction_id")}
         sale_times = {t["date"] for t in pi_sales if t.get("date")}
@@ -359,9 +374,14 @@ def earnings(pi: PIData, characters: List[dict], days: int = 7) -> dict:
                 taxes += -amt
             elif ref == "brokers_fee" and (ctx in order_ids or j["date"] in order_times):
                 taxes += -amt
-    net = sales + buyback - costs - taxes
+    before_inputs = sales + buyback - costs - taxes
+    net = before_inputs - inputs if inputs_known else before_inputs
     return {"days": days, "market_sales": round(sales), "buyback": round(buyback),
-            "courier_costs": round(costs), "taxes": round(taxes), "net": round(net),
+            "proceeds": round(sales + buyback), "courier_costs": round(costs), "taxes": round(taxes),
+            "selling_costs": round(costs + taxes), "input_costs": round(inputs),
+            "inputs_known": inputs_known, "selling_costs_known": selling_known,
+            "basis": "after_inputs" if inputs_known else "before_inputs",
+            "net_before_inputs": round(before_inputs), "net": round(net),
             "net_per_day": round(net / days),
             "balance": round(sum((ch.get("wallet") or {}).get("balance", 0) or 0 for ch in characters))}
 

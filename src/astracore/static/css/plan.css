@@ -107,3 +107,17 @@
 .demand-why { margin: 4px 0 0; }
 .demand-why summary { min-height: 0; }
 .demand-why p { margin: 4px 0 0; max-width: 32ch; }
+
+/* Answer-card figures stay inside the card at every width and at 200% zoom (#411). A label may wrap; a figure with
+   several parts (cargo · contracts, hub · trip time) wraps between its parts only, never inside a number and its unit.
+   One that still can't fit stacks under its label, and the card's own text breaks long words instead of overflowing. */
+.page-guide .metrics { grid-template-columns: minmax(0, 1fr) minmax(min-content, max-content); }
+.page-guide .metrics > span { min-width: 0; }
+.page-guide .metrics > span:nth-child(even):has(.nw) { white-space: normal; text-align: right; }
+.page-guide .metrics .nw { white-space: nowrap; }
+.page-guide .opt .res, .page-guide .opt .answer-notes { overflow-wrap: anywhere; }
+@container (max-width: 220px) {
+  .page-guide .metrics { grid-template-columns: minmax(0, 1fr); }
+  .page-guide .metrics > span:nth-child(odd) { white-space: normal; }
+  .page-guide .metrics > span:nth-child(even):has(.nw) { text-align: left; }
+}

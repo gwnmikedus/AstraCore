@@ -1178,24 +1178,28 @@ function paintAnswerFigures(el, detailsKey, o, parts) {
 
 // Own trip figures on an answer card (planner/haul.py): cargo per trip, how far the hub is (#389), and a warning
 // when the trip needs several freighter loads or the plan mostly resells bought inputs.
+// A figure with several parts wraps between them only, never inside a number and its unit (#411).
+const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="nw">${p}</span>`).join(' · ');
 function tripRow(trip) {
-  return [AC.icon('truck') + 'Haul / trip', `${m3(trip.trip_m3)}${trip.trips > 1 ? ` · ${trip.trips} loads` : ''}`];
+  return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
 // The hub and its gate distance; a labelled estimate while the distance isn't known. None for plans saved before.
 function hubRow(trip) {
   if (!trip.hub) return null;
-  return [AC.icon('map-pin') + 'Trip to hub', trip.jumps == null ? `${trip.hub} · ≈ ${trip.minutes_per_trip} min (estimate)`
-    : `${trip.hub} · ${trip.jumps} jumps`];
+  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), trip.jumps == null
+    ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`)];
 }
-// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs.
+// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
+// below counts one leg's contracts, so each number says which it covers (#411).
 function courierRow(c) {
-  return [AC.icon('truck') + 'Courier / batch', `${m3(c.trip_m3)}${c.contracts > c.legs.length ? ` · ${c.contracts} contracts` : ''}`];
+  return [AC.icon('truck') + 'Courier / batch', figureParts(m3(c.trip_m3),
+    c.contracts > c.legs.length && `${c.contracts} contracts${c.legs.length > 1 ? '</span> <span class="nw">on all legs' : ''}`)];
 }
 function tripWarningHTML(trip) {
   if (!trip) return '';
   const out = [];
   if (trip.over_capacity && trip.legs) out.push(...trip.legs.filter(l => l.contracts > 1).map(l =>
-    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts).`));
+    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts on this leg).`));
   else if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
   if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';

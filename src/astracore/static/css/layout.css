@@ -71,3 +71,19 @@
   :is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) h1 { font-size: var(--fs-3xl); }
   :is(.page-guide, .page-planner, .page-operate, .page-area, .page-settings, .page-profile, .page-glossary, .page-admin, .page-connect, .page-reset) #main-content :is(.context-header, .ac-page-header) { grid-template-columns: minmax(0, 1fr); row-gap: var(--space-1); }
 }
+
+/* Admin → Statistics (#445). */
+.page-admin .stat-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-5); }
+.page-admin .stat-tile { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-3) var(--space-4); border: var(--stroke-hair) solid var(--line); }
+.page-admin .stat-value { font-family: var(--font-mono); font-variant-numeric: tabular-nums; font-size: var(--fs-3xl); line-height: 1.1; color: var(--ink); }
+.page-admin .stat-label { font-size: var(--fs-sm); color: var(--ink-muted); }
+.page-admin .stat-heading { margin: var(--space-4) 0 var(--space-2); }
+.page-admin .stat-chart { display: block; width: 100%; max-width: 480px; height: auto; }
+.page-admin .stat-axis { stroke: var(--line); stroke-width: 1; }
+.page-admin .stat-bar { fill: var(--scan); }
+.page-admin .stat-bar.partial { fill-opacity: .55; }
+.page-admin .stat-hit { fill: transparent; }
+.page-admin .stat-month:hover .stat-bar { fill-opacity: .8; }
+.page-admin .stat-num, .page-admin .stat-tick { text-anchor: middle; font-family: var(--font-mono); font-size: var(--fs-sm); fill: var(--ink-muted); }
+.page-admin .stat-num { fill: var(--ink); }
+.page-admin .stat-table td:last-child:not([colspan]) { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }

@@ -11,6 +11,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Resp
 
 from astracore import config, db
 
+from . import stats as usage_stats
 from . import accounts, contributors, freshness, registry, releases, sessions
 from .auth import bundle_active, missing_required
 from .web import redirect, render
@@ -408,7 +409,8 @@ async def admin(request: Request):
                   me=_admin(request)["id"], admin_ids=sorted(config.ADMIN_CHARACTER_IDS),
                   stats={"profiles": n_profiles, "characters": n_chars, "sessions": n_sessions,
                          "solving": GATE.running, "waiting": GATE.waiting},
-                  routes=carrier.routes_cached(), routes_info=carrier.routes_info(), mode=config.MODE)
+                  routes=carrier.routes_cached(), routes_info=carrier.routes_info(), mode=config.MODE,
+                  stats_usage=usage_stats.collect())
 
 
 async def _entity_names(ids) -> dict:

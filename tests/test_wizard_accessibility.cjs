@@ -203,7 +203,7 @@ test('Products starts with market access, and explains why no tier changes a hom
   const html = context.cannotChangeHTML(step, res);
   assert.match(html, /None of these answers changes your plan\./);
   assert.match(html, /No courier or trade hub is reachable from Fictional Home, so every product is valued at your home market \(Fictional Region\) only: P3 and P4 have few or no buyers there/);
-  assert.match(html, /Regional estimate\./);                       // the home-sale caveat isn't lost
+  assert.doesNotMatch(html, /Regional estimate\./);                // said on the cards, not again here
 
   res[2] = {...card(40e6), mix: 'P2'};                              // P2 pays, P3 and P4 add nothing
   res[3] = {...card(40e6), mix: 'P2'}; res[4] = {...card(40.1e6), mix: 'P2'};

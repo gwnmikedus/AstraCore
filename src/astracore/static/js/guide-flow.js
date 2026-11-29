@@ -174,8 +174,7 @@
     if (!card || card.error) return null;
     const reasons = [];
     if (card.home_sale_unverified) reasons.push(['regional',
-      `it sells into regional buy orders${homeMarket ? ` in ${homeMarket}` : ''}. AstraCore can’t verify where those buyers are, ` +
-      'how far their buy-order range reaches or whether you can dock there, and delivery is not priced']);
+      `it sells into regional buy orders${homeMarket ? ` in ${homeMarket}` : ''} whose buyers, range and access AstraCore can’t verify`]);
     if (card.self_haul) {
       const trip = card.self_haul_trip;
       const named = trip ? (trip.hubs || []).filter(h => h.out_m3 || h.in_m3).map(h => h.hub) : [];

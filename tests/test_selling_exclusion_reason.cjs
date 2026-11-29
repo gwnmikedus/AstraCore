@@ -20,8 +20,8 @@ test('an answer that can be suggested has no exclusion reason', () => {
 test('a regional home-market answer names the buyer, order range and access it cannot verify', () => {
   const why = FLOW.exclusionReason({home_sale_unverified: true}, {homeMarket: 'Fictional Region'});
   assert.deepEqual(Array.from(why.keys), ['regional']);
-  assert.match(why.text, /^Not suggested: it sells into regional buy orders in Fictional Region\./);
-  assert.match(why.text, /where those buyers are, how far their buy-order range reaches or whether you can dock there/);
+  assert.match(why.text, /^Not suggested: it sells into regional buy orders in Fictional Region whose/);
+  assert.match(why.text, /whose buyers, range and access AstraCore can’t verify/);
 });
 
 test('own hauling says whether its trip time is known, estimated or missing', () => {
@@ -107,13 +107,13 @@ for (const [name, trip, reason] of [['known', known, /12 jumps to Jita/], ['unkn
     // The lower regional card has its own reason, without claiming it earns more.
     const home = ctx.exclusionNoteHTML(step, step.options[2], ctx.results.sell.nohaul, ctx.results.sell, rec);
     assert.match(home, /^<p[^>]*data-reasons="regional"/);
-    assert.match(home, /Not suggested: .*buy-order range/);
+    assert.match(home, /Not suggested: .*range and access AstraCore can’t verify/);
     // Before every card is in there is no suggestion to compare with, but the reason still shows.
     assert.match(ctx.exclusionNoteHTML(step, step.options[1], ctx.results.sell.self, ctx.results.sell, null), /^<p[^>]*>.?\s*Not suggested/);
-    // The advice under the cards names the higher answer and its reason.
+    // The advice under the cards names the higher answer and points to its card for the reason.
     const advice = ctx.advice(step, rec, rec);
-    assert.match(advice, /<b>Haul to Jita \/ Amarr myself<\/b> shows more ISK but isn't suggested: /);
-    assert.match(advice, reason);
+    assert.match(advice, /<b>Haul to Jita \/ Amarr myself<\/b> shows more ISK but isn't suggested: its card says why\./);
+    assert.doesNotMatch(advice, reason);   // the reason is on the card, said once
   });
 }
 

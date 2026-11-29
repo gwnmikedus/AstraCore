@@ -47,17 +47,15 @@ test('an own-trip answer that makes no trip is never suggested and says why', ()
 
 test('a manually chosen self-haul answer explains missing trip cost instead of claiming it is worth it', () => {
   const {ctx, step} = fixture();
-  const html = ctx.advice(step, 'courier', 'self');
-  assert.match(html, /exclude loss risk, and fuel unless you haul in a jump freighter/);
-  assert.match(html, /includes the trip itself \(the jumps to the hub and back/);
-  assert.doesNotMatch(html, /worth it|suggest|extra effort/);
+  // Say it once: the self-haul card already says what isn't priced, so no advice box repeats it or calls it worth it.
+  assert.equal(ctx.advice(step, 'courier', 'self'), '');
 });
 
 test('no priced alternatives means no automatic suggestion, while self-haul remains selectable', () => {
   const {ctx, step} = fixture();
   ctx.results.sell.courier = {error: 'No courier available'};
   assert.equal(ctx.recommend(step), null);
-  assert.match(ctx.advice(step, null, 'self'), /compare the cargo per trip yourself/);
+  assert.equal(ctx.advice(step, null, 'self'), '');   // the card's own note says why it isn't suggested
   assert.equal(step.options.length, 2);
 });
 
@@ -71,9 +69,7 @@ test('regional home estimates cannot justify an automatic effort recommendation'
   const {ctx, step} = fixture();
   ctx.results.sell.self = {income: 200e6, minutes: 1, home_sale_unverified: true};
   assert.equal(ctx.recommend(step), 'courier');
-  const html = ctx.advice(step, 'courier', 'self');
-  assert.match(html, /buy-order range and access/);
-  assert.doesNotMatch(html, /worth it|suggest/);
+  assert.equal(ctx.advice(step, 'courier', 'self'), '');   // its card carries the regional caveat, once
   ctx.results.sell.courier.home_sale_unverified = true;
   assert.equal(ctx.recommend(step), null);
   assert.equal(step.options.length, 2);

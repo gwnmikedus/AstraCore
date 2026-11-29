@@ -106,22 +106,28 @@
 .demand-why summary { min-height: 0; }
 .demand-why p { margin: 4px 0 0; max-width: 32ch; }
 
-/* ---- answer cards (#455) ----------------------------------------------------------------------------------
-   Rows line up across the cards of a question: icon, name, blurb, then the figures, the "More figures" toggle and
-   the notes each share one track (subgrid), so a card with an extra figure doesn't push its neighbours' toggles
-   and notes out of line.
+/* ---- answer cards (#455, #457) ---------------------------------------------------------------------------
+   Every line of a card sits on the same horizontal line as in the cards next to it, like a table: the cards share
+   one grid's rows (subgrid all the way down) — icon, name, blurb, the ISK line, its bar, each key figure, the
+   "More figures" toggle and the notes. guide.js sets how many key-figure rows the question needs (--figure-rows,
+   the longest list among its cards); a card with fewer leaves its last rows empty, so nothing below them moves.
+   Never put size containment (container-type) on a card or its figures: it silently turns the subgrid off.
    Figures can't leave the card at any width or zoom: each is a row of label and value that wraps the value onto
-   its own right-aligned line when both don't fit. Labels stay short (qualifiers go after the value, in <small>),
-   a value with several parts breaks between its parts first and inside one only when that part alone is wider
-   than the card. Build rows with metricsHTML() / figureParts() in guide.js, never a bare nowrap value. */
-.page-guide .opt { grid-row: span 6; }
-.page-guide .opt .res { grid-row: span 3; display: grid; grid-template-rows: subgrid; row-gap: 0; align-content: start; min-width: 0; }
+   its own right-aligned line when both don't fit. Labels stay short, a value with several parts breaks between
+   its parts first. Build rows with metricsHTML() / figureParts() in guide.js, never a bare nowrap value.
+   A note several cards would repeat is said once under the cards (#card-notes). */
+.page-guide .opts { --figure-rows: 2; --fig-rows: 4; --res-rows: 6; --card-rows: 9; }
+.page-guide .opt { grid-row: span var(--card-rows); }
+.page-guide .opt .res { grid-row: span var(--res-rows); display: grid; grid-template-rows: subgrid; row-gap: 0; min-width: 0; }
+.page-guide .opt .answer-figures { grid-row: span var(--fig-rows); display: grid; grid-template-rows: subgrid; row-gap: 0; min-width: 0; }
+.page-guide .opt .answer-figures > .metrics { grid-row: span var(--figure-rows); display: grid; grid-template-rows: subgrid; row-gap: 0; }
 .page-guide .opt .res, .page-guide .opt .answer-notes { overflow-wrap: anywhere; }
 .page-guide .opt .isk { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); }
 .page-guide .opt .isk-u { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .page-guide .opt .isk-u .help-btn, .page-guide .metric-k .help-btn { margin: 0; flex: none; min-height: 20px; height: 20px; min-width: 20px; }
-.page-guide .metrics { display: grid; row-gap: var(--space-1); font-size: var(--fs-sm); line-height: 20px; }
-.page-guide .metric { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--space-3); min-width: 0; }
+.page-guide .metrics { display: grid; font-size: var(--fs-sm); line-height: 20px; }
+.page-guide .metric { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--space-3);
+  min-width: 0; padding-block: 2px; }
 .page-guide .metric-k { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-muted); }
 .page-guide .metric-k .ic { width: 14px; height: 14px; flex: none; }
 .page-guide .metric-k .help-btn { margin-left: calc(-1 * var(--space-1)); }
@@ -131,6 +137,9 @@
 .page-guide .metric-v .nw { display: inline-block; max-width: 100%; }
 .page-guide .metric-v small { font: 400 var(--fs-xs)/1 var(--font-sans); color: var(--ink-muted); }
 .page-guide .metrics .more { color: var(--status-warn) !important; } .page-guide .metrics .less { color: var(--status-ok) !important; }
+.page-guide .card-notes { max-width: 780px; font-size: var(--fs-sm); color: var(--ink-muted); }
+.page-guide .card-notes:empty { display: none; }
+.page-guide .card-notes .card-note-for { margin-top: var(--space-2); color: var(--ink); }
 
 /* ---- the tracker is the progress: no second "x% complete" or "Step n of m" line next to it (phones keep the step
    name, where the tracker hides its labels) */
@@ -138,10 +147,9 @@
 .page-guide .guide-progress { justify-content: flex-end; }
 @media (max-width: 760px) { .page-guide .guide-progress { justify-content: space-between; } }
 
-/* "Your pick" and "Suggested" sit above the card's icon on one line; a card too narrow for both words keeps their
-   icons (the words stay for screen readers) instead of running past the edge. */
-.page-guide .opt { container: answer-card / inline-size; }
-.page-guide .opt .badges { right: var(--space-4); }
-@container answer-card (max-width: 230px) {
+/* "Your pick" and "Suggested" sit above the card's icon on one line; when the card is too narrow for both words
+   they keep their icons (the words stay for screen readers). The badge strip is its own container: never the card. */
+.page-guide .opt .badges { right: var(--space-4); container-type: inline-size; }
+@container (max-width: 150px) {
   .page-guide .opt .badge .badge-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

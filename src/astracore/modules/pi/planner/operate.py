@@ -282,9 +282,15 @@ def _by_courier(c: dict) -> bool:
     return bool(c.get("carrier") or c.get("voc"))
 
 
+def _by_buyback(c: dict) -> bool:
+    """An item exchange with a known buyback (static_data/buyback.py), or with a courier corporation (VOC ran both;
+    rows read before #430 only have the courier flag)."""
+    return bool(c.get("buyback") or _by_courier(c))
+
+
 def pi_buyback(c: dict) -> bool:
-    """A buyback (item exchange) by the courier corporation with PI products in it."""
-    return c.get("type") == "item_exchange" and bool(_by_courier(c)) and bool(c.get("pi"))
+    """A buyback (item exchange with a known buyback) with PI products in it."""
+    return c.get("type") == "item_exchange" and _by_buyback(c) and bool(c.get("pi"))
 
 
 def pipeline(pi: PIData, books: Dict[int, dict], characters: List[dict]) -> dict:
@@ -310,10 +316,10 @@ def pipeline(pi: PIData, books: Dict[int, dict], characters: List[dict]) -> dict
                 if not pi_shipment(c, locs):
                     continue  # command centers, starter stock coming in or other goods: not a PI shipment
                 (courier if active else done).append({**row, "kind": f"{c.get('carrier_name') or 'VOC'} courier"})
-            elif c["type"] == "item_exchange" and _by_courier(c):
+            elif c["type"] == "item_exchange" and _by_buyback(c):
                 if not row["items"]:
                     continue  # a courier contract without PI products in it
-                (buyback if active else done).append({**row, "kind": "Buyback"})
+                (buyback if active else done).append({**row, "kind": c.get("buyback_name") or "Buyback"})
             elif c.get("pi") and active:
                 other.append(row)
         for o in ch.get("orders", []):

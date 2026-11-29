@@ -1,7 +1,8 @@
 """Turning PI products into liquid ISK: compare every channel per product.
 
 Channels (net value per unit; regional home-market values exclude unverified delivery):
-  buyback     a buyback: % of Jita buy, sold where you are (no hauling). Only when the courier has one.
+  buyback     a buyback: % of Jita buy per tier, sold where it is (no courier). Only when the profile has one
+              (static_data/buyback.py: its own alliance / corp buyback, or an active built-in one).
   jita_buy    courier to Jita, sell into buy orders (instant).
   jita_sell   courier to Jita, list sell orders (more ISK, slower, needs relisting). Only valued
               when there is evidence it sells: the hub's sell book loaded and recent trades in its region
@@ -21,6 +22,7 @@ from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
 
 from ..settings import Settings, hour_value
+from ..static_data import buyback as buyback_mod
 from ..static_data import carrier, destinations, markets
 from ..static_data.sde_loader import PIData
 
@@ -82,9 +84,15 @@ def home_sale_unverified(result: dict) -> bool:
 
 
 def buyback_fraction(s: Settings, tier: int) -> float:
-    if tier <= 1:
-        return s.buyback_pct_p1 / 100.0
-    return s.buyback_pct / 100.0
+    """Share of Jita buy the profile's buyback pays for this tier (0 = none, or it refuses the tier)."""
+    bb = buyback_mod.for_settings(s)
+    return bb.fraction(tier) if bb else 0.0
+
+
+def buyback_for(s: Settings, local: bool) -> Optional[buyback_mod.Buyback]:
+    """The buyback this profile can sell to from a drop-off (`local` = in a home-market region), or None."""
+    bb = buyback_mod.for_settings(s)
+    return bb if bb and bb.serves(local) else None
 
 
 HUB_SYSTEMS = {"jita": "Jita", "amarr": "Amarr"}
@@ -177,12 +185,14 @@ def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], i
     return best or (None, 0)
 
 
-def coverage(dropoff: str, area: Optional[dict]) -> dict:
-    """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access."""
+def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None) -> dict:
+    """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access.
+    `buyback` is the profile's buyback (`s`) as buyback.Buyback.summary() when it is offered here, else False."""
     origin, jumps = courier_origin(dropoff, area)
     local = in_home(dropoff, area)
     courier = any(carrier.route(origin or dropoff, dest) for dest in (carrier.JITA, carrier.AMARR))
-    out = {"local": local, "buyback": local and carrier.has_buyback(), "courier": courier,
+    bb = buyback_for(s, local) if s is not None else None
+    out = {"local": local, "buyback": bb.summary() if bb else False, "courier": courier,
            "trade_hub": dropoff in HUB_SYSTEMS.values(),
            # coalition markets a courier takes this drop-off's products to (Settings.use_coalition)
            "coalition": [m.system for m in destinations.coalition_markets()
@@ -211,10 +221,9 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
     broker = s.broker_fee_pct / 100.0
     jita_buy = b.get("jita_buy", 0.0)
     out: Dict[str, float] = {}
-    if s.use_buyback and jita_buy and local and carrier.has_buyback():
-        frac = buyback_fraction(s, tier)
-        if frac > 0:
-            out["buyback"] = frac * jita_buy
+    bb = buyback_for(s, local) if s.use_buyback and jita_buy else None
+    if bb and bb.fraction(tier) > 0:
+        out["buyback"] = bb.fraction(tier) * jita_buy
     for hub_key, dest in (("jita", carrier.JITA), ("amarr", carrier.AMARR)):
         if not getattr(s, f"use_{hub_key}"):
             continue
@@ -364,6 +373,27 @@ def compare_table(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
     return rows
 
 
+def buyback_batch(bb: Optional[buyback_mod.Buyback], dropoff: str, net: float) -> dict:
+    """What a buyback batch says: the buyback's name, where to contract it and to whom (#430)."""
+    if not bb:
+        return {}
+    where = bb.location or dropoff
+    if bb.site:
+        how = (f"Paste the list at {bb.site}, then create an Item Exchange contract to {bb.assign_to} at {where} "
+               f"with the reference it gives you.")
+    else:
+        how = (f"Create an Item Exchange contract to {bb.assign_to} at {where} for about {net:,.0f} ISK "
+               f"({bb.rates()}), or the price your buyback quotes.")
+    out = {"label": f"Buyback: {bb.name}",
+           "buyback": {"name": bb.name, "location": where, "site": bb.site, "own": bb.own, "rates": bb.rates()},
+           "contract": {"type": "Item Exchange", "assign_to": bb.assign_to, "location": where, "site": bb.site,
+                        "price": round(net), "how": how}}
+    here = (dropoff or "").casefold()
+    if bb.location and here and not bb.location.casefold().startswith(here):
+        out["note"] = f"Take it from {dropoff} to {bb.location} first: that trip isn't priced."
+    return out
+
+
 def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
               units_per_day: Dict[int, float], per_day: bool = True, local: bool = True,
               origin: Optional[str] = None, origin_jumps: int = 0, self_haul: bool = False,
@@ -488,10 +518,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                 batch["contract"]["move_first"] = (f"{carrier.route_provider(r).name if carrier.route_provider(r) else 'The courier'} doesn't pick up in {dropoff}: move it to {origin} first "
                                                    f"({origin_jumps} jumps), then create the contract there.")
         elif c == "buyback":
-            bb = carrier.buyback_provider()
-            batch.update(contract={"type": "Item Exchange", "assign_to": bb.corp_name if bb else "the buyback", "location": dropoff,
-                                   "how": f"Paste the list at {carrier.buyback_site()}, then create the contract "
-                                          f"with the reference it gives you."})
+            batch.update(buyback_batch(buyback_for(s, local), dropoff, net))
         batch["net"] = round(net)
         if c.endswith("_self"):
             total += net

@@ -1,8 +1,8 @@
-"""Courier (and buyback) providers AstraCore prices hauling with.
+"""Courier providers AstraCore prices hauling with (buybacks are their own list: buyback.py).
 
 Every provider is one ``Provider`` in ``PROVIDERS``: who it is (name, corporation, site), where its
 tariff comes from (an optional live source with its own parser, read at most once a day, and
-fallback routes recorded by hand), whether it runs a buyback, and whether it is active by default.
+fallback routes recorded by hand), and whether it is active by default.
 The planner uses every *active* provider and, per route, the cheapest one. ``ASTRACORE_COURIERS``
 (comma-separated ids) overrides which providers are active without a code change, for example
 ``humpback,voc`` when VOC runs again.
@@ -79,9 +79,6 @@ class Provider:
     pickup_regions: Dict[str, str] = field(default_factory=dict)   # pickup system -> its region
     source_url: str = ""           # live tariff (read at most once a day); empty = fallback only
     parse: Optional[Callable[[str], List[dict]]] = None
-    buyback_site: str = ""
-    buyback_locations: Tuple[str, ...] = ()
-    buyback_note: str = ""
     extra: Dict[str, str] = field(default_factory=dict)
     own: bool = False              # a pilot's own courier rates (#428), for their profile only
     # Couriers that quote any route they serve (#429): the calculator URL for (origin, dest), and its answer as
@@ -201,11 +198,9 @@ HUMPBACK = Provider(
 VOC = Provider(
     id="voc", name="VOC", full_name="VOC Hauling", corp_name="United East-Indian Compagnie", corp_id=98527816,
     site="https://vochauling.com/",
-    about="Courier and buyback service in Delve.",
+    about="Courier service in Delve.",
     recorded="10 October 2026", active_default=False, status="Stopped in November 2026.",
     source_url="https://vochauling.com/", parse=parse_voc,
-    buyback_site="https://buyback.vochauling.com/", buyback_locations=("7G-QIG", "Q-02UL", "RF-K9W"),
-    buyback_note="90% of Jita buy for P2–P4, P1 refused (appraisal at 7G-QIG on 10 October 2026).",
     pickup_regions={s: "Delve" for s in ("7G-QIG", "E3OI-U", "Q-02UL", "RF-K9W")},
     fallback=tuple((o, d, f, m, 1.0, 165_000, "") for o in ("7G-QIG", "E3OI-U", "Q-02UL", "RF-K9W")
                    for d, f, m in ((AMARR, 20_000_000, 650), (JITA, 10_000_000, 1000))),
@@ -474,26 +469,8 @@ def by_corp(corp_id) -> Optional[Provider]:
     return next((p for p in known_providers() if corp_id and p.corp_id == corp_id), None)
 
 
-# --------------------------------------------------------------------------- buyback
-def buyback_provider() -> Optional[Provider]:
-    return next((p for p in active_providers() if p.buyback_site), None)
-
-
-def has_buyback() -> bool:
-    return buyback_provider() is not None
-
-
-def buyback_site() -> str:
-    p = buyback_provider()
-    return p.buyback_site if p else ""
-
-
-def buyback_locations() -> List[str]:
-    return [loc for p in active_providers() for loc in p.buyback_locations]
-
-
 def pickup_region(system: str) -> str:
-    """The region of a known courier or buyback pickup ("" if unknown), for when universe data isn't loaded."""
+    """The region of a known courier pickup ("" if unknown), for when universe data isn't loaded."""
     return next((p.pickup_regions[system] for p in known_providers() if system in p.pickup_regions), "")
 
 

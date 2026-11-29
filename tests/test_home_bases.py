@@ -27,7 +27,6 @@ def _couriers(monkeypatch, origins=("NEXT",), provider="Fictional Freight"):
     monkeypatch.setattr(carrier, "route", lambda origin, dest, routes=None:
                         {"origin": origin, "dest": dest} if origin in origins else None)
     monkeypatch.setattr(carrier, "pickup_name", lambda origin: provider)
-    monkeypatch.setattr(carrier, "has_buyback", lambda: False)
     monkeypatch.setattr(markets, "home_regions", lambda: [("Fictional Region", 1)])
 
 

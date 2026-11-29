@@ -186,8 +186,9 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             value = ch.get(c) or 0.0
             depth = b.get(f"{m}_buy_depth") or []
             per_day = units_per_day.get(t, 0.0)
-            row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": selling.label(c),
-                   "side": side, "market": m, "market_label": market_label(m), "qty": round(qty),
+            label = batch.get("label") if side == "buyback" else None    # "Buyback: <name>" (#430)
+            row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": label or selling.label(c),
+                   "side": side, "market": m, "market_label": label or market_label(m), "qty": round(qty),
                    "per_day": round(per_day, 1), "hold": bool(batch.get("hold")),
                    "visible_units": round(sum(u for _, u in depth)), "visible_levels": len(depth),
                    "history": hist, "volume_share": None, "immediate": None, "horizon_days": None,

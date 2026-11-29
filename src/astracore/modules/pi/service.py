@@ -547,7 +547,7 @@ def _sell_side(ctx, res: dict) -> None:
     available = {k for row in res["channels"] for k in row["channels"]}
     res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
     res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
-    res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"])
+    res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])
     res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
     res["demand"] = demand.assess(ctx["pi"], ctx["s"], ctx["books"], history or {},
@@ -790,7 +790,7 @@ def _run_plan(ctx) -> dict:
 
     res = solve_with(base)
     if "error" in res:
-        return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"])}
+        return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])}
     real = demand.realistic_values(res["demand"], base)
     if real:   # at most one extra solve: the GATE slot is held for both
         values = {**base, **real}

@@ -7,6 +7,13 @@
 </label>
 {%- endmacro %}
 
+{% macro text(s, name, label, help='', maxlength=200, type='text') -%}
+<label>{{ label }}
+  <input type="{{ type }}" name="{{ name }}" value="{{ s[name] }}" maxlength="{{ maxlength }}" autocomplete="off">
+  {% if help %}<small>{{ help }}</small>{% endif %}
+</label>
+{%- endmacro %}
+
 {% macro check(s, name, label, help='') -%}
 <input type="hidden" name="__bool_fields__" value="{{ name }}">
 <label><input type="checkbox" role="switch" name="{{ name }}" {% if s[name] %}checked{% endif %}> {{ label }}

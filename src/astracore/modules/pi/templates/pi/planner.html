@@ -63,7 +63,7 @@
     </div>
     <h6 class="selling-label">Turning it into ISK</h6>
     <div class="ctl">
-      <label data-buyback-channel {% if not selling_coverage.buyback %}hidden{% endif %} class="strong-label"><span><input type="checkbox" role="switch" id="use_buyback" {% if not selling_coverage.buyback %}disabled{% endif %}> Buyback</span></label>
+      <label data-buyback-channel {% if not selling_coverage.buyback %}hidden{% endif %} class="strong-label"><span><input type="checkbox" role="switch" id="use_buyback" {% if not selling_coverage.buyback %}disabled{% endif %}> Buyback{% if selling_coverage.buyback %}: {{ selling_coverage.buyback.name }}{% endif %}</span></label>
       <label class="strong-label"><span><input type="checkbox" role="switch" id="use_jita"> Sell at Jita</span></label>
       <label class="strong-label"><span><input type="checkbox" role="switch" id="use_amarr"> Sell at Amarr</span></label>
       <label data-coalition-channel {% if not selling_coverage.coalition %}hidden{% endif %} class="strong-label"><span><input type="checkbox" role="switch" id="use_coalition" {% if not selling_coverage.coalition %}disabled{% endif %}> Coalition markets by courier<span data-coalition-names>{% if selling_coverage.coalition %} ({{ selling_coverage.coalition|join(', ') }}){% endif %}</span></span></label>

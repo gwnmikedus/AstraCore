@@ -165,7 +165,34 @@
     return !!card && (card.basis == null || card.basis === key);
   }
 
-  const api = {answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
+  // Why an answer card is never the suggestion (#409), in the words its card shows: the suggestion leaves out
+  // answers whose figure rests on something the planner can't check or doesn't price, and the card says which.
+  // card = a whatif card; higherThan = the suggested answer's label when this card earns more after time costs.
+  // Returns null for a card that can be suggested, else {keys, text}: keys name the reasons
+  // ('regional' = unverified regional buyer, order range and access; 'policy' = own hauling with a known trip,
+  // never suggested because fuel and loss risk are not priced; 'trip_estimate' = the trip time is an estimate
+  // because the gate distance isn't known; 'trip_unknown' = no trip time at all, as in plans saved before it).
+  function exclusionReason(card, {homeMarket = '', higherThan = ''} = {}) {
+    if (!card || card.error) return null;
+    const reasons = [];
+    if (card.home_sale_unverified) reasons.push(['regional',
+      `it sells into regional buy orders${homeMarket ? ` in ${homeMarket}` : ''}. AstraCore can’t verify where those buyers are, ` +
+      'how far their buy-order range reaches or whether you can dock there, and delivery is not priced']);
+    if (card.self_haul) {
+      const trip = card.self_haul_trip;
+      const to = trip && trip.hub ? ` to ${trip.hub}` : ' to the hub';
+      if (!trip) reasons.push(['trip_unknown', 'it relies on your own trip, whose time isn’t known for this plan, and fuel and loss risk are not priced']);
+      else if (trip.jumps == null || trip.estimated) reasons.push(['trip_estimate',
+        `the trip${to} is an estimate (about ${trip.minutes_per_trip} min per round trip, the gate distance isn’t known), and fuel and loss risk are not priced`]);
+      else reasons.push(['policy',
+        `AstraCore never suggests hauling yourself, because fuel and loss risk are not priced. Your time does include the trip (${trip.jumps} jump${trip.jumps === 1 ? '' : 's'}${to})`]);
+    }
+    if (!reasons.length) return null;
+    const lead = higherThan ? `Earns more than ${higherThan}, but not suggested: ` : 'Not suggested: ';
+    return {keys: reasons.map(r => r[0]), text: lead + reasons.map(r => r[1]).join('. Also, ') + '.'};
+  }
+
+  const api = {exclusionReason, answersKey, cardMatches, resumeStep, continueReason, trackLockReason, planStage, progressScale, stepDirection, marketAccess, cardSelling, alikeAnswers, whereToRun, MOVE_MARGIN, PLAN_STAGES};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AC = Object.assign(root.AC || {}, {guideFlow: api});
 })(typeof window !== 'undefined' ? window : globalThis);

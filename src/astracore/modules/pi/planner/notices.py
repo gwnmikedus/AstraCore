@@ -134,8 +134,8 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
                 f"({plural(planets, 'planet')}, {each} per planet with {plural(cap, 'character')}). "
                 f"Allow more systems to use them.",
                 guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and "
-                       f"each of your {plural(cap, 'character')} can have one colony per planet, so only {room} fit. "
-                       f"Allow more systems to use them.",
+                       + (f"each of your {plural(cap, 'character')} can have" if cap > 1 else "your character can have")
+                       + f" one colony per planet, so only {room} fit. Allow more systems to use them.",
                 steps=("area",))
         each = "one of your colonies" if per_planet == 1 else f"{per_planet} of your colonies"
         return note(
@@ -161,6 +161,13 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
         guided=f"{plural(free, 'slot')} {are} unused: nothing else in your area pays enough for the work at your "
                f"goal. Allow more systems or more of your colonies per planet, or pick a goal that takes on more work.",
         steps=("area", "share", "goal"))
+
+
+def solver_timed_out() -> dict:
+    """The solve hit its safety time limit (optimizer.SOLVER_SAFETY_SECONDS) before its usual number of search steps:
+    the plan is the best found so far, so on a busy server the same answers can give a slightly different plan."""
+    return note("solver_time", "The planner ran out of time; this is the best plan it found. Planning again when the "
+                "server is less busy can give a slightly better one.", level="info")
 
 
 def storage(tight: Sequence[Tuple[str, str]], cycle_days: float) -> dict:

@@ -181,7 +181,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             cands.append((None, st, 0))
             sites[j] = (sid, ht_planets if pi.tier(st.product) == 4 else fac_planets)
     if not cands:
-        return None, planets, scope, {}, NO_FIT, False
+        return None, planets, scope, {}, NO_FIT, {}
 
     w = time_weights(s)
     per_planet = per_planet_cap
@@ -235,8 +235,10 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         # a colony whose storage fills, or whose factory runs out, before the batch is picked up brings its
         # character there sooner (compare.visit_every_days); the solve slows a factory to one extractor cycle
         fill = upkeep.setup_fill_days(pi, st)
-        if fill is not None and st.inputs:
-            fill = max(fill, cycle)
+        if fill is not None:
+            # `_travel` charges one early round per system and rhythm: rhythms to the half day (rounded down, never
+            # fewer rounds than a colony needs) keep that a handful of rows per system
+            fill = (max(fill, cycle) if st.inputs else fill) // 0.5 * 0.5
         sooner = 1 / compare.visit_every_days(s, [fill]) - 1 / compare.visit_every_days(s)
         if sooner > 1e-9:
             tight[sys_of[j]].append((sooner, n[j]))
@@ -367,11 +369,14 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
 
     # A node limit, not a clock, ends the search: the same inputs always give the same plan, however busy
     # the machine is. The plan is found early; the rest of a long search only proves it within SOLVER_GAP.
-    # The time limit is a safety net that a normal solve never reaches.
+    # The time limit is a safety net that a normal solve never reaches; when it does, the plan says so (`timed_out`).
+    limit = max(SOLVER_SAFETY_SECONDS, int(s.solver_time_limit))
+    started = time.time()
     status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=SOLVER_GAP,
-                                          timeLimit=max(SOLVER_SAFETY_SECONDS, int(s.solver_time_limit))))
+                                          timeLimit=limit))
+    timed_out = time.time() - started >= 0.98 * limit
     if prob.objective is None or pulp.value(prob.objective) is None:
-        return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}", False
+        return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}", {"timed_out": timed_out}
     instances = []
     for j, (pid, st, share) in enumerate(cands):
         k = int(round(n[j].value() or 0))
@@ -389,7 +394,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             sources[t][ch] = v.value()
     rounds_bound = _rounds_cost_more(pi, s, w, cands, planets, dist, instances, prices, poco,
                                      max_slots, total_slots)
-    return instances, planets, scope, dict(sources), None, rounds_bound
+    return instances, planets, scope, dict(sources), None, {"rounds_bound": rounds_bound, "timed_out": timed_out}
 
 
 def _rounds_cost_more(pi: PIData, s: Settings, w: dict, cands: List[tuple], planets: Dict[int, dict],
@@ -421,15 +426,18 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
     """The characters' visit rounds as ISK a day for the objective (compare.travel_minutes at the goal's value).
 
     Every character flies a round from the drop-off through the systems of its colonies, once per batch.
-    Stage 1 has no characters yet, so it counts them from below: a system holds at least as many characters as
+    Stage 1 has no characters yet, so it counts them from below (as a fraction: whole counts made the solve slower
+    and its plans no better): a system holds at least as many characters as
     its fullest planet has colonies (one each) and as its colonies fill whole characters' slots (`max_slots`).
     Each of them is charged a round trip from the drop-off to that system: exact for a character that stays in
     one system, more than it flies when it strings two systems on one round. A system with a colony that must
-    be collected or restocked before the batch (`tight`) gets that many more rounds, for one character.
+    be collected or restocked before the batch (`tight`: extra rounds a day, colony count) gets the extra rounds
+    of its tightest colony, for one character, however many colonies share that rhythm (a yes/no per system and
+    rhythm, a few rows per system).
     Stage 2 (`_tighten`) keeps each character in as few and as near systems as it can, and the plan's time
     estimate counts the real rounds. (Counting shared gates one by one made the solve about twice as slow
     without better plans.)"""
-    visits = {sid: pulp.LpVariable(f"v{sid}", lowBound=0, upBound=max(1, n_chars), cat="Integer") for sid in scope}
+    visits = {sid: pulp.LpVariable(f"v{sid}", lowBound=0, upBound=max(1, n_chars)) for sid in scope}
     for sid in scope:
         prob += visits[sid] >= y[sid]
         prob += visits[sid] * max_slots >= pulp.lpSum(by_system.get(sid, []))
@@ -442,8 +450,14 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
         if sid not in scope or w.get("isk_per_minute", 0) <= 0:
             continue
         extra = pulp.LpVariable(f"e{sid}", lowBound=0)    # extra rounds a day to this system
+        rhythms: Dict[float, list] = defaultdict(list)      # extra rounds a day -> colony counts with that rhythm
         for rate, count in rows:
-            prob += extra >= rate * count
+            rhythms[round(rate, 6)].append(count)
+        room = per_planet * len(scope[sid]["planets"])    # the solve never puts more colonies in the system
+        for k, (rate, counts) in enumerate(sorted(rhythms.items())):
+            used = pulp.LpVariable(f"t{sid}_{k}", cat="Binary")    # one yes/no per system and rhythm
+            prob += pulp.lpSum(counts) <= (room or sum(c.upBound or 1 for c in counts)) * used
+            prob += extra >= rate * used
         sooner.append(w["isk_per_minute"] * compare.travel_minutes(1, 2 * dist[sid]) * extra)
     return (w["isk_per_system"] * pulp.lpSum(visits.values())
             + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + pulp.lpSum(sooner))
@@ -1059,7 +1073,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     slots_by_ccu: Dict[int, int] = defaultdict(int)
     for c in eligible:
         slots_by_ccu[int(c["ccu_level"])] += int(c["slots"])
-    instances, planets, scope, sources, err, rounds_bound = _solve(pi, s, systems, hub["system_id"], area, len(eligible),
+    instances, planets, scope, sources, err, flags = _solve(pi, s, systems, hub["system_id"], area, len(eligible),
                                                   total_slots, max_slots, slots_by_ccu, prices, templates,
                                                   overrides, head_yield, eligible, buy or {}, buy_cap or {},
                                                   sell_channels)
@@ -1272,7 +1286,9 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         room = sorted((len(x["planets"]) for x in scope.values()), reverse=True)[:s.max_systems or None]
         warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet, sum(room), len(colonies),
                                              characters=len(eligible),   # the solve's cap: one per character
-                                             rounds_every=compare.visit_every_days(s) if rounds_bound else None))
+                                             rounds_every=compare.visit_every_days(s) if flags["rounds_bound"] else None))
+    if flags["timed_out"]:
+        warnings.append(notices.solver_timed_out())
     if not prices or not any(prices.values()):
         warnings.append(notices.note("no_prices", "No market prices loaded, so ISK values are 0. Refresh prices."))
     return {

@@ -230,3 +230,46 @@ def test_unused_slots_notice_names_the_rhythm_or_the_area():
     # every planet in reach is taken: the room is the reason, not the trips
     full = notices.unused_slots(2, 0, 6, 1, planets=10, colonies=10, characters=3, rounds_every=3.0)
     assert full["steps"] == ["area", "share"] and "room for only 10 colonies" in full["text"]
+
+
+def test_a_solve_that_hits_the_time_limit_says_so_once(pi, monkeypatch):
+    assert not any(w["code"] == "solver_time" for w in _home_plan(pi, effort=100)["warnings"])
+
+    class SlowClock:   # every reading 100 s later than the last: the solve "took" longer than its safety limit
+        now = 0.0
+
+        def time(self):
+            SlowClock.now += 100.0
+            return SlowClock.now
+    monkeypatch.setattr(optimizer, "time", SlowClock())
+    res = _home_plan(pi, effort=100)
+    assert res["colonies"]                                         # still the best plan found
+    notes = [w for w in res["warnings"] if w["code"] == "solver_time"]
+    assert len(notes) == 1 and "ran out of time" in notes[0]["text"] and notes[0]["level"] == "info"
+
+
+def test_one_character_reads_as_one():
+    note = notices.unused_slots(3, 0, 6, 2, planets=4, colonies=4, characters=1)
+    assert "your character can have one colony per planet" in note["guided"] and "1 character can" not in note["guided"]
+
+
+def test_the_solve_charges_early_rounds_once_per_rhythm_like_the_estimate():
+    # One system 3 jumps out, one character, 4 copies of one factory template there (one stage-1 count of 4), each
+    # restocked every 3 days, batches every 7 days: one early round per rhythm, not one per copy.
+    import pulp
+    s = Settings(cycle_days=3, ship_every_days=7, effort=50)
+    w = time_weights(s)
+    sid, dist, copies, fill = 1, 3, 4, 3.0
+    prob = pulp.LpProblem("p", pulp.LpMinimize)
+    n = pulp.LpVariable("n", lowBound=copies, upBound=copies, cat="Integer")
+    y = {sid: pulp.LpVariable("y", cat="Binary")}
+    prob += y[sid] == 1                                          # the system is used
+    rate = 1 / compare.visit_every_days(s, [fill]) - 1 / compare.visit_every_days(s)
+    travel = optimizer._travel(prob, w, {sid: dist}, {sid: {"planets": []}}, y, {}, {sid: [n]},
+                               {sid: [(rate, n)]}, n_chars=1, max_slots=10, per_planet=1)
+    prob += travel
+    prob.solve(pulp.PULP_CBC_CMD(msg=False))
+    res = {"colonies": [{"character_id": 7, "system": "Fictional", "upkeep": {"fill_days": fill}}] * copies,
+           "characters": [{"character_id": 7, "route": {"round_trip_jumps": 2 * dist}}]}
+    stops, jumps = compare.rounds_per_week(res, s)
+    assert pulp.value(travel) == pytest.approx(w["isk_per_minute"] * compare.travel_minutes(stops, jumps) / 7, rel=1e-6)

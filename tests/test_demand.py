@@ -139,8 +139,44 @@ def test_realistic_values_price_flagged_batches_at_what_buyers_pay(pi):  # noqa:
     expected = (300 * row["immediate"]["avg_net"] + 19_700 * row["alternative"]["value"]) / 20_000
     real = demand.realistic_values(alt, {BIOCELLS: row["immediate"]["quoted_net"]})
     assert real[BIOCELLS] == pytest.approx(expected, rel=1e-4)
+    # A held batch ships with a later one, but it still has to sell: the plan counts it, so it is valued too.
     held = {**alt, "rows": [{**row, "hold": True}]}
-    assert demand.realistic_values(held, {BIOCELLS: 10000.0}) == {}    # held batches aren't sold this cycle
+    assert demand.realistic_values(held, {BIOCELLS: row["immediate"]["quoted_net"]}) == real
+
+
+def test_a_held_slow_batch_is_flagged_and_valued_down(pi):  # noqa: F811
+    """A batch held back (the courier fee eats it) that takes months to sell is flagged like any other, with an
+    alternative, and re-planning values it at what it really fetches within the shipping cycle."""
+    s = Settings(use_buyback=False, use_local=False, use_amarr=False, use_sell_orders=True, ship_every_days=7)
+    bk = books(jita_buy_depth=[[10000.0, 1_000_000]])
+    units = {BIOCELLS: 1000}
+    sp = selling.sell_plan(pi, s, bk, "Jita", units, per_day=False, local=False)
+    for b in sp["batches"]:
+        b["hold"] = True
+    rows = selling.compare_table(pi, s, bk, "Jita", list(units), False)
+    d = demand.assess(pi, s, bk, history(avg_volume=100), sp, rows, units)
+    row = d["rows"][0]
+    assert row["hold"] and row["status"] == "slow" and d["warnings"]
+    assert row["alternative"] and row["alternative"]["channel"] == "jita_buy"
+    real = demand.realistic_values(d, {BIOCELLS: row["value"]})
+    frac = 7 / (sum(row["horizon_days"]) / 2)
+    assert real[BIOCELLS] == pytest.approx(frac * row["value"] + (1 - frac) * row["alternative"]["value"], rel=1e-4)
+    assert real[BIOCELLS] < row["value"]
+
+
+def test_a_batch_no_courier_pays_for_fetches_nothing(pi):  # noqa: F811
+    """A held batch marked unpaid (no courier pays to ship it) is worth 0 to the re-plan, whatever its buyers."""
+    s = Settings(use_buyback=False, use_local=False, use_amarr=False)
+    bk = books(jita_buy_depth=[[10000.0, 1_000_000]])
+    units = {BIOCELLS: 1000}
+    sp = selling.sell_plan(pi, s, bk, "Jita", units, per_day=False, local=False)
+    for b in sp["batches"]:
+        b.update(hold=True, unpaid=True)
+    rows = selling.compare_table(pi, s, bk, "Jita", list(units), False)
+    d = demand.assess(pi, s, bk, history(), sp, rows, units)
+    assert d["rows"][0]["status"] == "ok" and d["rows"][0]["unpaid"]
+    assert demand.realistic_values(d, {BIOCELLS: 9000.0}) == {BIOCELLS: 0.0}
+    assert demand.realistic_values(d, {BIOCELLS: 0.0}) == {}
 
 
 from astracore.modules.pi import service  # noqa: E402

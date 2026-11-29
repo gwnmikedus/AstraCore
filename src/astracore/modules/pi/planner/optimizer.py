@@ -1269,7 +1269,9 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             col["utilisation"], room, own_buy, saturated, budget_bound)
     free = total_slots - len(colonies)
     if free > 0:
-        warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet,
+        room = sorted((len(x["planets"]) for x in scope.values()), reverse=True)[:s.max_systems or None]
+        warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet, sum(room), len(colonies),
+                                             characters=len(eligible),   # the solve's cap: one per character
                                              rounds_every=compare.visit_every_days(s) if rounds_bound else None))
     if not prices or not any(prices.values()):
         warnings.append(notices.note("no_prices", "No market prices loaded, so ISK values are 0. Refresh prices."))

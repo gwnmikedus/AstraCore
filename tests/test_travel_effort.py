@@ -227,3 +227,6 @@ def test_unused_slots_notice_names_the_rhythm_or_the_area():
     assert "every 3 days" in notices.unused_slots(2, 0, 6, 1, rounds_every=3.0)["text"]
     plain = notices.unused_slots(2, 0, 6, 1)
     assert plain["steps"] == ["area", "share", "goal"] and "rounds" not in plain["text"]
+    # every planet in reach is taken: the room is the reason, not the trips
+    full = notices.unused_slots(2, 0, 6, 1, planets=10, colonies=10, characters=3, rounds_every=3.0)
+    assert full["steps"] == ["area", "share"] and "room for only 10 colonies" in full["text"]

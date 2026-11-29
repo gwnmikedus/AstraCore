@@ -295,3 +295,26 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
                                    home_sale_unverified=any(b.get("channel") == "local_buy" for b in batches),
                                    unpaid=unpaid),
     }
+
+
+# A plan whose sales are mostly bought inputs passed through is resale, not the pilot's own PI
+# (the same share as planner/haul.py's "bought inputs dominate" warning).
+RESALE_SHARE = 0.5
+DEMAND_FLAGS = ("short", "thin", "slow")
+
+
+def doubts(res: dict) -> List[str]:
+    """Why a plan's headline ISK is weaker evidence than it looks: "demand" when the market-demand check flags
+    a product it sells (buyers short, thin or slow for a batch), "resale" when its bought inputs cost at least
+    RESALE_SHARE of what its products sell for. A wider answer never shows such a plan as its own
+    (service.same_plan_cards): the plan stays on its own card, with its flags."""
+    if not res or "error" in res:
+        return []
+    out = []
+    if any(r.get("status") in DEMAND_FLAGS for r in (res.get("demand") or {}).get("rows") or []):
+        out.append("demand")
+    sales = sum(float(x.get("isk_per_day") or 0) for x in res.get("sold") or [])
+    bought = float((res.get("totals") or {}).get("buy_isk_per_day") or 0)
+    if bought > 0 and (sales <= 0 or bought >= RESALE_SHARE * sales):
+        out.append("resale")
+    return out

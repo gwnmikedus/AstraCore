@@ -877,7 +877,7 @@ def run_plan(ctx, progress=None) -> dict:
             continue
         if not result["totals"].get("colonies"):
             error = {"error": "No productive PI plan fits the areas compared with these answers. Try a wider "
-                              "travel range, another selling option or a lower value for your time.",
+                              "travel range, another selling option or a goal that takes on more work.",
                      "error_steps": ["area", "sell", "goal"]}
             continue
         score = areas.utility(result, settings)
@@ -1232,7 +1232,8 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
             "self_haul_trip": res.get("self_haul_trip"),
             "courier_haul": res.get("courier_haul"), "stage_trip": res.get("stage_trip"),
             "area_choice": res.get("area_choice"),
-            "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto"))}
+            "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto")),
+            "doubts": compare.doubts(res)}
 
 
 def _no_limit_ge(wide, narrow) -> bool:
@@ -1264,7 +1265,9 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
     goals): each solve has a node limit and a small optimality gap, and it weighs ISK against effort, so
     the wider one can come out lower. Such a card shows the best contained answer's plan instead, with
     `same_as` = that answer's id. The requested answer stays unchanged; the server retains the
-    qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id."""
+    qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id.
+    A plan with `doubts` (compare.doubts: buyers flagged short, thin or slow, or mostly resale of bought inputs) is
+    never shown on another answer's card: its headline is weaker evidence than the wider answer's own plan."""
     by_id = {c.get("id"): c for c in cards if "error" not in c and (c.get("totals") or {}).get("isk_per_day") is not None}
     patches = [(o.get("id"), o.get("patch") or {}) for o in options if o.get("id") in by_id]
     out = []
@@ -1272,7 +1275,7 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
         isk = by_id[oid]["totals"]["isk_per_day"]
         best = None
         for cid, cpatch in patches:
-            if answer_contains(patch, cpatch) and \
+            if answer_contains(patch, cpatch) and not by_id[cid].get("doubts") and \
                     (best is None or by_id[cid]["totals"]["isk_per_day"] > by_id[best]["totals"]["isk_per_day"]):
                 best = cid
         if best is not None and by_id[best]["totals"]["isk_per_day"] > isk:
@@ -1482,6 +1485,7 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
     if expires <= time.time():
         return []   # no unexpired quote to retain: keep the actual wide result instead
     out = []
+    current = plan_key(profile_id, base)
     for corrected in same_plan_cards(options, cards):
         requested, source = settings[corrected["id"]], settings[corrected["same_as"]]
         source_result = cached_plan(gate, plan_key(profile_id, source))
@@ -1491,6 +1495,8 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
             continue   # a refresh/eviction means these summaries no longer prove an owned snapshot
         if source_result.get("totals") != corrected.get("totals"):
             continue
+        if plan_key(profile_id, requested) == current and target_result.get("totals") != source_result.get("totals"):
+            continue   # the pilot's current answers: opening a question never swaps the plan they already have
         result = copy.deepcopy(source_result)
         source_expiry = (result.get("comparison_fallback") or {}).get("expires", expires)
         valid_until = min(expires, source_expiry)

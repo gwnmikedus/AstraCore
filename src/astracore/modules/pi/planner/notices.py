@@ -112,11 +112,41 @@ def ccu_check_in_game(levels: Dict[str, set]) -> Optional[dict]:
 
 
 def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
-                 rounds_every: Optional[float] = None) -> dict:
-    """Slots the plan leaves empty: nothing else in reach pays for the time it takes. `rounds_every` (days): what
-    leaves them empty is flying the rounds that often (optimizer._rounds_cost_more), so the shipping interval is
-    the answer to change, not the area."""
+                 planets: Optional[int] = None, colonies: Optional[int] = None,
+                 characters: Optional[int] = None, rounds_every: Optional[float] = None) -> dict:
+    """Slots the plan leaves empty. `planets` = planets in the systems the limits allow (the largest
+    `max_systems` in reach), `colonies` = colonies placed, `characters` = characters planned for: the solve puts
+    at most min(`per_planet`, characters) colonies on a planet (one per character). When the colonies fill every
+    planet that often, the limit is room, not pay, and the note says so. Otherwise nothing else in reach pays for
+    the work at the pilot's goal (the Goal step is the control for that since the hour value was retired).
+    `rounds_every` (days): what leaves them empty is flying the rounds that often (optimizer._rounds_cost_more),
+    so the shipping interval is the answer to change. Room wins over it: with no planet left, travel isn't why."""
     are = "is" if free == 1 else "are"
+    limits = f"max systems {max_systems or '∞'}, max jumps {max_jumps}, colonies per planet {per_planet}"
+    cap = max(1, min(int(per_planet), int(characters))) if characters else per_planet
+    if planets is not None and colonies is not None and colonies >= planets * cap:
+        room = plural(planets * cap, 'colony')
+        if cap < per_planet:   # one colony per character on a planet: more per planet can't help
+            each = "one colony per character" if cap > 1 else "one colony"
+            return note(
+                "unused_slots",
+                f"{plural(free, 'slot')} {are} unused: the selected area ({limits}) has room for only {room} "
+                f"({plural(planets, 'planet')}, {each} per planet with {plural(cap, 'character')}). "
+                f"Allow more systems to use them.",
+                guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and "
+                       f"each of your {plural(cap, 'character')} can have one colony per planet, so only {room} fit. "
+                       f"Allow more systems to use them.",
+                steps=("area",))
+        each = "one of your colonies" if per_planet == 1 else f"{per_planet} of your colonies"
+        return note(
+            "unused_slots",
+            f"{plural(free, 'slot')} {are} unused: the selected area ({limits}) has room for only "
+            f"{room} ({plural(planets, 'planet')}, {each} per planet). "
+            f"Allow more systems or more colonies per planet to use them.",
+            guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and you "
+                   f"allow {each} per planet, so only {room} fit. Allow more "
+                   f"systems or more of your colonies per planet to use them.",
+            steps=("area", "share"))
     if rounds_every:
         every = "every day" if rounds_every <= 1 else f"every {plural(float(rounds_every), 'day')}"
         return note(
@@ -126,11 +156,10 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
             f"your time lower.", steps=("batch", "goal"))
     return note(
         "unused_slots",
-        f"{plural(free, 'slot')} {are} unused: the selected area or limits (max systems "
-        f"{max_systems or '∞'}, max jumps {max_jumps}, colonies per planet {per_planet}) don't offer "
-        f"anything worth the time it takes. Loosen a limit or value your time lower.",
-        guided=f"{plural(free, 'slot')} {are} unused: nothing else in your area pays enough for the time "
-               f"it takes. Allow more systems or more of your colonies per planet, or value your time lower.",
+        f"{plural(free, 'slot')} {are} unused: the selected area or limits ({limits}) don't offer anything worth "
+        f"the work at your goal. Loosen a limit or pick a goal that takes on more work.",
+        guided=f"{plural(free, 'slot')} {are} unused: nothing else in your area pays enough for the work at your "
+               f"goal. Allow more systems or more of your colonies per planet, or pick a goal that takes on more work.",
         steps=("area", "share", "goal"))
 
 

@@ -173,3 +173,75 @@ def test_unpaid_products_come_off_the_plan_and_the_income_check_adds_up():
     assert check["unpaid"] == 75_000_000 and check["held"] == 0
     assert check["paid"] == check["plan"] + check["customs"] + check["inputs"] + check["fuel"] - check["held"] + check["other"]
     assert check["other"] == 0
+
+
+# --- the round trips to the pickup (#475) -------------------------------------------------------------------
+def staged_plan(out_m3, in_m3, origin="R-ARKN", jumps=8):
+    """A solved plan's selling and buying as haul.stage reads them: one courier batch from `origin`, one bought
+    input a courier brings from Amarr (1 m³ a unit)."""
+    return {"selling": {"dropoff": HOME, "origin": origin, "origin_jumps": jumps, "batches": [
+                {"channel": "jita_buy", "m3": out_m3, "contract": {"type": "Courier", "from": origin, "to": carrier.JITA,
+                                                                   "collateral": 10 * M}}]},
+            "bought": [{"units_per_day": in_m3 / 7, "m3_per_week": in_m3, "sources": [
+                {"channel": "amarr_order", "units_per_day": in_m3 / 7, "isk_per_unit": 1000.0}]}]}
+
+
+def test_the_trip_to_the_pickup_is_counted_in_loads_of_the_self_haul_ship():
+    from astracore.modules.pi.planner import compare, haul
+    s = settings()
+    one = haul.stage(staged_plan(100_000, 120_000), s)
+    assert (one["trips"], one["trips_per_week"], one["ship"], one["capacity_m3"]) == (1, 1.0, "freighter", haul.TRIP_CAPACITY_M3)
+    assert one["minutes_per_week"] == 2 * 8 * compare.MIN_PER_JUMP
+    assert one["text"] == "≈ 1 trip of 8 jumps a week in a freighter"
+    three = haul.stage(staged_plan(100_000, 3 * haul.TRIP_CAPACITY_M3 - 1), s)      # inputs back fill 3 loads
+    assert three["trips"] == 3 and three["minutes_per_week"] == 3 * one["minutes_per_week"]
+    assert haul.stage(staged_plan(100_000, 0), settings(ship_every_days=3.5))["trips_per_week"] == 2.0
+    jf = haul.stage(staged_plan(400_000, 0), settings(self_haul_ship="Anshar"))
+    assert jf["capacity_m3"] == haul.JF_CAPACITY_M3 and jf["trips"] == 2 and jf["text"].endswith("in an Anshar")
+    assert haul.stage(staged_plan(100_000, 0, origin=HOME, jumps=0), s) is None             # couriers start at home
+    # the time estimate counts those trips instead of one round trip per batch
+    res = {**staged_plan(100_000, 3 * haul.TRIP_CAPACITY_M3 - 1), "colonies": [{"character_id": 1}],
+           "totals": {"colonies": 1, "systems": 1, "restarts_per_week": 0}}
+    base = compare.effort_minutes(res["totals"], s, 1)
+    res["stage_trip"] = three
+    facts = compare.plan_facts(res, s)
+    assert facts["minutes_per_week"] == pytest.approx(base + three["minutes_per_week"])
+    assert facts["stage_text"] == "≈ 3 trips of 8 jumps a week in a freighter"
+
+
+def test_the_solve_charges_each_trip_to_the_pickup():
+    from astracore.modules.pi.planner import haul
+    from astracore.modules.pi.settings import time_weights
+    s = settings()
+    assert time_weights(s)["stage_trip"] == {}
+    s.stage_jumps = 8
+    assert time_weights(s)["stage_trip"] == {"isk": haul.stage_trip_isk(s, 8), "load": haul.TRIP_CAPACITY_M3}
+    assert haul.stage_trip_isk(s, 8) == pytest.approx(haul.charge_hour_isk(s) / 60 * 24)
+    s.use_self_haul = True
+    assert time_weights(s)["stage_trip"] == {}        # your own trip to the hub already carries it
+
+
+def test_the_pickup_path_has_to_pay_for_its_trips_or_the_plan_ships_from_home(monkeypatch):
+    pickup_in_reach(8)
+    s = settings()
+    ctx = {"s": s, "dropoff": HOME, "origin": "R-ARKN", "origin_jumps": 8, "solve_s": s, "local": False}
+    cheap = staged_plan(10_000, 0)
+    # Humpback from the pickup and one 8-jump round trip cost far less than Black Frog's 925M from home.
+    assert service._courier_costs(ctx, cheap, "R-ARKN", 8) < service._courier_costs(ctx, cheap, HOME, 0)
+    # A flat 20M a contract from home beats per-m³ fees plus six freighter round trips for 2,000,000 m³ of inputs.
+    db.kv_set(carrier.BLACK_FROG.quotes_key, {"routes": {
+        f"{a}|{b}": {"at": time.time(), "route": carrier.black_frog_route(a, b, 20 * M)}
+        for hub in (carrier.JITA, carrier.AMARR) for a, b in ((HOME, hub), (hub, HOME))}})
+    heavy = staged_plan(10_000, 2_000_000)
+    assert service._courier_costs(ctx, heavy, HOME, 0) < service._courier_costs(ctx, heavy, "R-ARKN", 8)
+    solved = []
+
+    def plan_at(c):
+        solved.append(c["origin"])
+        return {**heavy, "totals": {"isk_per_day": 50 * M if c["origin"] == HOME else 60 * M},
+                "stage_trip": {"isk_per_day": 0} if c["origin"] == HOME else {"isk_per_day": 15 * M}}
+
+    monkeypatch.setattr(service, "_plan_at", plan_at)
+    monkeypatch.setattr(service, "_price_from", lambda c, origin, jumps: c.update(origin=origin, origin_jumps=jumps))
+    res = service._run_plan(ctx)
+    assert solved == ["R-ARKN", HOME] and res["totals"]["isk_per_day"] == 50 * M   # 60M less 15M of trips < 50M

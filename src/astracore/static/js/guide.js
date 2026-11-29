@@ -911,7 +911,8 @@ function basesTableHTML(data, cards, done) {
     else if (card.error) figures = `<p class="muted where-wait">${esc(card.error)}</p>`;
     else {
       const f = card.facts || {}, mins = f.minutes_per_week;
-      const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
+      const stage = f.stage_text ? ` <small>incl. the trips to the courier pickup (${esc(f.stage_text)})</small>`
+        : f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
       figures = `<dl class="where-figures">
         <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day * 7)} a week${card.stale ? ' <small>older prices, updating</small>' : ''}${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
         <div><dt>Your time</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_per_week || 0), minutesDiff)}</dd></div>
@@ -1352,7 +1353,8 @@ function cardFigures(step, o, r, res, rec) {
   else primary.push(rows.shift());
   if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
     ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
-  else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
+  else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul),
+    ...[stageRow(r.stage_trip)].filter(Boolean));
   // ISK for each hour of your time, the yardstick of ratting and the hour value above. Not when the time leaves out the trip.
   const perHour = r.self_haul && !r.self_haul_trip ? null : AC.hourlyIsk(v * 7, minutesPerWeek(o, r));
   if (perHour != null) rows.unshift(['timer', 'ISK / hour', '≈' + isk(perHour)]);
@@ -1509,6 +1511,12 @@ function fuelRow(trip) {
 function courierRow(c) {
   return ['truck', 'Courier / batch', figureParts(m3(c.trip_m3),
     c.contracts > c.legs.length && `${c.contracts} contracts${c.legs.length > 1 ? '</span> <span class="nw">on all legs' : ''}`)];
+}
+// The round trips to a courier pickup a few jumps from the drop-off (#475): haul.stage, in the self-haul ship's loads.
+function stageRow(st) {
+  if (!st || !st.trips_per_week) return null;
+  return ['map-pin', 'To the pickup', figureParts(`≈ ${num(st.trips_per_week, Number.isInteger(st.trips_per_week) ? 0 : 1)} trip${st.trips_per_week === 1 ? '' : 's'} / week`,
+    `<small>${esc(st.jumps)} jumps to ${esc(st.pickup)} · ${esc(st.ship)}</small>`)];
 }
 function tripWarningHTML(trip) {
   if (!trip) return '';

@@ -367,6 +367,9 @@ function renderSelling(res) {
   const L = res.channel_labels || {};
   let h = `<h5 class="selling-heading">How you get paid <span class="muted">· every ${sp.every_days} days from ${esc(sp.dropoff)} · ≈ ${isk(sp.net_per_cycle)} per batch</span>${AC.helpFor(HELP.courier, {glossary: GLOSSARY})}</h5>`;
   h += incomeCheckHTML(res);
+  // #475: the round trips to the courier pickup (haul.stage), said once for every batch and the inputs back.
+  const st = res.stage_trip;
+  if (st && st.text) h += `<p class="muted text-small stage-trip">Take the goods to ${esc(st.pickup)} and collect bought inputs there: ${esc(st.text)} (about ${m3(st.out_m3)} out and ${m3(st.in_m3)} back every ${num(st.every_days)} days), counted in your time.</p>`;
   const tx = res.taxes || {};
   h += `<p class="muted text-small">` + (res.seller
     ? `Sell with <b>${esc(res.seller.name)}</b>: Accounting ${res.seller.accounting} → ${tx.sales_tax_pct}% sales tax, Broker Relations ${res.seller.broker_relations} → ${tx.broker_fee_pct}% broker fee.

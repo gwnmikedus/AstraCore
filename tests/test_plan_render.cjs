@@ -257,6 +257,12 @@ test('the home-sale caveat appears once: in Assumptions, with short tags elsewhe
   assert.match(html, /Yield is an estimate/);
   assert.match(html, /Buyers may not refill fast enough\./);   // legacy advice keeps its own words
   assert.ok((html.match(/class="est-tag"/g) || []).length >= 3);
+  // #475: the round trips to a courier pickup are said once, under How you get paid
+  assert.doesNotMatch(html, /stage-trip/);
+  const staged = context.renderSelling({...res, stage_trip: {pickup: 'Fictional pickup', every_days: 7, out_m3: 100, in_m3: 50,
+    text: '≈ 2 trips of 8 jumps a week in a freighter'}});
+  assert.equal(staged.split('≈ 2 trips of 8 jumps a week in a freighter').length - 1, 1);
+  assert.match(staged, /Take the goods to Fictional pickup and collect bought inputs there: .* \(about 100 out and 50 back every 7 days\), counted in your time\./);
 });
 
 // #432: a saved trip to Jita and Amarr names both hubs and counts two trips, not two freighter loads.

@@ -33,7 +33,7 @@ from ..static_data import dalshooth, carrier
 from ..static_data.pi_rules import HIGH_TECH_PLANETS, PLANET_TYPES
 from ..static_data.sde_loader import PIData
 from . import economics as eco
-from . import dropouts, notices, operate, routing, setups, skills, upkeep
+from . import dropouts, notices, operate, routing, selling, setups, skills, upkeep
 
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
@@ -285,6 +285,21 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         prob += n_trips * load >= days * pulp.lpSum(hub_out[hub])
         prob += n_trips * load >= days * pulp.lpSum(hub_in[hub])
         trip_cost.append(own_trips[hub]["isk"] / days * n_trips)
+    # The round trip to a courier pickup a few gates from the drop-off (#475): products that go by courier out to it,
+    # couriered inputs collected there, a whole number of round trips per batch in the self-haul ship's loads.
+    stage = w.get("stage_trip") or {}
+    if stage:
+        def by_courier(ch: Dict[str, float]) -> bool:
+            best = max(ch, key=ch.get) if ch else ""
+            return selling.courier_channel(best)
+        stage_out = [pi.volume(t) * v for t, v in sold.items() if by_courier((sell_channels or {}).get(t) or {})]
+        stage_in = [pi.volume(t) * v for (t, ch), v in via.items()
+                    if market_of(ch) in ("jita", "amarr") and not ch.endswith("_self")]
+        if stage_out or stage_in:
+            n_stage = pulp.LpVariable("trips_stage", lowBound=0, cat="Integer")
+            prob += n_stage * float(stage["load"]) >= days * pulp.lpSum(stage_out)
+            prob += n_stage * float(stage["load"]) >= days * pulp.lpSum(stage_in)
+            trip_cost.append(stage["isk"] / days * n_stage)
     keep = 1.0  # values are already net of taxes, courier and buyback cuts
     prob += (pulp.lpSum(worth) * keep
              - spend - pulp.lpSum(trip_cost) - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)

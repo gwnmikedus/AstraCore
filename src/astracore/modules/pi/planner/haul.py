@@ -34,6 +34,8 @@ import math
 from types import SimpleNamespace
 from typing import Any, Optional
 
+from astracore.core import fmt
+
 from ..settings import hour_value
 from ..static_data import carrier, jump_map
 from . import compare, hub_reach
@@ -339,6 +341,29 @@ def _roman(level: int) -> str:
     return ("0", "I", "II", "III", "IV", "V")[max(0, min(5, int(level)))]
 
 
+def _hub_cargo(h: dict) -> str:
+    out_m3, in_m3 = float(h.get("out_m3") or 0), float(h.get("in_m3") or 0)
+    if out_m3 and in_m3:
+        return f"{_m3(out_m3)} of products to {h['hub']} and {_m3(in_m3)} of inputs back"
+    if in_m3:
+        return f"{_m3(in_m3)} of inputs from {h['hub']}"
+    return f"{_m3(out_m3)} of products to {h['hub']}"
+
+
+def cargo_text(t: dict) -> str:
+    """What one batch hauls to and from each hub, and how many round trips that is (#432): one trip per hub,
+    more when a hub's cargo needs several loads. Empty for a trip without per-hub figures."""
+    hubs = [h for h in t.get("hubs") or [] if h.get("out_m3") or h.get("in_m3")]
+    if not hubs:
+        return ""
+    total = sum(int(h.get("trips") or 1) for h in hubs)
+    split = (" (" + ", ".join(f"{int(h.get('trips') or 1)} to {h['hub']}" for h in hubs) + ")") if len(hubs) > 1 else ""
+    loads = (f" ({notice_plural(total, 'load')} of up to {_m3(t.get('capacity_m3', TRIP_CAPACITY_M3))})"
+             if len(hubs) == 1 and total > 1 else "")
+    return (f"Every {t.get('every_days', 7):g} days: {'; '.join(_hub_cargo(h) for h in hubs)}. That's "
+            f"{notice_plural(total, 'round trip')}{split}{loads}.")
+
+
 def priced_text(t: dict) -> str:
     """Which own trip a plan was priced with, and how, in one place (the plan result's Assumptions, Operate and
     the answer cards say it with these words; CONTRIBUTING "Say it once")."""
@@ -354,19 +379,21 @@ def priced_text(t: dict) -> str:
     else:
         ship_words = f"your own freighter trip through gates (about {load} per load)"
     lead = f"Priced as {ship_words}: {routes}." if routes else f"Priced as {ship_words}."
+    cargo = cargo_text(t)
+    lead = f"{lead} {cargo}" if cargo else lead
     if t.get("anyway"):
-        fuel = (" Its isotopes are still charged, about {} ISK a day.".format(f"{t.get('fuel_isk_per_day', 0):,.0f}")
+        fuel = (f" Its isotopes are still charged, about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day."
                 if t.get("ship") == "jump" and t.get("fuel_charged") else "")
         charged = "time is" if fuel else "time and fuel are"
         return (f"{lead} You fly there anyway, so the trip's {charged} not charged; "
                 f"the cargo still has to fit.{fuel} Loss risk is yours.")
     time = (f" Estimated at about {_minutes(float(t.get('minutes_per_week') or 0))} a week of your time"
-            + (f" ({t['isk_per_day']:,.0f} ISK a day at your hour value)" if t.get("isk_per_day") else "")
+            + (f" ({fmt.isk(t['isk_per_day'])} ISK a day at your hour value)" if t.get("isk_per_day") else "")
             + ", counted in the time estimate.")
     if t.get("ship") == "jump":
         if t.get("fuel_priced", True):
             fuel = (f" Isotopes ({t['fuel']}, {t['fuel_per_ly']:,.0f} per LY) at the Jita sell price come to "
-                    f"about {t.get('fuel_isk_per_day', 0):,.0f} ISK a day.")
+                    f"about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day.")
         else:
             fuel = f" The {t['fuel']} price isn't loaded yet, so the isotopes aren't charged."
         return (f"{lead}{time}{fuel} The planner weighs the trip when it chooses the plan, but the ISK figures don't "
@@ -439,11 +466,17 @@ def _m3(value: float) -> str:
 
 
 def volume_text(t: dict) -> str:
-    """Warning when one batch needs more than one load each way."""
-    return (f"Hauling this yourself means about {_m3(t['trip_m3'])} per trip every {t['every_days']:g} days: "
-            f"{t['trips']} loads of about {_m3(t['capacity_m3'])} "
-            f"({'a jump freighter' if t.get('ship') == 'jump' else 'a freighter'}) each time. Check that you can move "
-            f"that much, or sell more often, buy fewer inputs or use a courier.")
+    """Warning when one batch needs more than one load each way, naming each hub that does (#432)."""
+    ship_word = "a jump freighter" if t.get("ship") == "jump" else "a freighter"
+    full = [h for h in t.get("hubs") or [] if int(h.get("trips") or 1) > 1]
+    if full:
+        what = "; ".join(f"{h['hub']} about {_m3(max(float(h.get('out_m3') or 0), float(h.get('in_m3') or 0)))}, "
+                         f"{h['trips']} loads" for h in full)
+    else:   # a trip saved without per-hub figures
+        what = f"about {_m3(t['trip_m3'])}, {t['trips']} loads"
+    return (f"Hauling this yourself every {t['every_days']:g} days takes more than one load of about "
+            f"{_m3(t['capacity_m3'])} ({ship_word}): {what}. Check that you can move that much, or sell more "
+            f"often, buy fewer inputs or use a courier.")
 
 
 def inputs_text(t: dict) -> str:

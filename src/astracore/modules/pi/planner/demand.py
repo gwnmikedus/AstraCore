@@ -119,13 +119,19 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
       buy orders   the units the visible book takes at their walked price; output above
                    BUY_VOLUME_CAPTURE of the region's daily trades only up to that share.
       sell orders  "slow" batches: only the share that sells within one shipping cycle.
+    Held batches are valued like any other: the plan counts them, and they ship with a later batch. A batch no
+    courier pays to ship at all (`unpaid`) fetches nothing, whatever its buyers.
     `values` = what the plan was valued at; only products that would be worth noticeably less
     than that are returned."""
     out: Dict[int, float] = {}
     cycle = float(assessment.get("cycle_days") or 0)
     for r in assessment.get("rows", []):
+        if r.get("unpaid"):
+            if values.get(r["type_id"], 0.0) > 0:
+                out[r["type_id"]] = 0.0
+            continue
         # an order book that didn't load says nothing about buyers: never value a product down for it
-        if r["hold"] or r.get("book_missing") or r["status"] not in ("short", "thin", "slow"):
+        if r.get("book_missing") or r["status"] not in ("short", "thin", "slow"):
             continue
         alt = (r.get("alternative") or {}).get("value") or 0.0
         im = r.get("immediate")
@@ -190,6 +196,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": label or selling.label(c),
                    "side": side, "market": m, "market_label": label or market_label(m), "qty": round(qty),
                    "per_day": round(per_day, 1), "hold": bool(batch.get("hold")),
+                   "unpaid": bool(batch.get("unpaid")),
                    "visible_units": round(sum(u for _, u in depth)), "visible_levels": len(depth),
                    "history": hist, "volume_share": None, "immediate": None, "horizon_days": None,
                    "price_uncertainty_pct": None, "status": "ok", "advice": "", "alternative": None,
@@ -261,7 +268,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                     row["advice"] = (row["advice"] + " " if row["advice"] else "") + \
                         "No trade history yet: the visible orders are the only evidence of demand."
 
-            if row["status"] in ("short", "thin", "slow") and not row["hold"]:
+            if row["status"] in ("short", "thin", "slow"):   # held batches too: they still have to sell
                 alt = _alternative(row, ch, b, {mk: (h or {}).get(t) or {} for mk, h in history.items()})
                 row["alternative"] = alt
                 if alt:

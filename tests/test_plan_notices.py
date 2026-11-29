@@ -57,6 +57,22 @@ def test_unused_slots_has_guided_wording_and_steps():
     assert n["guided"].startswith("1 slot is unused:") and not ADVANCED_ONLY.search(n["guided"])
     assert n["steps"] == ["area", "share", "goal"]
     assert notices.unused_slots(16, 0, 6, 2)["text"].startswith("16 slots are unused:")
+    # the retired hour value is never named: the Goal step is the control for how much work pays
+    assert "value your time" not in n["text"] + n["guided"] and "goal" in n["guided"]
+
+
+def test_unused_slots_name_the_room_when_every_planet_is_taken():
+    """Nine planets, one colony each, nine colonies placed: the limit is room, not pay or the goal."""
+    n = notices.unused_slots(21, 1, 0, 1, planets=9, colonies=9)
+    assert n["guided"] == ("21 slots are unused: your travel range has 9 planets and you allow one of your colonies "
+                           "per planet, so only 9 colonies fit. Allow more systems or more of your colonies per "
+                           "planet to use them.")
+    assert "room for only 9 colonies (9 planets" in n["text"] and n["steps"] == ["area", "share"]
+    assert not ADVANCED_ONLY.search(n["guided"]) and "pays enough" not in n["guided"]
+    two = notices.unused_slots(4, 1, 0, 2, planets=8, colonies=16)
+    assert "only 16 colonies fit" in two["guided"] and "2 of your colonies per planet" in two["guided"]
+    # room left over: nothing else pays enough for the work at the pilot's goal
+    assert "pays enough" in notices.unused_slots(3, 1, 0, 1, planets=9, colonies=6)["guided"]
 
 
 def test_storage_note_counts_properly():

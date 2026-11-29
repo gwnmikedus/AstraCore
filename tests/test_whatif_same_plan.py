@@ -21,6 +21,9 @@ BUYS = [{'id': 'own', 'patch': {'buy_inputs': False, 'input_budget_isk': 0}},
         {'id': 'free', 'patch': {'buy_inputs': True, 'input_budget_isk': 0}}]
 
 
+ON_P1 = {'max_tier': 1}   # the pilot's current answer in the endpoint tests: Up to P4 is a preview
+
+
 def card(oid, isk, mix='mix'):
     return {'id': oid, 'totals': {'isk_per_day': isk, 'systems': 2}, 'mix': f'{mix} {oid}',
             'facts': {'minutes_per_week': 60}}
@@ -77,6 +80,37 @@ def test_area_and_budget_answers_are_corrected_too():
     assert [(c['id'], c['same_as']) for c in fixed] == [('b5', 'b1')]
 
 
+def test_a_wider_card_never_borrows_a_doubtful_plan():
+    """A narrower plan whose buyers are flagged (slow, thin, short) or that mostly resells bought inputs is never
+    shown on a wider answer's card: the wider answer keeps its own plan, or borrows the best clean one."""
+    slow = {**card('compact', 80e6), 'doubts': ['demand']}
+    resale = {**card('compact', 80e6), 'doubts': ['resale']}
+    for doubtful in (slow, resale):
+        assert service.same_plan_cards(AREAS, [doubtful, card('near', 30e6), card('wide', 40e6)]) == []
+        fixed = service.same_plan_cards(AREAS, [doubtful, card('near', 50e6), card('wide', 40e6)])
+        assert [(c['id'], c['same_as']) for c in fixed] == [('wide', 'near')]
+    # a doubtful wider plan may still borrow a clean narrower one
+    fixed = service.same_plan_cards(AREAS, [card('compact', 60e6), card('near', 50e6),
+                                            {**card('wide', 40e6), 'doubts': ['demand']}])
+    assert [(c['id'], c['same_as']) for c in fixed] == [('near', 'compact'), ('wide', 'compact')]
+
+
+def test_doubts_name_flagged_buyers_and_resale():
+    from astracore.modules.pi.planner import compare
+    clean = {'totals': {'buy_isk_per_day': 10e6}, 'sold': [{'isk_per_day': 100e6}],
+             'demand': {'rows': [{'status': 'ok'}, {'status': 'unknown'}]}}
+    assert compare.doubts(clean) == []
+    for status in ('slow', 'thin', 'short'):
+        flagged = {**clean, 'demand': {'rows': [{'status': 'ok'}, {'status': status, 'hold': True}]}}
+        assert compare.doubts(flagged) == ['demand']
+    resale = {**clean, 'totals': {'buy_isk_per_day': 80e6}}
+    assert compare.doubts(resale) == ['resale']
+    assert compare.doubts({'totals': {'buy_isk_per_day': 1e6}, 'sold': []}) == ['resale']
+    assert compare.doubts({'error': 'No plan'}) == [] and compare.doubts({}) == []
+    assert service.whatif_summary({**clean, 'colonies': [], 'hub': 'Fictional drop-off', 'warnings': []},
+                                  Settings())['doubts'] == []
+
+
 def test_a_fallback_is_a_display_choice_not_the_saved_limit():
     wide, narrow = TIERS[-1], TIERS[0]
     assert service.answer_contains(wide["patch"], narrow["patch"])
@@ -111,7 +145,7 @@ def fake_cards(monkeypatch, isk):
 def test_streamed_comparison_corrects_a_wider_card_once_every_card_is_in(pilot, monkeypatch):
     client, headers = pilot
     fake_cards(monkeypatch, {1: 50e6, 2: 80e6, 3: 95.4e6, 4: 89.7e6})
-    r = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'stream': True}, headers=headers)
+    r = client.post('/pi/api/whatif', json={'base': ON_P1, 'options': TIERS, 'stream': True}, headers=headers)
     events = [json.loads(x) for x in r.text.splitlines() if x.strip()]
     cards = [e['card'] for e in events if 'card' in e]
     assert [c['id'] for c in cards] == [2, 4, 3, 1, 4]                 # each card as it's ready, then the fix
@@ -123,26 +157,39 @@ def test_streamed_comparison_corrects_a_wider_card_once_every_card_is_in(pilot, 
 def test_list_comparison_returns_corrected_cards_in_order(pilot, monkeypatch):
     client, headers = pilot
     fake_cards(monkeypatch, {1: 50e6, 2: 80e6, 3: 95.4e6, 4: 89.7e6})
-    rows = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS}, headers=headers).json()
+    rows = client.post('/pi/api/whatif', json={'base': ON_P1, 'options': TIERS}, headers=headers).json()
     assert [r['id'] for r in rows] == [1, 2, 3, 4]
     assert rows[3]['same_as'] == 3 and rows[3]['totals']['isk_per_day'] == 95.4e6
     assert all('same_as' not in r for r in rows[:3])
+
+
+def test_the_current_answer_keeps_its_own_plan_when_a_question_opens(pilot, monkeypatch):
+    """Opening a question with no answer changed never swaps the plan the pilot already has: the current answer's
+    card shows its own plan, so the result and the other questions' cards stay as they were."""
+    client, headers = pilot
+    fake_cards(monkeypatch, {1: 50e6, 2: 80e6, 3: 95.4e6, 4: 89.7e6})
+    rows = client.post('/pi/api/whatif', json={'base': {'max_tier': 4}, 'options': TIERS}, headers=headers).json()
+    assert all('same_as' not in r for r in rows)
+    assert rows[3]['totals']['isk_per_day'] == 89.7e6
+    r = client.post('/pi/api/whatif', json={'base': {'max_tier': 4}, 'options': TIERS, 'stream': True}, headers=headers)
+    cards = [json.loads(x)['card'] for x in r.text.splitlines() if '"card"' in x]
+    assert len(cards) == 4 and all('same_as' not in c for c in cards)
 
 
 def test_every_card_carries_the_answers_key_it_was_planned_for(pilot, monkeypatch):
     """#408: the page drops a card planned for answers it no longer shows, so each card names its answers."""
     client, headers = pilot
     fake_cards(monkeypatch, {1: 50e6, 2: 80e6, 3: 95.4e6, 4: 89.7e6})
-    r = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'stream': True, 'basis': 'a1b2c3'},
+    r = client.post('/pi/api/whatif', json={'base': ON_P1, 'options': TIERS, 'stream': True, 'basis': 'a1b2c3'},
                     headers=headers)
     cards = [json.loads(x)['card'] for x in r.text.splitlines() if '"card"' in x]
     assert len(cards) == 5 and all(c['basis'] == 'a1b2c3' for c in cards)   # the correction too
     assert all(not k.startswith('_') for c in cards for k in c)
-    rows = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'basis': 'a1b2c3'}, headers=headers).json()
+    rows = client.post('/pi/api/whatif', json={'base': ON_P1, 'options': TIERS, 'basis': 'a1b2c3'}, headers=headers).json()
     assert all(row['basis'] == 'a1b2c3' for row in rows)
     # Anything but a short plain token is not echoed (it is only ever compared by the page).
     for odd in ('<b>x</b>', 'x' * 65, 7, None):
-        rows = client.post('/pi/api/whatif', json={'base': {}, 'options': TIERS, 'basis': odd}, headers=headers).json()
+        rows = client.post('/pi/api/whatif', json={'base': ON_P1, 'options': TIERS, 'basis': odd}, headers=headers).json()
         assert all('basis' not in row for row in rows)
 
 

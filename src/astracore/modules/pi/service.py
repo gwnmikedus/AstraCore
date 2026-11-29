@@ -341,6 +341,18 @@ async def courier_reach(dropoff: str, area: Optional[dict]) -> None:
         pass   # ESI not answering only means no courier yet: the next plan asks again
 
 
+async def courier_quotes(dropoff: str) -> None:
+    """Ask the public couriers that quote any route (Red Frog, Black Frog, PushX, #429) for their price from the
+    drop-off to Jita and Amarr, at most once a day per route. Never fails a page: without an answer the recorded
+    routes stand."""
+    if not dropoff:
+        return
+    try:
+        await carrier.refresh_quotes([dropoff])
+    except Exception:  # noqa: BLE001 - a courier's calculator must never break a plan
+        log.exception("courier quotes for %s", dropoff)
+
+
 def _hub_system(name: str) -> str:
     """The solar system of a market hub station (Jita 4-4 -> Jita); other names unchanged."""
     return carrier.MARKET_HUBS[name]["label"] if name in carrier.MARKET_HUBS else name
@@ -475,6 +487,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     hub = optimizer.resolve_hub(area, s, systems, overrides) if area and systems else None
     dropoff = hub["name"] if hub else ""
     local = selling.in_home(dropoff, area)
+    await courier_quotes(dropoff)
     await courier_reach(dropoff, area)
     await hub_distance(dropoff, area)
     origin, origin_jumps = selling.courier_origin(dropoff, area)

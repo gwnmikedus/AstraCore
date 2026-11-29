@@ -1,6 +1,74 @@
 {
-  "current_version": "0.6.0",
+  "current_version": "0.7.0",
   "releases": [
+    {
+      "version": "0.7.0",
+      "date": "2026-11-29",
+      "title": "Your goal values your time, plans start from home, and more ways to sell",
+      "changes": [
+        "The \"value of your time\" slider is gone. Your goal now decides how much extra hauling and restocking has to earn: Set and forget asks about 90M ISK per extra hour, Balanced 45M and Maximum ISK nothing. The advice says what the extra ISK pays per hour, so you can compare it with ratting. Plans no longer come out empty when you value your time highly, and an answer that would plan nothing is never suggested; its card says why.",
+        "Guided plans start from your home system and travel range. Home suggests systems while you type, shows which markets you reach, and compares staying at home with the best base in your space, the nearest courier pickup and a wider travel range, each as a real plan with a recommendation.",
+        "The wizard asks how you sell right after your home, so every later step shows figures for your own route. Extra settings moved into Fine-tune on the step they belong to, and \"Could another base earn more?\" is on your plan result.",
+        "More ways to sell: add your own courier and its rates, plans also price Red Frog, Black Frog and PushX, they can sell at the coalition markets a courier delivers to when buyers there pay more, and you can enter your alliance or corp buyback. If no courier picks up near home, the nearest pickup up to 15 jumps away is used.",
+        "Hauling yourself is priced honestly: trips are timed by the real jumps to the hub and counted when the plan is chosen, you can fly a jump freighter (its isotopes come off your ISK like a courier fee), trips you fly anyway aren't charged, and each trip is named with its own cargo.",
+        "Answer cards are easier to compare: rows line up across cards, figures stay inside their card at every width, a caveat shared by every answer is said once, and each answer that isn't suggested says why. Income shows per week next to your time, with what each hour of PI time earns.",
+        "The plan result is calmer: assumptions are listed once, market demand shows as small bars, and it explains why P3/P4 factories weren't chosen and what limits each factory row. Choices that would plan no colonies help you adjust instead of saving an empty plan.",
+        "Plans and answer cards are calculated several times faster, and complex P3/P4 plans no longer stop early on a busy server. After a market refresh, cards show straight away with \"older prices\" and update themselves.",
+        "Operate is shorter and safer: build steps are listed once with one line per planet, pickup routes go to EVE with one button, restocks fit the storage your template routes to, Next up only sells stock you can reach, and earnings subtract the inputs you bought.",
+        "When EVE answers only part of a refresh, AstraCore keeps your last-known colony details with their date and says what it couldn't read.",
+        "The landing page tells one walkthrough of Plan, Build, Operate and Sell as one continuous page."
+      ],
+      "limitations": [
+        "A value of your time you set earlier is no longer used. Pick the goal that fits; Maximum ISK plans as if your time were free.",
+        "Red Frog, Black Frog and PushX prices come from their public calculators, at most once a day per drop-off. Confirm the price when you make the contract.",
+        "Coalition markets, buybacks and regional home-market buyers depend on access AstraCore can't always check: confirm you can dock and that the buyer takes your goods before you haul."
+      ],
+      "technical": [
+        "Each goal has a fixed weight for extra hours (settings.HOUR_DEFAULTS: 90M, 45M, 0). A stored hour_isk is reset on load, ignored in updates and left out of plan cache keys; the slider script and styles are removed. Recommendations skip plans that place no colony.",
+        "The planner solves factories per system and proves plans within 0.2%; cached plans survive market refreshes and answer cards re-plan in the background.",
+        "Self-haul trips are costed in the solve by gate distance, per trip, including jump freighter isotopes. Courier providers are modular: pilot-added rates per profile, calculator-priced services cached daily, and coalition markets priced from public buy orders.",
+        "Migrations v12 (requested limits kept apart from comparison fallbacks) and v13 (per-endpoint ESI sync status) are additive. CSV plan exports add a valuation_note column, and Operate, the Plan forecast and exports share one accounting basis.",
+        "The admin page shows usage statistics from AstraCore's own data, with a month chart."
+      ],
+      "references": [
+        {
+          "label": "Your goal values your time (#464, #462)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/464"
+        },
+        {
+          "label": "Where to run PI (#366, #393)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/393"
+        },
+        {
+          "label": "Selling first in the wizard (#425)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/425"
+        },
+        {
+          "label": "Couriers and buybacks (#428–#430, #272)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/429"
+        },
+        {
+          "label": "Hauling yourself (#427, #448)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/427"
+        },
+        {
+          "label": "Answer cards (#455, #458)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/458"
+        },
+        {
+          "label": "Faster plans (#450, #452)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/450"
+        },
+        {
+          "label": "Operate (#370, #404–#407)",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues/406"
+        },
+        {
+          "label": "Issues completed in this release",
+          "url": "https://github.com/gwnmikedus/AstraCore/issues?q=is%3Aissue+label%3Astatus%3Areleased"
+        }
+      ]
+    },
     {
       "version": "0.6.0",
       "date": "2026-11-28",

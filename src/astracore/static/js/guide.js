@@ -526,6 +526,14 @@ function showHome(step) {
   };
 }
 
+// A card's own controls (its "More figures" toggle, "?" buttons, links) only do their own job: they never
+// pick or move the selection. Anywhere else on the card, open figures included, picks it.
+const CARD_CONTROLS = 'summary, button, a, input, select, textarea, label';
+function ownControl(card, target) {
+  const control = target?.closest?.(CARD_CONTROLS);
+  return !!control && control !== card && (!card.contains || card.contains(control));
+}
+
 function showQuestion(step) {
   if (step.id === 'home') { showHome(step); return; }
   $('q').dataset.step = step.id;
@@ -582,9 +590,9 @@ function showQuestion(step) {
       }
       choose(step, id);
     };
-    el.onclick = e => { if (!e?.target?.closest('.answer-details')) pick(); };
+    el.onclick = e => { if (!ownControl(el, e?.target)) pick(); };
     el.onkeydown = e => {
-      if (e.target?.closest('.answer-details')) return;
+      if (ownControl(el, e?.target)) return;
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); }
       if (!['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
       e.preventDefault();

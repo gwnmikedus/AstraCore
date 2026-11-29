@@ -50,6 +50,8 @@ Use a short-lived branch named `feat/<topic>`, `fix/<topic>`, `docs/<topic>` or 
 
 **Say it once.** A caveat, assumption or disclaimer appears in full once per page, in the place that collects them (on the plan result: the *Assumptions* strip). Numbers it affects get a short tag that points there, not another copy of the sentence. Keep caveat wording in one source (for the home-market sale: `selling.HOME_SALE_NOTE`). Prefer a figure, bar or badge over a sentence that only restates numbers.
 
+**Nothing leaves its panel.** Panels are chamfered (`clip-path`), so text that runs past the edge is cut off. Every panel shrinks to its track (`min-width: 0`) and breaks long words. A figure is a label–value row that wraps the value onto its own line when both don't fit (`metricsHTML()` in `guide.js`): keep labels short, put qualifiers after the value in `<small>` or in the card's note, never `white-space: nowrap` on a whole value, and let a multi-part value wrap between its parts (`figureParts()`). Check new screens at 375 px and at a narrow card width.
+
 For a behavior change, add a useful regression test. Verify the affected flow on the project's designated test deployment, including narrow screens where relevant. Do not restart or deploy the shared production instance as part of a contribution. Repository owners' local workflow instructions take precedence over these general development notes.
 
 The CI checks run in isolated GitHub-hosted jobs:

@@ -200,7 +200,7 @@ const answerOf = (step, id) => optOf(step, id);
 
 // Estimated minutes of your time per week for an answer (worked out with the plan, see
 // planner/compare.py). Rough, but the same yardstick for every question, so ISK can be weighed against time.
-// How it adds up is behind the "?" on "Your time / week" (HELP.time, from glossary.time_note()).
+// How it adds up is behind the "?" on "Time / week" (HELP.time, from glossary.time_note()).
 function minutesPerWeek(o, r) {
   const m = r && !r.error && r.facts ? r.facts.minutes_per_week : null;
   return m == null ? Infinity : m;
@@ -526,9 +526,8 @@ function drawTrack() {
     const i = +button.parentElement.dataset.i;
     if (i === cur) return;
     const reason = button.dataset.reason;
-    const explain = () => { $('track-reason').textContent = reason; };
-    button.onclick = () => { if (reason) { explain(); setHint(reason); } else navigate(i); };
-    if (reason) { button.onfocus = explain; button.onmouseenter = explain; }
+    // A locked step says why when it's tried (and in its tooltip), not on every hover.
+    button.onclick = () => { if (reason) { $('track-reason').textContent = reason; setHint(reason); } else navigate(i); };
   });
 }
 
@@ -1327,39 +1326,42 @@ function paint(step) {
     el.tabIndex = id === pick || (pick == null && el === $('opts').firstElementChild) ? 0 : -1;
     el.classList.toggle('err', !!r?.error);
     // Each label means one thing (#413): "Your pick" marks the selection, "Suggested" the suggestion, on whichever card.
-    el.querySelector('.badges').innerHTML = (id === pick && !step.isGoal ? `<span class="badge mine">${AC.icon('check')}Your pick</span>` : '') +
-      (rec != null && id === rec ? `<span class="badge rec">${AC.icon('lightbulb')}Suggested</span>` : '');
+    el.querySelector('.badges').innerHTML = (id === pick && !step.isGoal ? `<span class="badge mine">${AC.icon('check')}<span class="badge-t">Your pick</span></span>` : '') +
+      (rec != null && id === rec ? `<span class="badge rec">${AC.icon('lightbulb')}<span class="badge-t">Suggested</span></span>` : '');
     if (routineOnly(step)) return;
     if (!r) { pendingFigures(el, !!comparisonFailed[step.id]); return; }
     if (r.error) { el.classList.add('err'); const box = el.querySelector('.res'); box.innerHTML = `<div class="bad answer-error">${esc(r.error)}</div>`; pendingKind.delete(box); return; }
     const v = value(step, r), t = r.totals;
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
+    // Short labels; whether the trip is in the time is said once, in the card's note below the figures.
     const primary = [
-      [AC.icon('clock') + (r.self_haul_trip ? (r.self_haul_trip.anyway ? 'Your time / week (trip flown anyway)' : 'Your time / week (trip incl.)') : r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
+      ['clock', r.self_haul && !r.self_haul_trip ? 'Upkeep / week' : 'Time / week', '≈ ' + duration(minutesPerWeek(o, r)), timeHelp.button],
     ];
     const rows = [
-      [AC.icon('truck') + 'Haul / week', m3(t.m3_per_week)],
-      [AC.icon('refresh-cw') + 'Restarts / week', count(t.restarts_per_week)],
-      [AC.icon('map') + 'Systems', t.systems],
-      [AC.icon('factory') + 'Factory planets', t.factories],
+      ['truck', 'Haul / week', m3(t.m3_per_week)],
+      ['refresh-cw', 'Restarts / week', count(t.restarts_per_week)],
+      ['map', 'Systems', t.systems],
+      ['factory', 'Factory planets', t.factories],
     ];
-    if (step.logins) primary.push([AC.icon('key-round') + 'Logins / week', count(7 / o.patch.cycle_days)]);
-    else if (step.metric === 'sell') primary.push([AC.icon('coins') + 'Per batch', isk(r.sell_net_per_cycle)]);
-    else if (step.metric === 'buy') primary.push([AC.icon('wallet') + 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
+    if (step.logins) primary.push(['key-round', 'Logins / week', count(7 / o.patch.cycle_days)]);
+    else if (step.metric === 'sell') primary.push(['coins', 'Per batch', isk(r.sell_net_per_cycle)]);
+    else if (step.metric === 'buy') primary.push(['wallet', 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
     else primary.push(rows.shift());
     if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
       ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
     else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
-    if (t.transfers) rows.push([AC.icon('handshake') + 'Transfers', t.transfers]);
-    if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
-    if (r.holds) rows.push([AC.icon('pause') + 'Batches held back', r.holds]);
+    if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
+    if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / day', isk(t.buy_isk_per_day)]);
+    if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
     const detailsKey = JSON.stringify([step.id, id]);
     const parts = {
-      figures: `<div class="isk">${isk(v)} <small>ISK/day${r.home_sale_unverified ? ' · regional estimate' : step.metric === 'sell' ? ' paid out' : ''}${r.stale ? ' · older prices' : ''}</small>${iskHelp.button}</div>
+      figures: `<div class="isk"><span class="isk-v">${isk(v)}</span><span class="isk-u"><small>${[
+          'ISK/day', step.metric === 'sell' && !r.home_sale_unverified ? 'paid out' : '', r.stale ? 'older prices' : '']
+          .filter(Boolean).join(' · ')}</small>${iskHelp.button}</span></div>
         <div class="bar"><i></i></div>
-        <div class="metrics">${primary.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>`,
-      more: `<div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
+        ${metricsHTML(primary)}`,
+      more: `${metricsHTML(rows)}
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
       notes: `${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
         ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r)}
@@ -1457,16 +1459,21 @@ function exclusionNoteHTML(step, o, r, res, rec) {
 // Own trip figures on an answer card (planner/haul.py): cargo per trip, how far the hub is (#389), and a warning
 // when the trip needs several freighter loads or the plan mostly resells bought inputs.
 // A figure with several parts wraps between them only, never inside a number and its unit (#411).
-const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="nw">${p}</span>`).join(' · ');
+const figureParts = (...parts) => parts.filter(Boolean).map((p, i, all) => `<span class="nw">${p}${i < all.length - 1 ? ' ·' : ''}</span>`).join(' ');
+// One figure per row: icon, label and "?" on the left, the figure on the right. A row that doesn't fit wraps the
+// figure onto its own line (right-aligned) instead of squeezing the label, so nothing can leave the card.
+const metricsHTML = rows => `<div class="metrics">${rows.map(([icon, label, value, help = '']) =>
+  `<div class="metric"><span class="metric-k">${AC.icon(icon)}<span class="metric-t">${label}</span>${help}</span>` +
+  `<span class="metric-v">${value}</span></div>`).join('')}</div>`;
 // A batch that sells at one hub and buys at the other is a trip to each (#432): each hub is named with its own
 // cargo and distance, and "loads" only counts one hub's cargo past a load.
 const hubCargo = h => Math.max(+h.out_m3 || 0, +h.in_m3 || 0);
 const tripHubs = trip => (trip.hubs || []).filter(h => hubCargo(h) > 0);
 function tripRow(trip) {
   const hubs = tripHubs(trip);
-  if (hubs.length > 1) return [AC.icon('truck') + 'Haul / trip', figureParts(...hubs.map(h =>
+  if (hubs.length > 1) return ['truck', 'Haul / trip', figureParts(...hubs.map(h =>
     `${esc(h.hub)} ${m3(hubCargo(h))}${h.trips > 1 ? ` (${h.trips} loads)` : ''}`))];
-  return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
+  return ['truck', 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
 // One hub's distance: gates, or a jump freighter's cyno jumps and gates (#427); a labelled estimate while unknown.
 function hubRoute(trip, h, sep = ' ') {
@@ -1478,19 +1485,19 @@ function hubRoute(trip, h, sep = ' ') {
 function hubRow(trip) {
   if (!trip.hub) return null;
   const hubs = tripHubs(trip);
-  if (hubs.length > 1) return [AC.icon('map-pin') + 'Trips to hubs', figureParts(...hubs.map(h => `${esc(h.hub)} ${hubRoute(trip, h)}`))];
+  if (hubs.length > 1) return ['map-pin', 'Trips to hubs', figureParts(...hubs.map(h => `${esc(h.hub)} ${hubRoute(trip, h)}`))];
   const h = {minutes_per_trip: trip.minutes_per_trip, ...((trip.hubs || []).find(x => x.hub === trip.hub) || {}), jumps: trip.jumps};
-  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), hubRoute(trip, h, '</span> <span class="nw">'))];
+  return ['map-pin', 'Trip to hub', figureParts(esc(trip.hub), hubRoute(trip, h, '</span> <span class="nw">'))];
 }
 // A jump freighter's isotopes per day, when they are charged (#427).
 function fuelRow(trip) {
   if (trip.ship !== 'jump' || !trip.fuel_charged || !trip.fuel_isk_per_day) return null;
-  return [AC.icon('coins') + 'Isotopes / day (taken off)', `≈ ${isk(trip.fuel_isk_per_day)}`];
+  return ['coins', 'Isotopes / day', figureParts(`≈ ${isk(trip.fuel_isk_per_day)}`, '<small>taken off</small>')];
 }
 // Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
 // below counts one leg's contracts, so each number says which it covers (#411).
 function courierRow(c) {
-  return [AC.icon('truck') + 'Courier / batch', figureParts(m3(c.trip_m3),
+  return ['truck', 'Courier / batch', figureParts(m3(c.trip_m3),
     c.contracts > c.legs.length && `${c.contracts} contracts${c.legs.length > 1 ? '</span> <span class="nw">on all legs' : ''}`)];
 }
 function tripWarningHTML(trip) {

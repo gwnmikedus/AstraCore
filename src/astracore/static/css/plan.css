@@ -9,8 +9,6 @@
 .page-guide .track-reason { margin: -16px 0 16px; font: 400 var(--fs-xs)/18px var(--font-mono); color: var(--ink-muted); text-align: center; }
 .page-guide .track-reason:empty { display: none; }
 
-/* ---- one step counter: the tracker's "Step 2 of 6 · Logins" on every width (the question card no longer repeats it) */
-.page-guide .step-name { display: block; color: var(--ink); font-weight: 500; }
 
 /* ---- "Answers save as you continue" with a brief Saving… / Saved after it ------------------------------- */
 .page-guide .save-line { display: inline-flex; gap: 6px; align-items: baseline; flex-wrap: wrap; justify-content: end; }
@@ -108,19 +106,42 @@
 .demand-why summary { min-height: 0; }
 .demand-why p { margin: 4px 0 0; max-width: 32ch; }
 
-/* Answer-card figures stay inside the card at every width and at 200% zoom (#411). A label may wrap; a figure with
-   several parts (cargo · contracts, hub · trip time) wraps between its parts only, never inside a number and its unit.
-   One that still can't fit stacks under its label, and the card's own text breaks long words instead of overflowing. */
-/* The label keeps at least ~8.5em (or half a narrow card), so a long figure wraps between its parts instead of
-   squeezing the label to one letter per line; labels break only between words, or inside one too long to fit. */
-.page-guide .metrics { grid-template-columns: minmax(min(8.5em, 50%), max-content) minmax(min-content, 1fr); }
-.page-guide .metrics > span { min-width: 0; }
-.page-guide .metrics > span:nth-child(odd) { overflow-wrap: break-word; }
-.page-guide .metrics > span:nth-child(even):has(.nw) { white-space: normal; text-align: right; }
-.page-guide .metrics .nw { white-space: nowrap; }
+/* ---- answer cards (#455) ----------------------------------------------------------------------------------
+   Rows line up across the cards of a question: icon, name, blurb, then the figures, the "More figures" toggle and
+   the notes each share one track (subgrid), so a card with an extra figure doesn't push its neighbours' toggles
+   and notes out of line.
+   Figures can't leave the card at any width or zoom: each is a row of label and value that wraps the value onto
+   its own right-aligned line when both don't fit. Labels stay short (qualifiers go after the value, in <small>),
+   a value with several parts breaks between its parts first and inside one only when that part alone is wider
+   than the card. Build rows with metricsHTML() / figureParts() in guide.js, never a bare nowrap value. */
+.page-guide .opt { grid-row: span 6; }
+.page-guide .opt .res { grid-row: span 3; display: grid; grid-template-rows: subgrid; row-gap: 0; align-content: start; min-width: 0; }
 .page-guide .opt .res, .page-guide .opt .answer-notes { overflow-wrap: anywhere; }
-@container (max-width: 220px) {
-  .page-guide .metrics { grid-template-columns: minmax(0, 1fr); }
-  .page-guide .metrics > span:nth-child(odd) { white-space: normal; }
-  .page-guide .metrics > span:nth-child(even):has(.nw) { text-align: left; }
+.page-guide .opt .isk { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); }
+.page-guide .opt .isk-u { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; }
+.page-guide .opt .isk-u .help-btn, .page-guide .metric-k .help-btn { margin: 0; flex: none; min-height: 20px; height: 20px; min-width: 20px; }
+.page-guide .metrics { display: grid; row-gap: var(--space-1); font-size: var(--fs-sm); line-height: 20px; }
+.page-guide .metric { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: var(--space-3); min-width: 0; }
+.page-guide .metric-k { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; color: var(--ink-muted); }
+.page-guide .metric-k .ic { width: 14px; height: 14px; flex: none; }
+.page-guide .metric-k .help-btn { margin-left: calc(-1 * var(--space-1)); }
+.page-guide .metric-t { min-width: 0; overflow-wrap: break-word; }
+.page-guide .metric-v { margin-left: auto; max-width: 100%; min-width: 0; text-align: right;
+  font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.page-guide .metric-v .nw { display: inline-block; max-width: 100%; }
+.page-guide .metric-v small { font: 400 var(--fs-xs)/1 var(--font-sans); color: var(--ink-muted); }
+.page-guide .metrics .more { color: var(--status-warn) !important; } .page-guide .metrics .less { color: var(--status-ok) !important; }
+
+/* ---- the tracker is the progress: no second "x% complete" or "Step n of m" line next to it (phones keep the step
+   name, where the tracker hides its labels) */
+.page-guide #progress-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.page-guide .guide-progress { justify-content: flex-end; }
+@media (max-width: 760px) { .page-guide .guide-progress { justify-content: space-between; } }
+
+/* "Your pick" and "Suggested" sit above the card's icon on one line; a card too narrow for both words keeps their
+   icons (the words stay for screen readers) instead of running past the edge. */
+.page-guide .opt { container: answer-card / inline-size; }
+.page-guide .opt .badges { right: var(--space-4); }
+@container answer-card (max-width: 230px) {
+  .page-guide .opt .badge .badge-t { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 }

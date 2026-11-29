@@ -232,6 +232,9 @@ details > summary:hover { color: var(--ink); }
 article, .box, .tile, .who, .account, .creator-panel, .onb .step, .card, .page-guide .opt, .page-guide .todo, .page-planner .alt,
 .page-planner .controls, .page-area .con, .advice, .shot {
   --c: var(--chamfer-md); --edge: var(--line); position: relative;
+  /* The chamfer clips anything that leaves the panel, so nothing may: a panel can always shrink to its grid or flex
+     track, and a long word or figure breaks rather than running under the cut edge. */
+  min-width: 0; overflow-wrap: break-word;
   clip-path: polygon(0 0, calc(100% - var(--c)) 0, 100% var(--c), 100% 100%, var(--c) 100%, 0 calc(100% - var(--c)));
   box-shadow: inset 0 0 0 var(--stroke-hair) var(--edge); }
 :is(article, .box, .tile, .who, .account, .creator-panel, .onb .step, .card, .page-guide .opt, .page-guide .todo, .page-planner .alt,
@@ -548,19 +551,6 @@ button.copy, .copy { min-height: 24px; padding: 0 var(--space-2); font-size: var
 .page-guide .bar { height: var(--stroke-bar); background: var(--line); margin: var(--space-2) 0 var(--space-3); overflow: hidden; }
 .page-guide .bar i { display: block; height: 100%; background: var(--ink-muted); }   /* drawn at its width: each render rebuilds the card */
 .page-guide .opt.pick .bar i { background: var(--signal); }
-.page-guide .metrics { display: grid; grid-template-columns: 1fr auto; gap: 2px var(--space-3); font-size: var(--fs-sm); line-height: 18px; }
-.page-guide .metrics > span:nth-child(odd) { color: var(--ink-muted); display: inline-flex; gap: var(--space-2); align-items: center; }
-.page-guide .metrics > span:nth-child(even) { text-align: right; font-family: var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
-/* A narrow answer card (three columns at mid widths) stacks each figure under its label instead of
-   squeezing the label onto several lines next to the value and the "?" button. */
-.page-guide .opt .res { container-type: inline-size; }
-@container (max-width: 220px) {
-  .page-guide .metrics { grid-template-columns: minmax(0, 1fr); }
-  .page-guide .metrics > span:nth-child(odd) { white-space: nowrap; }
-  .page-guide .metrics > span:nth-child(even) { text-align: left; padding-left: calc(14px + var(--space-2)); margin-bottom: var(--space-1); }
-}
-.page-guide .metrics .ic { width: 14px; height: 14px; }
-.page-guide .metrics .more { color: var(--status-warn) !important; } .page-guide .metrics .less { color: var(--status-ok) !important; }
 .page-guide .mix { font-size: var(--fs-xs); line-height: 16px; color: var(--ink-muted); margin-top: var(--space-2); }
 .page-guide .nav { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-top: var(--space-6);
                    padding-top: var(--space-4); border-top: var(--stroke-hair) solid var(--line); }

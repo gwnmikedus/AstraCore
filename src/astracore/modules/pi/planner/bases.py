@@ -13,7 +13,7 @@ from ..intel import area as area_mod
 from ..settings import Settings
 from ..static_data import carrier, markets
 
-MAX_BASES = 6           # the guided comparison shows at most this many cards (routes.WHATIF_OPTIONS)
+MAX_BASES = 6           # the guided comparison shows at most this many cards (at most routes.WHATIF_OPTIONS)
 MAX_AREA_BASES = 2      # top-scoring systems near home, after the home and courier pickups
 
 

@@ -272,6 +272,41 @@ test('selling splits the own trip into own production only and with bought input
   assert.deepEqual(Array.from(context.stepOptions({...selling, allOptions: undefined}), o => o.id), ['courier', 'self']);
 });
 
+// #390: couriers bring bought inputs in too, so the courier answer the pilot uses gets its own-production card.
+test('selling adds own production only next to the courier answer in use when Buying buys', () => {
+  const {context} = wizard([]);
+  context.SELL_COVERAGE = {courier: true, local: true, buyback: true};
+  context.SELL = {courier: {use_jita: true, use_sell_orders: false, use_self_haul: false},
+                  self: {use_jita: true, use_self_haul: true},
+                  orders: {use_jita: true, use_sell_orders: true, use_self_haul: false}};
+  context.saved = {buy_inputs: true, input_budget_isk: 5e9};
+  const selling = {id: 'sell', match: () => null, options: [
+    {id: 'nohaul', label: 'Home', patch: {use_local: true}}, {id: 'buyback', label: 'Buyback', patch: {use_buyback: true}},
+    {id: 'courier', label: 'Courier to Jita / Amarr', patch: context.SELL.courier},
+    {id: 'self', label: 'Own trip', patch: context.SELL.self},
+    {id: 'orders', label: 'Courier and list sell orders', patch: context.SELL.orders}]};
+  Object.assign(context.st, {use_jita: true, use_sell_orders: true, use_self_haul: false});
+  let options = context.stepOptions(selling);
+  assert.deepEqual(Array.from(options, o => o.id), ['nohaul', 'buyback', 'courier', 'self_own', 'self', 'orders', 'courier_own']);
+  assert.ok(options.length <= 7);                         // routes.WHATIF_OPTIONS
+  let own = options.find(o => o.id === 'courier_own');
+  assert.equal(own.label, 'Courier and list sell orders, own production only');
+  assert.equal(own.patch.use_sell_orders, true);
+  assert.equal(own.patch.buy_inputs, false);
+  assert.equal(own.patch.input_budget_isk, 0);
+  assert.equal(options.find(o => o.id === 'orders').patch.buy_inputs, true);
+
+  context.st.use_sell_orders = false;                     // selling to buy orders: the card follows that answer
+  options = context.stepOptions({...selling, allOptions: undefined});
+  assert.deepEqual(Array.from(options, o => o.id).slice(2, 4), ['courier', 'courier_own']);
+  own = options.find(o => o.id === 'courier_own');
+  assert.equal(own.label, 'Courier to Jita / Amarr, own production only');
+  assert.equal(own.patch.use_sell_orders, false);
+
+  context.saved = {buy_inputs: false};                    // own production already: no extra card
+  assert.ok(!context.stepOptions({...selling, allOptions: undefined}).some(o => o.id === 'courier_own'));
+});
+
 test('automatic Area with no productive selling route offers an explicit own-haul preview', async () => {
   const {context, steps, release} = wizard([
     {card: {id: 1, error: 'No productive PI plan fits', error_steps: ['area', 'sell']}},

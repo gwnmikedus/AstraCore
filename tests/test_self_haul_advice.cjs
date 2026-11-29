@@ -93,3 +93,20 @@ test('a self-haul card warns when bought inputs dominate, and stays quiet for a 
   assert.equal(ctx.tripWarningHTML(null), '');
   assert.doesNotMatch(ctx.tripRow({trip_m3: 12000, trips: 1})[1], /loads/);
 });
+
+// #390: a courier card shows the fullest leg per batch and warns per leg past the route's maximum per contract.
+test('a courier card shows m³ per batch and warns for each leg that needs several contracts', () => {
+  const ctx = cardFixture();
+  const sent = {trip_m3: 704000, contracts: 4, every_days: 7, over_capacity: true, inputs_dominate: true, bought_share: 0.86,
+    legs: [{from: 'PICKUP', to: 'Jita', m3: 20000, max_m3: 60000, contracts: 1},
+           {from: 'Jita', to: 'PICKUP', m3: 704000, max_m3: 340000, contracts: 3}]};
+  assert.deepEqual(Array.from(ctx.courierRow(sent)), ['!Courier / batch', '704000 m3 · 4 contracts']);
+  const html = ctx.tripWarningHTML(sent);
+  assert.match(html, /Jita → PICKUP: about 704000 m3 every 7 days, at most 340000 m3 per contract \(3 contracts\)/);
+  assert.doesNotMatch(html, /PICKUP → Jita|freighter/);
+  assert.match(html, /86% of what the products sell for/);
+  const fits = {...sent, contracts: 2, over_capacity: false, inputs_dominate: false,
+    legs: sent.legs.map(l => ({...l, contracts: 1}))};
+  assert.doesNotMatch(ctx.courierRow(fits)[1], /contracts/);
+  assert.equal(ctx.tripWarningHTML(fits), '');
+});

@@ -1257,7 +1257,7 @@ async def export_md(request: Request):
     ex = optimizer.export_rows(res)
     out = ["# AstraCore PI plan", "",
            f"Drop-off **{res['hub']}** · {t['colonies']}/{t['slots_total']} colonies · "
-           f"**{fmt.isk(t['isk_per_day'])} ISK/day** ({fmt.isk(t['isk_per_week'])}/week) · "
+           f"**{fmt.isk(t['isk_per_week'])} ISK/week** ({fmt.isk(t['isk_per_day'])}/day) · "
            f"{fmt.m3(t['m3_per_week'])}/week · {t['systems']} systems", ""]
     for ch in res["characters"]:
         out += [f"## {ch['name']} ({ch['used']}/{ch['slots']})", ""]

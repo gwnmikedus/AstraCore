@@ -650,7 +650,7 @@ def replan_summary(d: dict, gain: float) -> str:
     if dropped:
         parts.append(f"{', '.join(r['item'] for r in dropped)} dropped")
     return (f"We adjusted the plan to what buyers can really take: {', '.join(parts)}. This mix earns about "
-            f"{fmt.isk(gain)} ISK/day more once the batches are really sold. Details under Market demand.")
+            f"{fmt.isk(gain * 7)} ISK a week more once the batches are really sold. Details under Market demand.")
 
 
 def richness_sources(colonies: List[dict], manual: dict, measured: dict) -> None:

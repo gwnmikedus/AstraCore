@@ -229,7 +229,7 @@ function selfHaulCaveat(res) {
   const count = t.trips <= 1 ? '' : hubs.length > 1 ? ` (${t.trips} round trips: ${hubs.map(h => h.hub).join(' and ')})` : ` (${t.trips} freighter loads)`;
   return `Your own trip to the trade hub${far}: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
     `${count}, estimated at about ${hours} h a week of your time` +
-    `${t.isk_per_day ? ` (${isk(t.isk_per_day)} ISK/day at your hour value)` : ''} and counted in the time estimate. ` +
+    `${t.isk_per_day ? ` (${isk(t.isk_per_day * 7)} ISK a week at your hour value)` : ''} and counted in the time estimate. ` +
     'The planner weighs that trip when it chooses the plan, but the ISK figures do not subtract it; fuel and loss risk are yours.';
 }
 // Plans saved before #368 stored the caveat at the start of each demand row's advice.
@@ -274,16 +274,18 @@ function planHTML(res, opts = {}) {
   PRINT_PLAN = res;
   NEVER = [...(res.never_produce || [])];
   const t = res.totals;
+  // Headline income per week, the period of every other figure here (haul, restarts); the tables below go per day.
+  const week = t.isk_per_week ?? (t.isk_per_day == null ? null : t.isk_per_day * 7);
   const tags = [homeSaleUnverified(res) && estTag('buyer unverified', 'Home-market sale: see Assumptions'),
     (planUsesExtraction(res) && res.yield && res.yield.head_yield && !res.yield.calibrated) && estTag('est. yield', 'Yield is an estimate: see Assumptions')].filter(Boolean).join('');
   let h = `<div class="cards plan-cards">
-    <div class="card card-hero"><div class="v">${isk(t.isk_per_day)}<small> ISK / day</small></div><div class="l">${res.self_haul ? (t.fuel_isk_per_day ? 'after taxes, fees &amp; isotopes, before your trip time' : 'after taxes &amp; fees, before your own trip') : 'after taxes, hauling &amp; fees'} · ${isk(t.isk_per_week)} / week${tags}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
+    <div class="card card-hero"><div class="v">${isk(week)}<small> ISK / week</small></div><div class="l">${res.self_haul ? (t.fuel_isk_per_day ? 'after taxes, fees &amp; isotopes, before your trip time' : 'after taxes &amp; fees, before your own trip') : 'after taxes, hauling &amp; fees'} · ${isk(t.isk_per_day)} / day${tags}${AC.helpFor(HELP.isk, {glossary: GLOSSARY})}</div></div>
     <div class="card"><div class="v">${m3(t.m3_per_week)}</div><div class="l">to haul / week</div></div>
     <div class="card"><div class="v">${t.colonies}/${t.slots_total}</div><div class="l">slots used</div></div>
     <div class="card"><div class="v">${count(t.restarts_per_week)}</div><div class="l">extractor restarts / week</div></div>
     <div class="card"><div class="v">${t.systems}</div><div class="l">system${t.systems === 1 ? '' : 's'} · drop-off ${esc(res.hub)}</div></div>
     ${t.factories ? `<div class="card"><div class="v">${t.factories}</div><div class="l">factory planets</div></div>` : ''}
-    ${t.buy_isk_per_day ? `<div class="card"><div class="v">${isk(t.buy_isk_per_day)}</div><div class="l">inputs bought / day (already subtracted)</div></div>
+    ${t.buy_isk_per_day ? `<div class="card"><div class="v">${isk(t.buy_isk_per_day * 7)}</div><div class="l">inputs bought / week (already subtracted)</div></div>
     <div class="card"><div class="v">${isk(t.capital_isk)}</div><div class="l">ISK tied up in inputs${AC.helpFor(HELP.buy, {glossary: GLOSSARY})}</div></div>` : ''}
   </div>`;
   const tier = AC.tierHelp(res.tier_need);

@@ -158,7 +158,7 @@ def test_home_summarises_operate_in_one_card_and_hands_off(browser, eve, monkeyp
     assert 'class="next-up-list"' not in html and 'id="freshness"' not in html and "js/freshness.js" not in html
     assert f"{len(full)} things need you." in html and "As of " in html
     assert 'class="primary-link" href="/pi/operate#plan-status"' in html
-    assert "Forecast <b>7.3M</b> ISK/day · Built <b>1 / 2</b> · Earned 7d <b>0</b>" in html
+    assert "Forecast <b>51.1M</b> ISK/week · Built <b>1 / 2</b> · Earned 7d <b>0</b>" in html
     assert "Running operation" not in html and "Extractors ending within 24 h" not in html
     assert 'class="setup-path"' not in html
 

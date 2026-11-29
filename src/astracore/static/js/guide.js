@@ -438,11 +438,21 @@ function stepOptions(step) {
       (o.id === 'nohaul' ? SELL_COVERAGE.local : o.id === 'buyback' ? SELL_COVERAGE.buyback : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
     if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier)
       options = options.map(o => o.id === 'courier' ? {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'} : o);
+    const stage = stageText(SELL_COVERAGE.stage);
+    if (stage)
+      options = options.map(o => o.id === 'courier' || o.id === 'orders' ? {...o, blurb: `${stage} to Jita / Amarr. ${o.blurb} Your trip to the pickup counts in your time.`} : o);
   }
   const m = step.match(st);
   if (step.custom && m != null && !options.some(o => o.id === m))
     options.push({...step.custom(st), isCustom: true});
   return options;
+}
+// No courier picks up at the drop-off but one does a few jumps away (selling.coverage()["stage"]).
+function stageText(stage) {
+  if (!stage || !stage.pickup) return '';
+  const n = +stage.jumps || 0;
+  const who = stage.provider && stage.provider !== 'courier' ? `${stage.provider} courier` : 'the courier';
+  return `Stage at ${stage.pickup} (${n} jump${n === 1 ? '' : 's'}), then ${who}`;  // escaped where shown
 }
 
 // While the pilot reads this question, the server plans the next question's cards with the answer picked

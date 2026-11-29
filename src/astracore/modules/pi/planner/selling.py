@@ -121,31 +121,39 @@ def in_home(system: str, area: Optional[dict]) -> bool:
 
 def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], int]:
     """Courier pickup to start couriers from: the drop-off itself when a courier serves it, otherwise the
-    nearest courier pickup in your space (you move the goods there first). (None, 0) if none is known."""
+    nearest courier pickup (you stage the goods there first). The pickup is looked for in your space and,
+    when it isn't there, by real gate distance up to courier_reach.MAX_STAGE_JUMPS (looked up beforehand
+    by `courier_reach.ensure`). (None, 0) if none is known."""
+    from . import courier_reach
     if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values():
         return dropoff, 0
-    if not area:
-        return None, 0
-    from ..intel import area as area_mod
-    start = area_mod.system_by_name(area, dropoff)
-    if not start:
-        return None, 0
-    dist = area_mod.jumps_from(area, start["system_id"])
     best = None
-    for name in carrier.courier_origins():
-        h = area_mod.system_by_name(area, name)
-        if h and h["system_id"] in dist and (best is None or dist[h["system_id"]] < best[1]):
-            best = (name, dist[h["system_id"]])
+    if area:
+        from ..intel import area as area_mod
+        start = area_mod.system_by_name(area, dropoff)
+        dist = area_mod.jumps_from(area, start["system_id"]) if start else {}
+        for name in carrier.courier_origins():
+            h = area_mod.system_by_name(area, name)
+            if h and h["system_id"] in dist and (best is None or dist[h["system_id"]] < best[1]):
+                best = (name, dist[h["system_id"]])
+    # A route through space outside your area can be shorter, or the only one.
+    reach = courier_reach.cached(dropoff)
+    if reach[0] and (best is None or reach[1] < best[1]):
+        best = reach
     return best or (None, 0)
 
 
 def coverage(dropoff: str, area: Optional[dict]) -> dict:
     """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access."""
-    origin, _ = courier_origin(dropoff, area)
+    origin, jumps = courier_origin(dropoff, area)
     local = in_home(dropoff, area)
-    return {"local": local, "buyback": local and carrier.has_buyback(),
-            "courier": any(carrier.route(origin or dropoff, dest) for dest in (carrier.JITA, carrier.AMARR)),
-            "trade_hub": dropoff in HUB_SYSTEMS.values()}
+    courier = any(carrier.route(origin or dropoff, dest) for dest in (carrier.JITA, carrier.AMARR))
+    out = {"local": local, "buyback": local and carrier.has_buyback(), "courier": courier,
+           "trade_hub": dropoff in HUB_SYSTEMS.values()}
+    if courier and origin and origin != dropoff:
+        # No courier picks up at the drop-off: you stage the goods at this pickup first.
+        out["stage"] = {"pickup": origin, "jumps": jumps, "provider": carrier.pickup_name(origin)}
+    return out
 
 
 def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int, dropoff: str,

@@ -23,6 +23,7 @@ from .intel import richness as rich
 from .intel import space as space_mod
 from .module import PI_REQUIRED
 from .planner import areas, checklist, compare, demand, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
+from .planner import courier_reach as courier_reach_mod
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
 from .static_data import dalshooth, sde_loader, carrier
@@ -320,6 +321,19 @@ async def market_data(pi, outage: Optional[esi_errors.Outage] = None):
     return prices.cached()["books"]
 
 
+async def courier_reach(dropoff: str, area: Optional[dict]) -> None:
+    """Find the nearest courier pickup by gate distance for a drop-off whose area doesn't hold one
+    (courier_reach.ensure; selling.courier_origin then reads it). Never fails a page: without ESI the
+    drop-off simply has no courier until the next try."""
+    if not dropoff or selling.courier_origin(dropoff, area)[0]:
+        return
+    try:
+        async with ESIClient() as esi:
+            await courier_reach_mod.ensure(esi, dropoff, area)
+    except esi_errors.ESIError:
+        pass   # ESI not answering only means no courier yet: the next plan asks again
+
+
 async def planning_context(profile_id: int, s: Optional[Settings] = None, persist_default: bool = True) -> dict:
     """Everything a plan needs. `s` = settings to plan with (default: the profile's saved ones)."""
     s = s or store.load_settings(profile_id)
@@ -347,6 +361,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     hub = optimizer.resolve_hub(area, s, systems, overrides) if area and systems else None
     dropoff = hub["name"] if hub else ""
     local = selling.in_home(dropoff, area)
+    await courier_reach(dropoff, area)
     origin, origin_jumps = selling.courier_origin(dropoff, area)
     seller = skills_mod.best_seller(chars)
     sell_s = skills_mod.apply(s, seller)   # taxes of the character who sells
@@ -405,6 +420,12 @@ def _buy_side(ctx, res: dict) -> None:
         for src in r.get("sources") or []:
             src["label"] = selling.BUY_LABELS.get(src["channel"], src["channel"])
             channel = src["channel"]
+            if (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
+                    and not channel.endswith("_self")):
+                # the courier delivers to the pickup: you collect it there on your staging trip
+                src["label"] = src["label"].replace(
+                    "courier to your drop-off", f"courier to {ctx['origin']}, carry it "
+                    f"{notices.plural(ctx['origin_jumps'], 'jump')} home")
             market = "home" if channel.startswith("local") else channel.split("_", 1)[0]
             side = "buy" if "_order" in channel else "sell"
             goods = (ctx["books"].get(r["type_id"]) or {}).get(f"{market}_{side}")

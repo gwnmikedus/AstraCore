@@ -223,6 +223,20 @@ test('the advanced view compares the three goals only once asked, then keeps the
   assert.equal(posts[1].body.base.effort, 100);
 });
 
+test('selling names the staging pickup when the courier picks up a few jumps away', () => {
+  const {context} = wizard([]);
+  context.SELL_COVERAGE = {courier: true, stage: {pickup: 'R-ARKN', jumps: 8, provider: 'Humpback'}};
+  const selling = {id: 'sell', match: () => null,
+                   options: ['nohaul', 'courier', 'self', 'orders'].map(id => ({id, blurb: 'Plain.'}))};
+  const options = Array.from(context.stepOptions(selling));
+  assert.deepEqual(options.map(option => option.id), ['courier', 'self', 'orders']);
+  const courier = options.find(option => option.id === 'courier');
+  assert.match(courier.blurb, /^Stage at R-ARKN \(8 jumps\), then Humpback courier to Jita \/ Amarr\. Plain\./);
+  assert.match(options.find(option => option.id === 'orders').blurb, /^Stage at R-ARKN/);
+  assert.equal(options.find(option => option.id === 'self').blurb, 'Plain.');
+  assert.equal(context.stageText({pickup: 'X', jumps: 1, provider: 'courier'}), 'Stage at X (1 jump), then the courier');
+});
+
 test('selling only offers routes available from the anchored home', () => {
   const {context} = wizard([]);
   context.st.auto_area = false;

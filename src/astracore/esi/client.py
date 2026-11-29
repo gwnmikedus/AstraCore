@@ -263,9 +263,10 @@ class ESIClient:
             )
         return json.loads(body)
 
-    async def post(self, path: str, body: Any, ttl: Optional[int] = None, stale_ok: bool = False) -> Any:
-        """POST (e.g. /universe/ids/, /universe/names/), cached by body. `stale_ok` as for `get`."""
-        url = f"{ESI_BASE}{path}"
+    async def post(self, path: str, body: Any, ttl: Optional[int] = None, stale_ok: bool = False,
+                   base: str = ESI_BASE) -> Any:
+        """POST (e.g. /universe/ids/, /universe/names/, /route/), cached by body. `stale_ok` as for `get`."""
+        url = f"{base}{path}"
         cache_key = url + "#" + json.dumps(body, sort_keys=True)
         with db.session() as c:
             row = c.execute("SELECT * FROM http_cache WHERE url=?", (cache_key,)).fetchone()

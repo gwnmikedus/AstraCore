@@ -23,7 +23,8 @@ TOP_ALLIANCES = 5
 
 
 def _months(now: float, n: int = MONTHS) -> List[tuple]:
-    """(label like "Mar ’31", start, end) of the last `n` UTC calendar months, oldest first; the last one is the current month."""
+    """(label like "Mar ’31", start, end, name like "March 2031") of the last `n` UTC calendar months, oldest first;
+    the last one is the current month."""
     d = datetime.fromtimestamp(now, timezone.utc)
     y, m = d.year, d.month
     out = []
@@ -31,7 +32,7 @@ def _months(now: float, n: int = MONTHS) -> List[tuple]:
         start = datetime(y, m, 1, tzinfo=timezone.utc)
         ny, nm = (y + 1, 1) if m == 12 else (y, m + 1)
         end = datetime(ny, nm, 1, tzinfo=timezone.utc)
-        out.append((start.strftime("%b ’%y"), start.timestamp(), end.timestamp()))
+        out.append((start.strftime("%b ’%y"), start.timestamp(), end.timestamp(), start.strftime("%B %Y")))
         y, m = (y - 1, 12) if m == 1 else (y, m - 1)
     return out[::-1]
 
@@ -64,10 +65,10 @@ def collect(now: Optional[float] = None) -> dict:
         active = [{"label": label, "count": _count(c, "SELECT COUNT(*) FROM stat_seen WHERE at >= ?", (now - days * DAY,))}
                   for label, days in WINDOWS]
 
-        months = [{"label": label, "partial": end > now,
+        months = [{"label": label, "name": name, "month": label[:3], "year": label[4:], "partial": end > now,
                    "count": _count(c, "SELECT COUNT(*) FROM profiles WHERE id IN (SELECT id FROM stat_pilots) "
                                       "AND created_at >= ? AND created_at < ?", (start, end))}
-                  for label, start, end in _months(now)]
+                  for label, start, end, name in _months(now)]
 
         planned = _count(c, "SELECT COUNT(DISTINCT profile_id) FROM plan_runs WHERE profile_id IN (SELECT id FROM stat_pilots)")
         active_plan = _count(c, "SELECT COUNT(DISTINCT profile_id) FROM plan_runs WHERE active = 1 "
@@ -96,8 +97,12 @@ def collect(now: Optional[float] = None) -> dict:
                                 "WHERE ch.profile_id = p.id AND ch.alliance_id IS NOT NULL)")
 
     peak = max([m["count"] for m in months] + [1])
-    for m in months:
+    for i, m in enumerate(months):
         m["share"] = m["count"] / peak
+        m["pct"] = round(100 * m["share"], 1)
+        m["change"] = None if i == 0 else m["count"] - months[i - 1]["count"]
+        # The year goes under the first month and every January, so six month labels fit side by side.
+        m["show_year"] = i == 0 or m["month"] == "Jan"
     return {"pilots": pilots, "characters": characters,
             "per_pilot": round(characters / pilots, 1) if pilots else 0,
             "active": active, "months": months, "planned": planned, "active_plan": active_plan,

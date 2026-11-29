@@ -483,6 +483,8 @@ def build_progress(plan: Optional[dict]) -> Optional[dict]:
     acts = defaultdict(int)
     for c in plan["colonies"]:
         acts[c["action"]] += 1
-    return {"done": acts["keep"], "todo": acts["new"] + acts["rebuild"], "total": len(plan["colonies"]),
-            "removals": len(plan.get("removals", [])), "rebuild": acts["rebuild"], "new": acts["new"],
-            "unknown": acts["unknown"]}
+    out = {"done": acts["keep"], "todo": acts["new"] + acts["rebuild"], "total": len(plan["colonies"]),
+           "removals": len(plan.get("removals", [])), "rebuild": acts["rebuild"], "new": acts["new"]}
+    if acts["unknown"]:
+        out["unknown"] = acts["unknown"]     # colonies ESI hasn't returned details for (#405): neither done nor to do
+    return out

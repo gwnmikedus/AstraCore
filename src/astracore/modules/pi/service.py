@@ -641,16 +641,23 @@ def count_realistic(sp: dict, channels: List[dict], real: Dict[int, float]) -> N
     sp["net_per_day"] = round(total / max(1.0, float(sp.get("every_days") or 1.0)))
 
 
-def replan_summary(d: dict, gain: float) -> str:
-    """One friendly line about the re-plan around thin markets; the details are in Market demand."""
+def replan_summary(d: dict, quoted: float, real: float) -> str:
+    """One friendly line about the re-plan around thin markets; the details are in Market demand.
+    `quoted` and `real` are ISK/day of the first mix, the one the pilot never sees: at the quoted prices it was
+    solved with, and once its batches are really sold (realistic_isk). The plan shown is the re-planned mix,
+    whose own figure is the headline, so the line only says what the first mix would have done."""
     adjusted, dropped = d.get("replanned") or [], d.get("dropped") or []
     parts = []
     if adjusted:
         parts.append(f"{_plural(len(adjusted), 'product', 'products')} counted at a lower price")
     if dropped:
         parts.append(f"{', '.join(r['item'] for r in dropped)} dropped")
-    return (f"We adjusted the plan to what buyers can really take: {', '.join(parts)}. This mix earns about "
-            f"{fmt.isk(gain * 7)} ISK a week more once the batches are really sold. Details under Market demand.")
+    week = real * 7
+    really = (f"it would lose about {fmt.isk(-week)} ISK a week" if week < 0
+              else f"it would make only about {fmt.isk(week)} ISK a week")
+    return (f"We adjusted the plan to what buyers can really take: {', '.join(parts)}. At quoted prices the first "
+            f"mix we tried looked like {fmt.isk(quoted * 7)} ISK a week, but sold at what buyers really pay {really}. "
+            f"Details under Market demand.")
 
 
 def richness_sources(colonies: List[dict], manual: dict, measured: dict) -> None:
@@ -824,8 +831,9 @@ def _run_plan(ctx) -> dict:
                 again["solve_seconds"] = round(again["solve_seconds"] + res["solve_seconds"], 2)
                 _describe_replan(ctx["pi"], res, again, base, real)
                 count_realistic(again["selling"], again["channels"], real)
-                again["warnings"].append(notices.note("replan", replan_summary(again["demand"], second - first),
-                                                      level="info"))
+                again["warnings"].append(notices.note(
+                    "replan", replan_summary(again["demand"], float(res["totals"]["isk_per_day"]), first),
+                    level="info"))
                 res = again
     if ctx.get("teamwork_auto"):
         res["teamwork_auto"] = True

@@ -127,10 +127,22 @@ def test_replan_lists_kept_and_dropped_products_separately(pi):  # noqa: F811
     assert [r["item"] for r in d["replanned"]] == [pi.name(bacteria)] and d["replanned"][0]["realistic"] == 700.0
     assert d["dropped"] == [{"type_id": biofuels, "item": "Biofuels",
                              "reason": "buyers in Jita 4-4 can't take a full batch"}]
-    msg = service.replan_summary(d, 14_172_551.4)
+    msg = service.replan_summary(d, 20_000_000.0, 14_172_551.4)
     assert msg.startswith("We adjusted the plan to what buyers can really take: 1 product counted at a lower "
                           "price, Biofuels dropped.")
-    assert "99.2M ISK a week" in msg and "0.00" not in msg
+    assert "0.00" not in msg
+    # it names what it compares: the first mix at quoted prices against that same mix really sold
+    assert ("At quoted prices the first mix we tried looked like 140.0M ISK a week, but sold at what buyers really "
+            "pay it would make only about 99.2M ISK a week.") in msg
+
+
+def test_replan_never_presents_a_gap_to_an_unseen_mix_as_this_plan_earning_more():
+    """A first mix that loses money once really sold made "this mix earns 1.02B a week more" on a 288M-a-week
+    plan: the difference to a plan the pilot never saw. The line now says what that first mix would do."""
+    d = {"replanned": [], "dropped": [{"type_id": 1, "item": "Product X", "reason": ""}]}
+    msg = service.replan_summary(d, 126_369_804.0, -103_512_275.0)
+    assert "looked like 884.6M ISK a week" in msg and "it would lose about 724.6M ISK a week" in msg
+    assert "more" not in msg and "1.02B" not in msg and "-" not in msg.replace("Product X", "")
 
 
 def test_sell_plan_counts_replanned_products_at_their_real_value():

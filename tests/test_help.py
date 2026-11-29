@@ -12,7 +12,7 @@ from test_planner import TEMPLATES, _plan, pi  # noqa: F401 (fixture)
 from plan_page import plan_data, script  # noqa: E402
 
 REQUIRED_TERMS = ["drop-off", "batch", "transfer", "buffer", "restock", "buyback", "ccu", "p0-p4", "poco", "esi",
-                  "courier", "dalshooth"]
+                  "courier", "dalshooth", "richness"]
 
 
 def _guide_context(monkeypatch, calibrated=False):
@@ -47,6 +47,18 @@ def test_every_answer_links_to_a_glossary_entry_and_stays_short():
         assert a["label"].endswith("?"), key
         sentences = [s for s in re.split(r"(?<=[.!?])\s+", a["text"]) if s]
         assert 1 <= len(sentences) <= 3, (key, a["text"])
+
+
+def test_richness_is_explained_in_plain_words_with_the_estimator_numbers():
+    """The plan rows' "Richness 1.29× (estimate)" has one "?" per table and a glossary entry that says what the
+    number is and where the estimate comes from, with the numbers the planner really uses."""
+    from astracore.modules.pi.intel import richness as rich
+    a = glossary.answers(Settings(), 1500)["richness"]
+    assert a["more"] == "richness" and "average planet (1.0×)" in a["text"] and "scan" in a["text"]
+    text = next(g["text"] for g in glossary.GLOSSARY if g["id"] == "richness")
+    for sec in (0.5, 0.3, 0.0, -1.0):
+        assert f"{rich.sec_multiplier(sec):g}×" in text
+    assert "AC.helpPartsFor(HELP.richness" in script("plan-render.js")
 
 
 def test_answers_follow_the_settings_and_the_time_yardstick():

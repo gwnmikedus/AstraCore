@@ -78,3 +78,27 @@ test('the wizard never sets the disabled property on Continue or the tracker', (
   assert.match(guide, /aria-describedby="next-reason"/);
   assert.match(guide, /\$\{locked \? 'aria-disabled="true"' : ''\}/);
 });
+
+test('where to run PI: recommend by ISK minus time, and only move for a clear gain (#393)', () => {
+  const {whereToRun} = flow;
+  const opts = [{id: 'stay', system: 'Fictional Home', moves: false}, {id: 'best_area', system: 'Fictional Rich', moves: true},
+    {id: 'courier', system: 'Fictional Pickup', moves: true}, {id: 'wider', system: 'Fictional Home', moves: false}];
+  const c = (isk, minutes, stage = 0) => ({totals: {isk_per_day: isk}, facts: {minutes_per_week: minutes, stage_jumps: stage}});
+  assert.equal(whereToRun(opts, {}), null);                                        // nothing to compare with yet
+  assert.equal(whereToRun(opts, {stay: {error: 'x'}}), null);
+  // The pickup earns more and saves the staging trip.
+  let rec = whereToRun(opts, {stay: c(10e6, 120, 8), courier: c(14e6, 80), best_area: c(11e6, 120)});
+  assert.equal(rec.id, 'courier'); assert.equal(rec.why, 'courier_stage'); assert.equal(rec.stage_jumps, 8);
+  assert.deepEqual(rec.delta, {isk: 4e6, minutes: -40});
+  // A move worth less than MOVE_MARGIN of staying's ISK: stay, naming the closest option.
+  rec = whereToRun(opts, {stay: c(10e6, 120), best_area: c(10.5e6, 120)});
+  assert.equal(rec.id, 'stay'); assert.equal(rec.why, 'small_gain'); assert.equal(rec.other, 'best_area');
+  // A wider range needs no margin: it doesn't move.
+  rec = whereToRun(opts, {stay: c(10e6, 120), wider: c(10.5e6, 120)});
+  assert.equal(rec.id, 'wider');
+  // Time counts: more ISK for far more time loses at a high hour value.
+  rec = whereToRun(opts, {stay: c(10e6, 60), best_area: c(12e6, 600)}, {hourIsk: 50e6});
+  assert.equal(rec.id, 'stay'); assert.equal(rec.why, 'best');
+  rec = whereToRun(opts, {stay: c(10e6, 60), best_area: c(12e6, 60)});
+  assert.equal(rec.id, 'best_area'); assert.equal(rec.why, 'best_area');
+});

@@ -54,44 +54,78 @@ def test_reach_without_courier_or_home_region_says_so(monkeypatch):
     assert bases.reach("Jita", None)["trade_hub"] == {"at_hub": True, "name": "Jita", "by_courier": False}
 
 
-def test_candidates_start_at_home_then_pickups_then_best_nearby(monkeypatch):
-    _couriers(monkeypatch, origins=("FARAWAY", "NEXT", "HUB"))
+def _ids(data):
+    return [row["id"] for row in data["options"]]
+
+
+def test_decision_compares_staying_the_best_area_the_courier_pickup_and_a_wider_range(monkeypatch):
+    _couriers(monkeypatch, origins=("FAR",))
     s = Settings(home_system="HUB", hub_system="HUB", max_jumps=1, max_systems=0)
-    rows = bases.candidates("HUB", _wide_area(), s)
-    assert rows[0] == {"system": "HUB", "kind": "home"}
-    names = [row["system"] for row in rows]
-    assert len(names) == len(set(names)) <= bases.MAX_BASES
-    pickups = [row for row in rows if row["kind"] == "courier"]
-    assert [(p["system"], p["jumps"]) for p in pickups] == [("NEXT", 1), ("FARAWAY", None)]
-    assert all(p["provider"] == "Fictional Freight" for p in pickups)
-    nearby = [row for row in rows if row["kind"] == "area"]
-    # Ranked as bases of their own even though the settings carry a home; never a pickup twice.
-    assert nearby and nearby[0]["system"] == "RICH" and nearby[0]["jumps"] == 2
-    assert len(nearby) <= bases.MAX_AREA_BASES
-    assert s.home_system == "HUB"
+    data = bases.decision("HUB", _wide_area(), s)
+    assert _ids(data) == ["stay", "best_area", "courier", "wider"]
+    stay, best, courier, wider = data["options"]
+    # Staying keeps the home and the pilot's own range; nothing moves.
+    assert stay["system"] == "HUB" and stay["moves"] is False and stay["jumps_from_home"] == 0
+    assert stay["patch"] == {"home_system": "HUB", "hub_system": "HUB", "auto_area": False,
+                             "max_jumps": 1, "max_systems": 0}
+    # The best-scoring base in the space: NEXT reaches HUB, FAR and the rich system within one jump.
+    assert best["system"] == "NEXT" and best["moves"] is True and best["jumps_from_home"] == 1
+    assert best["patch"]["home_system"] == best["patch"]["hub_system"] == "NEXT"
+    assert best["patch"]["max_jumps"] == 1
+    # The courier pickup as home: its own markets, no staging trip.
+    assert courier["system"] == "FAR" and courier["jumps_from_home"] == 2 and courier["moves"] is True
+    assert courier["provider"] == "Fictional Freight" and courier["best_area"] is False
+    assert courier["reach"]["courier"]["jumps"] == 0
+    assert stay["reach"]["courier"] == {"system": "FAR", "jumps": 2, "provider": "Fictional Freight",
+                                        "hubs": ["Jita", "Amarr"]}
+    # Wider: same home, colonies up to six jumps, any number of systems.
+    assert wider["system"] == "HUB" and wider["moves"] is False
+    assert (wider["patch"]["max_jumps"], wider["patch"]["max_systems"]) == (bases.WIDER_JUMPS, 0)
+    assert data["notes"] == [] and data["poco_tax_pct"] == s.poco_tax_pct
+    assert s.home_system == "HUB" and s.max_jumps == 1     # read-only
+    assert len(data["options"]) <= routes.WHATIF_OPTIONS
 
 
-def test_pickup_beyond_the_area_shows_its_gate_distance(monkeypatch):
+def test_decision_leaves_out_options_that_would_repeat_staying(monkeypatch):
+    _couriers(monkeypatch, origins=("RICH",))
+    area = _wide_area()
+    # The home already scores best (a tie is no reason to move) and is the widest range: only the pickup.
+    s = Settings(max_jumps=6, max_systems=0)
+    data = bases.decision("HUB", area, s)
+    assert _ids(data) == ["stay", "courier"]
+    assert data["notes"] == ["home_scores_best"]
+    # At a courier pickup there is no pickup option.
+    _couriers(monkeypatch, origins=("HUB",))
+    data = bases.decision("HUB", area, Settings(max_jumps=6, max_systems=0))
+    assert _ids(data) == ["stay"] and data["notes"] == ["home_is_pickup", "home_scores_best"]
+
+
+def test_best_area_that_is_also_the_pickup_is_one_option(monkeypatch):
+    _couriers(monkeypatch, origins=("NEXT",))
+    data = bases.decision("HUB", _wide_area(), Settings(max_jumps=1, max_systems=0))
+    assert _ids(data) == ["stay", "courier", "wider"]
+    assert data["options"][1]["system"] == "NEXT" and data["options"][1]["best_area"] is True
+
+
+def test_pickup_beyond_the_area_keeps_its_gate_distance(monkeypatch):
     _couriers(monkeypatch, origins=("BEYOND",))
     monkeypatch.setattr(courier_reach, "cached", lambda dropoff: ("BEYOND", 9) if dropoff == "HUB" else (None, 0))
     assert bases.reach("HUB", _wide_area())["courier"]["system"] == "BEYOND"
-    rows = bases.candidates("HUB", _wide_area(), Settings(max_jumps=1))
-    assert rows[1] == {"system": "BEYOND", "kind": "courier", "provider": "Fictional Freight", "jumps": 9}
+    courier = next(o for o in bases.decision("HUB", _wide_area(), Settings(max_jumps=1))["options"] if o["id"] == "courier")
+    assert courier["system"] == "BEYOND" and courier["jumps_from_home"] == 9
+    assert courier["access"]["level"] == "unknown"
 
 
-def test_candidates_keep_separate_bases_in_a_pocket_that_reaches_the_same_planets(monkeypatch):
-    _couriers(monkeypatch, origins=())
-    rows = bases.candidates("HUB", _wide_area(), Settings(max_jumps=6, max_systems=0))
-    # Every system reaches all four, so areas.candidates would see one area; these are still distinct homes.
-    assert [row["kind"] for row in rows] == ["home", "area", "area"]
-    assert rows[1]["system"] == "RICH"
-
-
-def test_candidates_leave_room_for_nearby_systems_when_many_pickups(monkeypatch):
-    _couriers(monkeypatch, origins=tuple(f"PICKUP{i}" for i in range(10)))
-    rows = bases.candidates("HUB", _wide_area(), Settings(max_jumps=1))
-    assert len(rows) == bases.MAX_BASES <= routes.WHATIF_OPTIONS
-    assert sum(row["kind"] == "area" for row in rows) == bases.MAX_AREA_BASES
+def test_access_says_who_to_ask_about_customs_offices():
+    home = {"security": -0.4, "sov_alliance": "Fictional Alliance"}
+    assert bases.access({"security": 0.8}, home)["level"] == "open"
+    assert bases.access({"security": 0.3}, home)["level"] == "check"
+    same = bases.access({"security": -0.2, "sov_alliance": "Fictional Alliance"}, home)
+    assert same["level"] == "same" and "Fictional Alliance" in same["text"]
+    other = bases.access({"security": -0.2, "sov_alliance": "Other Fictional"}, home)
+    assert other["level"] == "check" and "Other Fictional" in other["text"]
+    assert "without sovereignty" in bases.access({"security": -0.2}, home)["text"]
+    assert bases.access(None, home)["level"] == "unknown"
 
 
 def test_home_bases_api_reads_without_saving(browser, eve, monkeypatch):
@@ -116,10 +150,13 @@ def test_home_bases_api_reads_without_saving(browser, eve, monkeypatch):
     assert client.get("/pi/api/home/bases", params={"name": "nowhere"}).status_code == 400
     data = client.get("/pi/api/home/bases", params={"name": "hub"}).json()
     assert data["home_system"] == "HUB" and data["max_jumps"] == 6
-    assert seen[-1] == ("hub", 6)       # the guided travel range never exceeds six jumps from home
+    assert seen[-1] == ("hub", bases.WIDER_JUMPS)   # the whole space within the widest guided range
     assert data["reach"]["courier"]["system"] == "NEXT"
-    assert looked_up == ["HUB"]     # pickups beyond the loaded area are looked up first, as for /api/home
-    assert [row["kind"] for row in data["bases"]][:2] == ["home", "courier"]
+    assert looked_up[0] == "HUB"     # pickups beyond the loaded area are looked up first, as for /api/home
+    assert _ids(data)[0] == "stay" and "courier" in _ids(data)
+    # ...and for every other option, so its markets line agrees with its own plan.
+    assert set(looked_up[1:]) == {o["system"] for o in data["options"]} - {"HUB"}
+    assert data["options"][0]["patch"]["max_jumps"] == 6     # the pilot's range, clamped to the guided six
     assert store.load_settings(pid).to_json() == before
 
 
@@ -143,3 +180,13 @@ def test_base_comparison_plans_each_base_as_its_own_home(browser, eve, monkeypat
     # Different homes never nest: no card borrows another base's plan.
     assert all("same_as" not in card for card in cards)
     assert service.same_plan_cards(options, [{"id": c["id"], "totals": c["totals"]} for c in cards]) == []
+
+
+def test_staying_and_the_wider_range_stay_separate_plans(monkeypatch):
+    """Same home, different range: a wider range must not borrow staying's plan and vice versa, or the
+    trade-off between them would vanish (the patches carry a home, so they never nest)."""
+    _couriers(monkeypatch, origins=("FAR",))
+    options = [{"id": o["id"], "patch": o["patch"]}
+               for o in bases.decision("HUB", _wide_area(), Settings(max_jumps=1, max_systems=0))["options"]]
+    cards = [{"id": o["id"], "totals": {"isk_per_day": 1e6 if o["id"] == "wider" else 2e6}} for o in options]
+    assert service.same_plan_cards(options, cards) == []

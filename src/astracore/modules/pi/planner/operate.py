@@ -222,9 +222,11 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
         if sum(b["m3"] for b in hauled) >= BIG_STACK_M3:
             reality.append(_reality(g, hauled, area))
     self_haul = any(b["channel"].endswith("_self") and not b.get("hold") for g in stock for b in g["plan"]["batches"])
+    fuel = sum(b.get("fuel_isk") or 0 for g in stock for b in g["plan"]["batches"] if not b.get("hold"))   # #448
     return {"total_m3": round(total_m3, 1), "total_value": round(total_value),
             "actionable_value": round(actionable_value), "net": round(net),
             "seller": seller, "seller_gain": round(gain), "handover": handover, "self_haul": self_haul,
+            "fuel": round(fuel),
             "home_sale_unverified": any(a["channel"] == "local_buy" for a in advice.values()),
             "advice": sorted(advice.values(), key=lambda a: -a["net"]), "unsellable": unsellable,
             "reality": reality, "locations": len(stock)}

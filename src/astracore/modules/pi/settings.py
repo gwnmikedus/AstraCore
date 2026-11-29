@@ -234,9 +234,10 @@ def time_weights(s: "Settings") -> dict:
     and factory restocks. They use the same minutes as the time estimate the guided setup shows
     (planner/compare.py), valued at what an hour of the pilot's time is worth, so the planner and the
     advice weigh effort the same way. Colonies themselves aren't charged: free slots get used.
-    `self_haul_isk_per_m3` (per hub key) is your own trip to Jita / Amarr from the drop-off `s.hub_system`
-    (planner/haul.py, #386): charged on self-hauled products and inputs, never below a floor hour value, in the
-    chosen ship (#427): a jump freighter adds its isotopes, a trip you fly anyway charges no time."""
+    `self_haul_trips` (per hub key) is your own round trip to Jita / Amarr from the drop-off `s.hub_system`
+    (planner/haul.py, #386): the solve charges it per trip (#448), never below a floor hour value, in the chosen
+    ship (#427): a jump freighter adds its isotopes, a trip you fly anyway charges no time. `self_haul_isk_per_m3`
+    is that trip spread over a full load, only a marginal figure."""
     from .planner import compare, haul
     per_min = hour_value(s) / 60
     return {
@@ -244,4 +245,6 @@ def time_weights(s: "Settings") -> dict:
         "isk_per_system": per_min * compare.MIN_PER_SYSTEM_VISIT / max(1.0, float(s.ship_every_days)),
         "isk_per_factory": per_min * compare.MIN_PER_RESTOCK / max(1.0, float(s.cycle_days)),
         "self_haul_isk_per_m3": haul.isk_per_m3(s, s.hub_system) if s.use_self_haul else {},
+        "self_haul_trips": ({k: {"isk": v, "load": haul.capacity_m3(s)}
+                             for k, v in haul.trip_isk(s, s.hub_system).items()} if s.use_self_haul else {}),
     }

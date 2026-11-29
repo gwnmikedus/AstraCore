@@ -111,12 +111,16 @@ def test_selling_prefers_a_home_buyer_over_a_long_own_trip(pi):
     books = {2396: {"jita_buy": 500.0, "amarr_buy": 400.0, "home_buy": 380.0}}
     s = Settings(use_self_haul=True, use_buyback=False, use_local=True, use_sell_orders=False, effort=50,
                  sales_tax_pct=0)
-    near = selling.sell_plan(pi, s, books, "HUB", {2396: 1000})
-    assert [b["channel"] for b in near["batches"]] == ["jita_self"]       # 60-minute estimate: 98 ISK/unit < 120
+    # A whole trip is charged (#448): a nearly full load gains 120 ISK/unit x 896,000 = 108M over the home buyer,
+    # more than the 60-minute estimate (90M at 90M ISK/h), but less than 45 jumps each way (150 min, 225M).
+    near = selling.sell_plan(pi, s, books, "HUB", {2396: 128_000})
+    assert [b["channel"] for b in near["batches"]] == ["jita_self"]
     remember(HOME, jita=45, amarr=50)
-    far = selling.sell_plan(pi, s, books, HOME, {2396: 1000})
+    far = selling.sell_plan(pi, s, books, HOME, {2396: 128_000})
     assert [b["channel"] for b in far["batches"]] == ["local_buy"]
-    assert far["batches"][0]["net"] == round(380 * 7000)                  # proceeds stay what the buyer pays
+    assert far["batches"][0]["net"] == round(380 * 896_000)               # proceeds stay what the buyer pays
+    # a small batch doesn't pay for the trip, however near
+    assert [b["channel"] for b in selling.sell_plan(pi, s, books, "HUB", {2396: 1000})["batches"]] == ["local_buy"]
 
 
 def _solve(pi, s, prices, sell_channels=None, buy=None):
@@ -149,3 +153,17 @@ def test_optimizer_charges_the_trip_on_self_hauled_inputs(pi):
     trip = _solve(pi, s, prices, buy={2396: {"jita_self": cost}, 2399: {"jita_self": cost}})
     assert home["totals"]["buy_isk_per_day"] > 0
     assert trip["totals"]["buy_isk_per_day"] < home["totals"]["buy_isk_per_day"]
+
+
+def test_optimizer_charges_a_whole_trip_once_however_little_it_carries(pi):
+    """#448: a trip costs the same for 20,000 m³ as for a full load, so the solve pays it once per trip: a short
+    trip that pays for itself is made, and the plan's ISK is the same as with no charge."""
+    remember("HUB", jita=0)          # the drop-off is the hub: 15 minutes to dock, sell and buy
+    s = Settings(hub_system="HUB", max_jumps=1, max_systems=0, effort=100, max_tier=1, use_self_haul=True)
+    prices = {2396: 1000.0, 2399: 1000.0, 2390: 1000.0, 3645: 1000.0}
+    trip = _solve(pi, s, prices, {t: {"jita_self": 1000.0} for t in prices})
+    free = _solve(pi, s, prices)
+    assert trip["totals"]["colonies"] > 0
+    assert trip["totals"]["isk_per_day"] == free["totals"]["isk_per_day"]
+    assert time_weights(s)["self_haul_trips"]["jita"]["isk"] == pytest.approx(
+        haul.charge_hour_isk(s) / 60 * haul.DOCK_MINUTES)

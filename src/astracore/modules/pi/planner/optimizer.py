@@ -33,7 +33,7 @@ from ..static_data import dalshooth, carrier
 from ..static_data.pi_rules import HIGH_TECH_PLANETS, PLANET_TYPES
 from ..static_data.sde_loader import PIData
 from . import economics as eco
-from . import dropouts, notices, operate, routing, selling, setups, skills, upkeep
+from . import dropouts, notices, operate, routing, setups, skills, upkeep
 
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
@@ -225,21 +225,45 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     spend = pulp.lpSum(buy[t][ch] * v for (t, ch), v in via.items())
     if bought and s.input_budget_isk > 0:
         prob += spend * capital_days(s) <= float(s.input_budget_isk)
-    # Your own trip to Jita / Amarr (#386): ISK per m³ hauled yourself, on bought inputs you bring back and
-    # on products whose best channel is a trip of your own (what that trip gives up against the next-best
-    # channel). Only the objective pays it: income and spending shown on the plan stay market prices.
-    per_m3 = w.get("self_haul_isk_per_m3") or {}
-
-    def trip_cut(t: int) -> float:
-        ch = (sell_channels or {}).get(t)
-        if not per_m3 or not ch:
-            return 0.0
-        return max(0.0, max(ch.values()) - max(selling.charged_values(ch, per_m3, pi.volume(t)).values()))
-
-    hauled_in = pulp.lpSum(selling.haul_charge(per_m3, ch, pi.volume(t)) * v for (t, ch), v in via.items())
+    # Your own trip to Jita / Amarr (#386), charged per round trip (#448): one trip costs its time and a jump
+    # freighter's isotopes whether it carries 20,000 m³ or a full load, so each hub gets a whole number of trips
+    # (`trips`), at least enough loads for the products sold there and for the inputs bought there. A product
+    # whose best channel is your own trip is split between that hub and its best other channel, so a trip that
+    # doesn't pay for itself sends the products elsewhere. Only the objective pays it: income and spending shown
+    # on the plan stay market prices (isotopes come off later, as cash: service.py).
+    own_trips = w.get("self_haul_trips") or {}
+    days = max(1.0, float(s.ship_every_days))
+    worth, hub_out, hub_in = [], defaultdict(list), defaultdict(list)
+    for t, v in sold.items():
+        ch = (sell_channels or {}).get(t) or {}
+        own = {c.split("_", 1)[0]: val for c, val in ch.items()
+               if c.endswith("_self") and c.split("_", 1)[0] in own_trips}
+        if not own:
+            worth.append(prices.get(t, 0.0) * v)
+            continue
+        split = []
+        for hub, val in own.items():
+            part = pulp.LpVariable(f"o{t}_{hub}", lowBound=0)
+            split.append(part)
+            worth.append(val * part)
+            hub_out[hub].append(pi.volume(t) * part)
+        rest = pulp.LpVariable(f"r{t}", lowBound=0)
+        worth.append(max((val for c, val in ch.items() if not c.endswith("_self")), default=0.0) * rest)
+        prob += pulp.lpSum(split) + rest == v
+    for (t, ch), v in via.items():
+        hub = ch.split("_", 1)[0]
+        if ch.endswith("_self") and hub in own_trips:
+            hub_in[hub].append(pi.volume(t) * v)
+    trip_cost = []
+    for hub in sorted(set(hub_out) | set(hub_in)):
+        n_trips = pulp.LpVariable(f"trips_{hub}", lowBound=0, cat="Integer")
+        load = float(own_trips[hub]["load"])
+        prob += n_trips * load >= days * pulp.lpSum(hub_out[hub])
+        prob += n_trips * load >= days * pulp.lpSum(hub_in[hub])
+        trip_cost.append(own_trips[hub]["isk"] / days * n_trips)
     keep = 1.0  # values are already net of taxes, courier and buyback cuts
-    prob += (pulp.lpSum((prices.get(t, 0.0) - trip_cut(t)) * keep * v for t, v in sold.items())
-             - spend - hauled_in - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)
+    prob += (pulp.lpSum(worth) * keep
+             - spend - pulp.lpSum(trip_cost) - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)
              - w["isk_per_system"] * pulp.lpSum(y.values())
              - w["isk_per_factory"] * pulp.lpSum(fac)
              - 1.0 * pulp.lpSum(n.values()))  # tie-breaker: never place a colony that adds nothing
@@ -610,13 +634,15 @@ def export_rows(res: dict) -> dict:
                      "customs_per_day": c.get("tax_per_day", 0),
                      "bought_inputs_per_day": c.get("bought_cost_per_day") if has_plan_basis else None})
     total = (res.get("totals") or {}).get("isk_per_day", 0) or 0
-    rest = round(total - sum(r["isk_per_day"] for r in rows))
+    fuel = round((res.get("totals") or {}).get("fuel_isk_per_day") or 0)   # a jump freighter's isotopes (#448)
+    rest = round(total + fuel - sum(r["isk_per_day"] for r in rows))
     if has_plan_basis:
         rest_label = "Not split by colony: rounding and small leftovers the plan doesn't sell"
     else:
         rest_label = ("Not split by colony: bought inputs at quoted cost instead of sale value, rounding "
                       "and leftovers (this plan was saved before AstraCore kept per-colony costs)")
-    return {"rows": rows, "rest": rest, "rest_label": rest_label, "total": total,
+    return {"rows": rows, "rest": rest, "rest_label": rest_label, "total": total, "fuel": -fuel,
+            "fuel_label": "Not split by colony: jump freighter isotopes for your own trips",
             "basis": PLAN_BASIS if has_plan_basis else
             "plan, older save: value added less customs; bought-input costs are in the reconciling row"}
 

@@ -221,15 +221,29 @@ def charge_hour_isk(settings: Any) -> float:
     return max(_hour(settings), TRIP_FLOOR_HOUR_ISK)
 
 
-def isk_per_m3(settings: Any, dropoff: str) -> dict:
-    """What the solve charges per m³ hauled yourself between `dropoff` and each hub (either way): the
-    round trip's time at `charge_hour_isk` plus a jump freighter's isotopes, spread over a full load of
-    `capacity_m3`. A trip you fly anyway charges no time, and no fuel unless you asked for it."""
+def trip_isk(settings: Any, dropoff: str) -> dict:
+    """What one round trip between `dropoff` and each hub costs, as the solve charges it (#448): its time at
+    `charge_hour_isk` plus a jump freighter's isotopes. A trip you fly anyway charges no time, and no fuel unless
+    you asked for it. The solve charges it once per trip (planner/optimizer.py), however little the trip carries."""
     hour = 0.0 if anyway(settings) else charge_hour_isk(settings)
     fuel = fuel_charged(settings)
-    load = capacity_m3(settings)
-    return {key: (hour / 60 * t["minutes"] + (t["fuel_isk"] if fuel else 0.0)) / load
+    return {key: hour / 60 * t["minutes"] + (t["fuel_isk"] if fuel else 0.0)
             for key, t in hub_trips(dropoff, settings).items()}
+
+
+def fuel_per_trip(settings: Any, dropoff: str) -> dict:
+    """The isotopes one round trip to each hub burns, in ISK, when they are charged (#448): a cash cost that comes
+    off the plan's ISK like a courier fee. 0 for a gate freighter, a trip you fly anyway (unless its isotopes are
+    charged) and an isotope price that isn't loaded."""
+    charged = ship(settings) != GATE and fuel_charged(settings)
+    return {key: (t["fuel_isk"] if charged else 0.0) for key, t in hub_trips(dropoff, settings).items()}
+
+
+def isk_per_m3(settings: Any, dropoff: str) -> dict:
+    """One round trip's cost (`trip_isk`) spread over a full load of `capacity_m3`: what one more m³ costs once a
+    trip is made anyway. Only a marginal figure (planner/dropouts.py); the solve charges whole trips."""
+    load = capacity_m3(settings)
+    return {key: isk / load for key, isk in trip_isk(settings, dropoff).items()}
 
 
 def _hub_of(channel: str) -> str:
@@ -382,8 +396,8 @@ def priced_text(t: dict) -> str:
     cargo = cargo_text(t)
     lead = f"{lead} {cargo}" if cargo else lead
     if t.get("anyway"):
-        fuel = (f" Its isotopes are still charged, about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day."
-                if t.get("ship") == "jump" and t.get("fuel_charged") else "")
+        fuel = (f" Its isotopes are still charged: about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day, taken off "
+                f"the ISK figures." if t.get("ship") == "jump" and t.get("fuel_charged") else "")
         charged = "time is" if fuel else "time and fuel are"
         return (f"{lead} You fly there anyway, so the trip's {charged} not charged; "
                 f"the cargo still has to fit.{fuel} Loss risk is yours.")
@@ -393,12 +407,13 @@ def priced_text(t: dict) -> str:
     if t.get("ship") == "jump":
         if t.get("fuel_priced", True):
             fuel = (f" Isotopes ({t['fuel']}, {t['fuel_per_ly']:,.0f} per LY) at the Jita sell price come to "
-                    f"about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day.")
+                    f"about {fmt.isk(t.get('fuel_isk_per_day', 0))} ISK a day, taken off the ISK figures like a "
+                    f"courier fee.")
         else:
             fuel = f" The {t['fuel']} price isn't loaded yet, so the isotopes aren't charged."
-        return (f"{lead}{time}{fuel} The planner weighs the trip when it chooses the plan, but the ISK figures don't "
-                f"subtract it. Not priced: your cyno alt, jump fatigue and loss risk.")
-    return (f"{lead}{time} The planner weighs the trip when it chooses the plan, but the ISK figures don't subtract "
+        return (f"{lead}{time}{fuel} The planner weighs each trip, its time and isotopes, when it chooses the plan; "
+                f"the ISK figures don't subtract the time. Not priced: your cyno alt, jump fatigue and loss risk.")
+    return (f"{lead}{time} The planner weighs each trip when it chooses the plan, but the ISK figures don't subtract "
             f"it. Fuel and loss risk are yours.")
 
 

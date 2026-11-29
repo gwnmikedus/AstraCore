@@ -56,7 +56,7 @@
   <span class="st">{{ icon('coins') }} Earned {{ days }}d: <b>{{ earned.net|isk }}</b></span>
 </div>
 {# said once for the whole page instead of on every purchase, haul and restock note (#370) #}
-{% if active or stock or has_colonies %}<p class="muted own-trip-note">Figures on this page leave out trips you fly yourself. {{ own_trip_note }}</p>{% endif %}
+{% if active or stock or has_colonies %}<p class="muted own-trip-note">Figures on this page leave out the time of trips you fly yourself. {{ own_trip_note }}</p>{% endif %}
 
 {% if active or plans or (checklist and checklist.todo) %}
 <section class="operate-section" id="build" aria-labelledby="build-title">
@@ -395,7 +395,7 @@
   <div class="cards">
     <div class="card"><div class="v">{{ c.total_m3|m3 }}</div><div class="l">PI products in {{ c.locations }} hangar{{ 's' if c.locations != 1 }}</div></div>
     <div class="card"><div class="v">{{ c.total_value|isk }}</div><div class="l">Jita buy value{% if c.actionable_value is defined and c.actionable_value != c.total_value %}; {{ c.actionable_value|isk }} of it can be sold from where it is{% endif %}</div></div>
-    <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}, before your own hauling{% endif %}</div></div>
+    <div class="card"><div class="v ok">{{ c.net|isk }}</div><div class="l">estimated net after fees and taxes{% if c.home_sale_unverified %}; home buyer unverified{% endif %}{% if c.self_haul %}{% if c.fuel %}, after {{ c.fuel|isk }} of jump freighter isotopes, before your trip time{% else %}, before your own hauling{% endif %}{% endif %}</div></div>
   </div>
   {% if c.seller %}
   <p>{{ icon('lightbulb') }} <strong>Sell with {{ c.seller.name }}</strong> ({{ c.seller.sales_tax_pct|pct(2) }} sales tax).

@@ -20,7 +20,8 @@ log = logging.getLogger("astracore")
 REFRESH_AFTER = 15 * 60      # data older than this is read again when the pilot opens Operate
 FRESH_FOR = 60 * 60          # "Updated 40 min ago" is still green; older is amber
 COLONY_NOTE = ("ESI only updates a colony after you open it in game, so stock and storage are projected "
-               "from the last time you looked at it there.")
+               "from the last time you looked at it there. ESI also caches each answer for a while, so a change "
+               "can take some minutes to show up.")
 
 _running: Dict[int, asyncio.Task] = {}
 
@@ -65,9 +66,12 @@ def state(profile_id: int, now: Optional[float] = None) -> dict:
     # name characters only when they differ: one old character among fresh ones
     behind = [{"name": c["name"], "synced_at": c.get("synced_at") or 0} for c in stale] \
         if stale and len(stale) < len(chars) else []
+    # #405: a refresh that read some endpoints but not others isn't "fresh": say what's missing and how old it is
+    from astracore.esi.character import sync_gaps
+    partial = [{"name": c["name"], "gaps": gaps} for c in chars for gaps in [sync_gaps(c)] if gaps]
     return {"synced_at": oldest or None, "age": None if not oldest else now - oldest,
-            "fresh": bool(oldest) and now - oldest <= FRESH_FOR, "stale": bool(stale), "auto": auto,
-            "behind": behind, "characters": len(chars)}
+            "fresh": bool(oldest) and now - oldest <= FRESH_FOR and not partial, "stale": bool(stale), "auto": auto,
+            "behind": behind, "partial": partial, "characters": len(chars)}
 
 
 async def refresh_stale(profile_id: int) -> dict:

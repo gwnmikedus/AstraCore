@@ -250,6 +250,14 @@ function sharedUpkeep(colonies) {
 function upkeepLine(c) {
   return `${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(c.upkeep.visit_every_days, 1)} days · ${m3(c.upkeep.capacity_m3)} buffer`;
 }
+// Why a factory runs below full speed. A storage-bound one (#406) says so and that its plants
+// finish each load early, so the plan's daily figure is an average, not the plants' speed.
+function paceHTML(c) {
+  if (!(c.utilisation < 0.99)) return '';
+  const pace = c.upkeep && c.upkeep.pace;
+  if (pace && pace.storage_bound) return `<br><span class="muted">${esc(pace.text)}</span>`;
+  return `<br><span class="muted">runs at ${Math.round(c.utilisation * 100)}% (limited by inputs)</span>`;
+}
 
 // opts.steps (guided setup): step id -> answer name, for "Change <answer>" links on warnings.
 // opts.collapseCharacters (guided setup): each character's card is a disclosure, the first one open.
@@ -320,7 +328,7 @@ function planHTML(res, opts = {}) {
         <td><div class="cellimg">${AC.planetImg(c.planet_type, 28)}<div>${esc(c.planet)}<br><span class="muted">${esc(c.planet_type)} · sec ${c.security}</span>${richnessToggleHTML(c)}</div></div></td>
         <td><div class="cellimg">${AC.structureImg(c.kind === 'miner' ? 'miner' : (c.tier === 4 ? 'factory_p4' : 'factory'), 24)}<div>${AC.externalLink(c.template_url, c.template, {cls: `kind-${c.kind}`})}
             ${c.p0.length ? `<br><span class="muted">extract ${c.p0.map(esc).join(', ')}</span>` : ''}
-            ${c.utilisation < 0.99 ? `<br><span class="muted">runs at ${Math.round(c.utilisation*100)}% (limited by inputs)</span>` : ''}
+            ${paceHTML(c)}
             ${!shared && c.upkeep && c.upkeep.visit_every_days ? `<br><span class="muted">${upkeepLine(c)}</span>` : ''}
             ${colonyNotesHTML(c)}</div></div></td>
         <td><span class="itemlist">${outs}</span> <span class="muted">P${c.tier}</span></td>

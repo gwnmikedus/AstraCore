@@ -73,10 +73,11 @@ function cardFixture() {
   return ctx;
 }
 
+const plain = html => html.replace(/<[^>]+>/g, '');
 test('a self-haul card shows the cargo per trip and warns past a freighter load', () => {
   const ctx = cardFixture();
   const trip = {trip_m3: 955000, trips: 3, every_days: 7, over_capacity: true, inputs_dominate: false, bought_share: 0.1};
-  assert.match(ctx.tripRow(trip)[1], /955000 m3 · 3 loads/);
+  assert.match(plain(ctx.tripRow(trip)[1]), /955000 m3 · 3 loads/);
   const html = ctx.tripWarningHTML(trip);
   assert.match(html, /class="trip-warn"/);
   assert.match(html, /3 freighter loads every 7 days/);
@@ -97,10 +98,12 @@ test('a self-haul card warns when bought inputs dominate, and stays quiet for a 
 // #389: the card says how far the hub is, or that the trip time is an estimate when the distance isn't known.
 test('a self-haul card shows the jumps to the hub, or a labelled estimate', () => {
   const ctx = cardFixture();
-  assert.deepEqual(Array.from(ctx.hubRow({trip_m3: 12000, trips: 1, hub: 'Jita', jumps: 43, minutes_per_trip: 144})),
-    ['!Trip to hub', 'Jita · 43 jumps']);
-  assert.equal(ctx.hubRow({trip_m3: 12000, trips: 2, hub: 'Amarr', jumps: null, minutes_per_trip: 60})[1],
-    'Amarr · ≈ 60 min (estimate)');
+  const row = ctx.hubRow({trip_m3: 12000, trips: 1, hub: 'Jita', jumps: 43, minutes_per_trip: 144});
+  assert.deepEqual([row[0], plain(row[1])], ['!Trip to hub', 'Jita · 43 jumps']);
+  const estimate = ctx.hubRow({trip_m3: 12000, trips: 2, hub: 'Amarr', jumps: null, minutes_per_trip: 60})[1];
+  assert.equal(plain(estimate), 'Amarr · ≈ 60 min (estimate)');
+  // #411: it wraps between its parts only, never inside "≈ 60 min" or the hub's name.
+  assert.equal(estimate, '<span class="nw">Amarr</span> · <span class="nw">≈ 60 min</span> <span class="nw">(estimate)</span>');
   assert.equal(ctx.hubRow({trip_m3: 12000, trips: 1}), null);      // saved before the distance was known
 });
 
@@ -110,9 +113,12 @@ test('a courier card shows m³ per batch and warns for each leg that needs sever
   const sent = {trip_m3: 704000, contracts: 4, every_days: 7, over_capacity: true, inputs_dominate: true, bought_share: 0.86,
     legs: [{from: 'PICKUP', to: 'Jita', m3: 20000, max_m3: 60000, contracts: 1},
            {from: 'Jita', to: 'PICKUP', m3: 704000, max_m3: 340000, contracts: 3}]};
-  assert.deepEqual(Array.from(ctx.courierRow(sent)), ['!Courier / batch', '704000 m3 · 4 contracts']);
+  // #411: the card's count covers all legs, the warning's count one leg; each says so.
+  const row = ctx.courierRow(sent);
+  assert.deepEqual([row[0], plain(row[1])], ['!Courier / batch', '704000 m3 · 4 contracts on all legs']);
+  assert.equal(row[1], '<span class="nw">704000 m3</span> · <span class="nw">4 contracts</span> <span class="nw">on all legs</span>');
   const html = ctx.tripWarningHTML(sent);
-  assert.match(html, /Jita → PICKUP: about 704000 m3 every 7 days, at most 340000 m3 per contract \(3 contracts\)/);
+  assert.match(html, /Jita → PICKUP: about 704000 m3 every 7 days, at most 340000 m3 per contract \(3 contracts on this leg\)/);
   assert.doesNotMatch(html, /PICKUP → Jita|freighter/);
   assert.match(html, /86% of what the products sell for/);
   const fits = {...sent, contracts: 2, over_capacity: false, inputs_dominate: false,

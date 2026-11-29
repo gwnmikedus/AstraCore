@@ -726,7 +726,7 @@ function whereAdviceHTML(data, cards) {
   if (rec.id === 'stay' && rec.why === 'best') text = `Stay at ${esc(rec.system)}. None of the other options earns more for the time it takes.`;
   else if (rec.id === 'stay') {
     const other = data.options.find(o => o.id === rec.other);
-    text = `Stay at ${esc(rec.system)}. ${esc(WHERE_TITLE[other.id](other))} (${esc(other.system)}) earns only ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}: not enough to pay for moving clones and assets.`;
+    text = `Stay at ${esc(rec.system)}. ${esc(WHERE_TITLE[other.id](other))} (${esc(other.system)}) earns only ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}: not enough to pay for moving clones and assets, by the rule of thumb below.`;
   } else if (rec.id === 'wider') text = `Keep ${esc(data.home_system)} and travel up to ${jumpsText(opt.max_jumps)}: about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, from colonies further out.`;
   else {
     const because = rec.why === 'courier_stage' ? `the courier picks up there, so there’s no ${rec.stage_jumps}-jump staging trip`
@@ -734,11 +734,14 @@ function whereAdviceHTML(data, cards) {
     text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
   }
   return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
-    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). You decide: nothing changes until you pick an option and press Continue.</p></div>`;
+    <p class="muted">Compared by ISK/day minus the value of your time (${isk(iskPerHour())}/h). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK/day than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option and press Continue.</p></div>`;
 }
 
 function basesTableHTML(data, cards, done) {
   const stay = cards.stay && !cards.stay.error ? cards.stay : null;
+  // A fact that reads the same as staying says so, so the differences stand out instead of repeated access text (#412).
+  const stayOption = data.options.find(o => o.id === 'stay');
+  const sameAsStay = (o, text) => o.id !== 'stay' && stayOption && text(o) === text(stayOption) ? '<span class="muted">Same as staying</span>' : text(o);
   const values = data.options.map(o => cards[o.id]).filter(c => c && !c.error).map(c => c.totals.isk_per_day);
   const best = values.length && done ? Math.max(...values) : null;
   const items = data.options.map(o => {
@@ -747,8 +750,9 @@ function basesTableHTML(data, cards, done) {
     const tone = (v, f) => f === signedIsk ? (v > 0 ? 'ok' : '') : v >= 5 ? 'warn' : v <= -5 ? 'ok' : '';
     const vsStay = (v, f) => stay && o.id !== 'stay' ? ` <small${tone(v, f) ? ` class="${tone(v, f)}"` : ''}>${f(v)}</small>` : '';
     let figures;
-    if (!card) figures = `<p class="muted">${done ? 'Not planned' : 'Planning…'}</p>`;
-    else if (card.error) figures = `<p class="muted">${esc(card.error)}</p>`;
+    // The placeholder and an error take the four figure rows, so the facts below stay in line with the other cards.
+    if (!card) figures = `<p class="muted where-wait">${done ? 'Not planned' : 'Planning…'}</p>`;
+    else if (card.error) figures = `<p class="muted where-wait">${esc(card.error)}</p>`;
     else {
       const f = card.facts || {}, mins = f.minutes_per_week;
       const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
@@ -765,8 +769,8 @@ function basesTableHTML(data, cards, done) {
       ${figures}
       <dl class="where-figures where-facts">
         <div><dt>From home</dt><dd>${fromHomeText(o)}</dd></div>
-        <div><dt>Markets</dt><dd>${marketsText(o)}</dd></div>
-        <div><dt>Customs offices</dt><dd>${esc(o.access.text)}</dd></div>
+        <div><dt>Markets</dt><dd>${sameAsStay(o, marketsText)}</dd></div>
+        <div><dt>Customs offices</dt><dd>${sameAsStay(o, x => esc(x.access.text))}</dd></div>
       </dl>
       ${picked ? '<p class="where-picked" role="status">Picked. Press Continue to save it.</p>'
         : `<button type="button" class="outline" data-use-option="${esc(o.id)}">${o.id === 'stay' ? 'Keep this' : 'Use this'}</button>`}
@@ -945,7 +949,8 @@ async function load(step) {
   const my = ++seq;
   comparisonRequest?.abort();
   comparisonRequest = new AbortController();
-  const base = compareBase(step), basis = basisOf(step, base);
+  const base = compareBase(step);
+  const basis = basisOf(step, base);
   // Cards planned with these same answers stay on screen while they are planned again (Retry, a re-visit); cards
   // for other answers are dropped, so no card shows figures from a previous setup (#408).
   dropStaleResults(step, basis);
@@ -1191,24 +1196,28 @@ function exclusionNoteHTML(step, o, r, res, rec) {
 
 // Own trip figures on an answer card (planner/haul.py): cargo per trip, how far the hub is (#389), and a warning
 // when the trip needs several freighter loads or the plan mostly resells bought inputs.
+// A figure with several parts wraps between them only, never inside a number and its unit (#411).
+const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="nw">${p}</span>`).join(' · ');
 function tripRow(trip) {
-  return [AC.icon('truck') + 'Haul / trip', `${m3(trip.trip_m3)}${trip.trips > 1 ? ` · ${trip.trips} loads` : ''}`];
+  return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
 // The hub and its gate distance; a labelled estimate while the distance isn't known. None for plans saved before.
 function hubRow(trip) {
   if (!trip.hub) return null;
-  return [AC.icon('map-pin') + 'Trip to hub', trip.jumps == null ? `${trip.hub} · ≈ ${trip.minutes_per_trip} min (estimate)`
-    : `${trip.hub} · ${trip.jumps} jumps`];
+  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), trip.jumps == null
+    ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`)];
 }
-// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs.
+// Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
+// below counts one leg's contracts, so each number says which it covers (#411).
 function courierRow(c) {
-  return [AC.icon('truck') + 'Courier / batch', `${m3(c.trip_m3)}${c.contracts > c.legs.length ? ` · ${c.contracts} contracts` : ''}`];
+  return [AC.icon('truck') + 'Courier / batch', figureParts(m3(c.trip_m3),
+    c.contracts > c.legs.length && `${c.contracts} contracts${c.legs.length > 1 ? '</span> <span class="nw">on all legs' : ''}`)];
 }
 function tripWarningHTML(trip) {
   if (!trip) return '';
   const out = [];
   if (trip.over_capacity && trip.legs) out.push(...trip.legs.filter(l => l.contracts > 1).map(l =>
-    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts).`));
+    `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts on this leg).`));
   else if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
   if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';

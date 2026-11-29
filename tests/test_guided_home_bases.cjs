@@ -116,3 +116,19 @@ test('picking an option fills the home and its travel range, and never saves by 
   // Continue sends the pick's travel range with the home (showHome's submit).
   assert.match(source, /picked \? \{max_jumps: pendingBase\.max_jumps, max_systems: pendingBase\.max_systems\}/);
 });
+
+test('cards repeat only what differs from staying, keep their rows while planning, and call the move hurdle a rule of thumb (#412)', () => {
+  const {ctx} = context();
+  const loading = ctx.basesTableHTML(DATA, {stay: card(2e6, 90)}, false);
+  assert.equal((loading.match(/class="muted where-wait">Planning…/g) || []).length, 3);
+  const done = ctx.basesTableHTML(DATA, {stay: card(2e6, 90), best_area: card(2.1e6, 95),
+    courier: card(5e6, 60), wider: {error: 'No usable plan.'}}, true);
+  assert.match(done, /class="muted where-wait">No usable plan\./);
+  // The same customs-office text is spelled out once, on the stay card; the others say it is the same.
+  assert.equal((done.match(/Held by Fictional Alliance/g) || []).length, 1);
+  assert.equal((done.match(/Customs offices<\/dt><dd><span class="muted">Same as staying<\/span>/g) || []).length, 3);
+  // Markets differ next to the pickup, so that card names them.
+  assert.match(done, /data-option="courier">[\s\S]*Fictional Freight picks up here/);
+  assert.match(done, /at least 10% more ISK\/day than staying: a rule of thumb, not a calculation/);
+  assert.match(done, /The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there/);
+});

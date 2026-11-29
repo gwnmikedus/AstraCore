@@ -50,17 +50,36 @@ def _due(hours: Optional[float]) -> str:
 
 
 def plan_capacity(layout: Optional[dict]) -> float:
-    """Launchpad + storage space of a planned colony's template (plus its command center)."""
+    """Launchpad + storage space of a planned colony's template.
+
+    DalShooth templates route their factories through their launchpads and storage facilities; the
+    command center isn't on those routes, so its 500 m³ only counts when the template has no other
+    storage at all (#406)."""
     layout = layout or {}
-    return (layout.get("launchpads", 0) * R.STORAGE_M3["launchpad"]
-            + layout.get("storage", 0) * R.STORAGE_M3["storage"] + R.STORAGE_M3["cc"])
+    routed = (layout.get("launchpads", 0) * R.STORAGE_M3["launchpad"]
+              + layout.get("storage", 0) * R.STORAGE_M3["storage"])
+    return routed or R.STORAGE_M3["cc"]
+
+
+def load_m3(in_m3: float, out_m3: float, days: float) -> float:
+    """Peak space one load of `days` needs when its inputs and products share the same storage.
+
+    The plants consume inputs while they make products, so the space used moves in a straight line
+    from the full load of inputs (just after the restock) to the full load of products (just before
+    the next pickup): the peak is the larger end, whatever speed the plants run at. This assumes the
+    previous load's products leave on the restock visit."""
+    return max(in_m3, out_m3) * days
 
 
 def plan_buffer(pi: PIData, col: dict, cycle_days: float) -> dict:
     """Check a planned colony's imports and exports against its launchpad/storage space.
 
     A restock visit drops off N days of inputs and takes the products made since the last
-    visit, so space must hold max(inputs, outputs) for the whole interval."""
+    visit, so space must hold max(inputs, outputs) for the whole interval (see `load_m3`).
+
+    A factory the planner slowed down to fit its storage gets a `pace` note: in game the plants
+    run at full speed while they have inputs, so they finish the planned load early and then wait
+    for the next restock. The plan's daily figure is that average, not the plants' speed."""
     cap = plan_capacity(col.get("layout"))
     in_m3 = _m3(pi, _by_name(pi, col.get("in_per_day")))
     out_m3 = _m3(pi, _by_name(pi, col.get("out_per_day")))
@@ -82,11 +101,22 @@ def plan_buffer(pi: PIData, col: dict, cycle_days: float) -> dict:
                           f"visit every {fill:.1f} days, more often than your {cycle_days:g}-day extractor rhythm.")
     if not has_space and flow > 0:
         issues.insert(0, "No launchpad or storage facility in the template: only the command center's 500 m³ buffers it.")
+    pace = None
+    util = col.get("utilisation")
+    if col.get("kind") != "miner" and util and 0 < util < 0.995 and flow > 0:
+        # within 3% of the space for one extractor cycle: the storage is what slows the plan down
+        storage_bound = cycle_days > 0 and load_m3(in_m3, out_m3, cycle_days) >= cap * 0.97
+        busy = cycle_days * util
+        pace = {"pct": round(util * 100), "storage_bound": storage_bound,
+                "busy_days": round(busy, 1), "cycle_days": cycle_days,
+                "text": (f"runs at {util * 100:.0f}% of full speed"
+                         + (f": one {cycle_days:g}-day load fills its {cap:,.0f} m³" if storage_bound else "")
+                         + f". Stocked, the plants finish it in about {busy:.1f} days, then wait.")}
     return {"capacity_m3": round(cap), "in_m3_day": round(in_m3, 1), "out_m3_day": round(out_m3, 1),
             "fill_days": None if fill is None else round(fill, 1),
             "visit_every_days": None if visit is None else round(visit, 1), "reason": reason,
             "restock": {n: round(q * visit) for n, q in (col.get("in_per_day") or {}).items()} if visit else {},
-            "issues": issues}
+            "pace": pace, "issues": issues}
 
 
 def _extractors(pins: List[dict], now: float, idle: frozenset = frozenset()) -> List[dict]:
@@ -179,25 +209,55 @@ def route_check(pi: PIData, col: dict) -> Optional[dict]:
     return {"issues": issues, "idle_pins": idle_pins}
 
 
+def _buffers(pins: List[dict], routes: Optional[List[dict]]) -> List[dict]:
+    """The launchpads, storage facilities and command centers that buffer the colony's flows.
+
+    With routes known, only storage that a route actually starts or ends at counts: a command
+    center or a spare launchpad nobody routed to can't take inputs in or products out (#406).
+    Without routes (stored before routes were synced), every launchpad and storage facility counts,
+    and the command center only when there is nothing else."""
+    store = [p for p in pins if R.storage_kind(p.get("type_id"))]
+    if routes is not None:
+        on_route = {r.get(k) for r in routes if (r.get("quantity") or 0) > 0
+                    for k in ("source_pin_id", "destination_pin_id")}
+        return [p for p in store if p.get("pin_id") in on_route]
+    return [p for p in store if R.storage_kind(p.get("type_id")) != "cc"] or store
+
+
+def _run_chain(pi: PIData, schems: Dict[int, int], need: Dict[int, float], base: Dict[int, float],
+               imports: Dict[int, float], stocked) -> tuple:
+    """Run the colony's factories from low to high tier: local inputs are shared, imported ones
+    only flow when `stocked(type)` says so. Returns (produced, consumed) per day."""
+    produced, consumed = defaultdict(float, base), defaultdict(float)
+    for sid in sorted(schems, key=lambda s: pi.tier(pi.schematics[s].output)):
+        sch, n = pi.schematics[sid], schems[sid]
+        f = 1.0
+        for t in sch.inputs:
+            if t in imports:
+                f = min(f, 1.0 if stocked(t) else 0.0)
+            elif need[t]:
+                f = min(f, produced[t] / need[t])
+        f = max(0.0, min(1.0, f))
+        for t, q in sch.per_hour_in().items():
+            consumed[t] += q * 24 * n * f
+        produced[sch.output] += sch.per_hour_out() * 24 * n * f
+    return produced, consumed
+
+
+def _exports(produced, consumed) -> Dict[int, float]:
+    return {t: produced[t] - consumed[t] for t in produced if produced[t] - consumed[t] > 0.01}
+
+
 def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -> dict:
-    """Measured flows, projected stock and the next visit for one synced colony."""
+    """Measured flows, projected stock and the next visit for one synced colony.
+
+    Space is the storage on the colony's routes. The restock to bring is sized so one load fits it
+    at full speed: it tops each input up (stock already there counts), assumes the products on the
+    storage leave on the same visit, and leaves room for what the plants make while they use the
+    load (`load_m3`)."""
     pins = col.get("pins", [])
     updated = _ts(col.get("last_update"))
     age_days = max(0.0, (now - updated) / 86400) if updated else 0.0
-
-    # storage space and what's in it (launchpads, storage facilities, command center)
-    cap, used, recognised = 0.0, 0.0, False
-    stock = defaultdict(float)
-    for p in pins:
-        kind = R.storage_kind(p.get("type_id"))
-        contents = p.get("contents", []) or []
-        for c in contents:
-            stock[c["type_id"]] += c["amount"]
-        if kind:
-            recognised = True
-            cap += R.STORAGE_M3[kind]
-        if kind or (not p.get("type_id") and not p.get("schematic_id") and not p.get("extractor_details")):
-            used += sum(c["amount"] * pi.volume(c["type_id"]) for c in contents)
 
     # what the routed structures consume and make at full speed
     routing = route_check(pi, col)
@@ -211,36 +271,51 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
     for sid, n in schems.items():
         for t, q in pi.schematics[sid].per_hour_in().items():
             need[t] += q * 24 * n
-    produced = defaultdict(float)
+    mined = defaultdict(float)
     for e in extractors:
         if e["product"]:
-            produced[e["product"]] += e["per_day"]
-    local = set(produced) | {pi.schematics[sid].output for sid in schems}
+            mined[e["product"]] += e["per_day"]
+    local = set(mined) | {pi.schematics[sid].output for sid in schems}
     imports = {t: q for t, q in need.items() if t not in local}
+
+    # storage space on the routes and what's in it
+    stock = defaultdict(float)
+    for p in pins:
+        for c in p.get("contents", []) or []:
+            stock[c["type_id"]] += c["amount"]
+    buffers = _buffers(pins, col.get("routes"))
+    recognised = any(R.storage_kind(p.get("type_id")) for p in pins)
+    cap = sum(R.STORAGE_M3[R.storage_kind(p.get("type_id"))] for p in buffers)
+    held = defaultdict(float)     # what sits in that storage, per type
+    for p in buffers if recognised else [p for p in pins if not p.get("type_id") and not p.get("schematic_id")
+                                         and not p.get("extractor_details")]:
+        for c in p.get("contents", []) or []:
+            held[c["type_id"]] += c["amount"]
+    used = _m3(pi, held)
     stock_now = {t: max(0.0, stock.get(t, 0.0) - q * age_days) for t, q in imports.items()}
 
-    # run the chain from low to high tier: local inputs are shared, imported ones need stock
-    consumed = defaultdict(float)
-    for sid in sorted(schems, key=lambda s: pi.tier(pi.schematics[s].output)):
-        sch, n = pi.schematics[sid], schems[sid]
-        f = 1.0
-        for t in sch.inputs:
-            if t in imports:
-                f = min(f, 1.0 if stock_now[t] > 0 else 0.0)
-            elif need[t]:
-                f = min(f, produced[t] / need[t])
-        f = max(0.0, min(1.0, f))
-        for t, q in sch.per_hour_in().items():
-            consumed[t] += q * 24 * n * f
-        produced[sch.output] += sch.per_hour_out() * 24 * n * f
-    exports = {t: produced[t] - consumed[t] for t in produced if produced[t] - consumed[t] > 0.01}
+    produced, consumed = _run_chain(pi, schems, need, mined, imports, lambda t: stock_now[t] > 0)
+    exports = _exports(produced, consumed)
+    full = _exports(*_run_chain(pi, schems, need, mined, imports, lambda t: True))   # fully stocked
 
-    in_m3, out_m3 = _m3(pi, imports), _m3(pi, exports)
+    in_m3, out_m3, full_out_m3 = _m3(pi, imports), _m3(pi, exports), _m3(pi, full)
     if updated:   # products kept arriving and inputs kept leaving since the snapshot
         used += out_m3 * age_days - sum(min(stock.get(t, 0.0), q * age_days) * pi.volume(t) for t, q in imports.items())
     used = max(0.0, min(cap, used) if recognised else used)
-    flow = max(in_m3, out_m3)
-    fill = cap / flow if recognised and flow > 0 else None
+
+    # what a visit takes away (products) and what stays (inputs, anything else)
+    products = set(full) | set(exports)
+    pickup = min(used, _m3(pi, {t: q for t, q in held.items() if t in products}) + out_m3 * age_days)
+    inputs_now = sum(min(stock_now[t], held.get(t, 0.0)) * pi.volume(t) for t in imports)
+    other = max(0.0, used - pickup - inputs_now)
+    free = max(0.0, cap - other)
+    flow = max(in_m3, full_out_m3)
+    fill = free / flow if recognised and cap > 0 and flow > 0 else None
+    if fill is not None and imports:
+        # an input already stocked beyond one load still takes its space
+        excess = sum(max(0.0, min(stock_now[t], held.get(t, 0.0)) - q * fill) * pi.volume(t)
+                     for t, q in imports.items())
+        fill = max(0.0, free - excess) / flow
     programs = [e["program_days"] for e in extractors if e["program_days"]]
     rhythm = [x for x in (min(programs) if programs else None, fill) if x]
     every = min(rhythm) if rhythm else None
@@ -252,7 +327,7 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
     days_left = {t: stock_now[t] / q for t, q in imports.items() if q}
     if days_left:
         events.append(("restock", min(days_left.values()) * 24))
-    collect_h = max(0.0, cap - used) / out_m3 * 24 if recognised and out_m3 > 0 else None
+    collect_h = max(0.0, cap - used) / out_m3 * 24 if recognised and cap > 0 and out_m3 > 0 else None
     if collect_h is not None:
         events.append(("collect", collect_h))
     reason, next_h = min(events, key=lambda e: e[1]) if events else (None, None)
@@ -260,10 +335,13 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
     issues = []
     if not recognised and (in_m3 or out_m3):
         issues.append("Launchpad or storage not recognised in the synced structures: capacity can't be checked.")
-    elif recognised and cap <= R.STORAGE_M3["cc"] and (in_m3 or out_m3):
+    elif recognised and cap == 0 and (in_m3 or full_out_m3):
+        issues.append("No launchpad or storage facility is on a route: nothing can be loaded into the factories "
+                      "or collected from them.")
+    elif recognised and cap <= R.STORAGE_M3["cc"] and (in_m3 or full_out_m3):
         issues.append("No launchpad or storage facility: only the command center's 500 m³ buffers this colony.")
     if fill is not None and fill < 1:
-        issues.append(f"Space holds only {fill * 24:.0f} h of {'inputs' if in_m3 >= out_m3 else 'products'}: "
+        issues.append(f"Space holds only {fill * 24:.0f} h of {'inputs' if in_m3 >= full_out_m3 else 'products'}: "
                       "add a launchpad or storage facility.")
     elif fill is not None and programs and not imports and fill < min(programs):
         issues.append(f"Fills in {fill:.1f} days, before the {min(programs):.1f}-day extractor program ends: "
@@ -289,18 +367,36 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
         planned = (plan_col.get("out_per_day") or {}).get(pi.name(product))
     actual = exports.get(product, 0.0) if product is not None else None
     pct = round(actual / planned * 100) if planned and actual is not None else None
+    full_speed = full.get(product, 0.0) if product is not None else 0.0
     output = None if product is None else {
         "product": pi.name(product), "actual": round(actual or 0, 1), "planned": planned, "pct": pct,
+        "full_speed": round(full_speed, 1),
         "expects": pi.name(expects) if expects is not None else None,
         "state": "soon" if expects is not None else (
             "ok" if pct is None or pct >= ON_PLAN * 100 else ("soon" if pct >= 50 else "expired"))}
+    pace = None
+    if planned and full_speed > planned * 1.05 and imports and every:
+        # the plan averages its daily output over the visit rhythm; stocked, the plants run flat out
+        def n(x):
+            return f"{x:,.1f}".removesuffix(".0")
+        pace = (f"The plan averages {n(planned)} {pi.name(product)}/day. Fully stocked, these plants make "
+                f"{n(full_speed)}/day: one load that fits the storage keeps them busy {every:.1f} days, "
+                "then they wait for the next restock.")
+
+    restock = {}
+    if every and imports:
+        restock = {pi.name(t): int(max(0.0, q * every - stock_now[t])) for t, q in imports.items()}
+        restock = {k: v for k, v in restock.items() if v > 0}
 
     return {"capacity_m3": round(cap) if recognised else None, "used_m3": round(used, 1),
             "fill_pct": round(used / cap * 100) if recognised and cap else None,
             "in_m3_day": round(in_m3, 1), "out_m3_day": round(out_m3, 1),
+            "full_out_m3_day": round(full_out_m3, 1),
             "fill_days": None if fill is None else round(fill, 1),
             "visit_every_days": None if every is None else round(every, 1),
-            "restock": {pi.name(t): round(q * every) for t, q in imports.items()} if every else {},
+            "restock": restock, "restock_m3": round(_m3(pi, {pi.by_name[k.lower()]: v for k, v in restock.items()}), 1),
+            "pickup_m3": round(pickup, 1) if imports and pickup >= 1 else 0,
+            "pace": pace,
             "next": reason, "next_hours": None if next_h is None else round(next_h, 1), "state": _due(next_h),
             "restart_hours": round(min(hours_left), 1) if hours_left else None,
             "restock_hours": round(min(days_left.values()) * 24, 1) if days_left else None,
@@ -360,7 +456,14 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
             pn = colony_name(names, col)
             plan_col = planned.get((ch.get("character_id"), pid))
             u = colony_upkeep(pi, col, plan_col, now)
-            u.update(character=ch["name"], planet=pn["name"], system=pn["system"],
+            if col.get("details_missing"):
+                # ESI returned the colony but not its layout (#405): no visit, output or shortage conclusions
+                u.update(output=None, shortages=[], issues=[], next=None, next_hours=None, state="ok",
+                         restart_hours=None, restock_hours=None, collect_hours=None, program_days=None,
+                         capacity_m3=None, fill_pct=None, fill_days=None, visit_every_days=None, restock={},
+                         has_extractors=False, has_imports=False, idle=False, route_issues=0)
+            u.update(details_missing=bool(col.get("details_missing")), details_stale=bool(col.get("details_stale")),
+                     character=ch["name"], planet=pn["name"], system=pn["system"],
                      value_per_day=(plan_col or {}).get("value_per_day") or 0)
             rows.append(u)
             shortages += [{**x, "character": ch["name"], "planet": pn["name"], "system": pn["system"],
@@ -370,6 +473,7 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
                 updates.append(u["last_update"])
         synced = ch.get("synced_at") or 0
         freshness.append({"character": ch["name"], "synced_at": synced,
+                          "details_missing": sum(bool(c.get("details_missing")) for c in ch.get("colonies", [])),
                           "sync_stale": not synced or now - synced > SYNC_STALE_H * 3600,
                           "colony_update": min(updates) if updates else None,
                           "colony_stale": bool(updates and now - min(updates) > COLONY_STALE_H * 3600)})

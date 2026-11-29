@@ -227,3 +227,16 @@ test('Products starts with market access, and explains why no tier changes a hom
   context.showQuestion({...step, id: 'share'});                    // other steps: no summary
   assert.doesNotMatch($('q').innerHTML, /market-access/);
 });
+
+test('Travel range wires the hour control before the area starts comparing (#395)', () => {
+  const {context} = fixture();
+  const order = [];
+  context.hourControl = null;
+  context.wireHour = () => { order.push('hour'); context.hourControl = {setValue() {}, setDisabled() {}}; };
+  context.areaAdvanced = () => '';
+  // wireArea starts load() → paint() straight away when a home is set; paint needs the hour control.
+  context.wireArea = () => { order.push('area'); assert.ok(context.hourControl, 'hour control wired before wireArea'); };
+  context.showQuestion({id: 'area', isArea: true, q: 'How far?', match: () => 1,
+    options: [{id: 1, label: 'Near', blurb: 'Fictional'}]});
+  assert.deepEqual(order, ['hour', 'area']);
+});

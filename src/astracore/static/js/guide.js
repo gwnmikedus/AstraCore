@@ -189,6 +189,7 @@ function hourPicker() {
   return AC.moneySliderHTML('hour', iskPerHour());
 }
 function wireHour(step) {
+  hourControl = null;   // the previous question's control belongs to a page that is gone
   const root = $('hour'); if (!root) return;
   // One control for one value: the slider stays, the exact ISK field and "Use goal default" go under More options
   // (an invalid exact value opens it again: money-slider's reportValidity()).
@@ -907,8 +908,9 @@ function showQuestion(step) {
       options[index].focus();
     };
   });
-  if (step.isArea) wireArea(step);
+  // The hour control first: wireArea can start the comparison straight away, and paint() updates the control (#395).
   wireHour(step);
+  if (step.isArea) wireArea(step);
   // First visit to this question: the suggestion is pre-selected once it's known. Afterwards: the saved answer.
   // A saved answer this drop-off no longer offers (Sell at home only, without a home market) isn't pre-selected:
   // the suggestion is, once the cards are in.
@@ -1072,34 +1074,63 @@ function paint(step) {
     if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
     if (r.holds) rows.push([AC.icon('pause') + 'Batches held back', r.holds]);
     const detailsKey = JSON.stringify([step.id, id]);
-    const focusedSummary = el.querySelector('.answer-details > summary');
-    const restoreDetailsFocus = focusedSummary && focusedSummary === document.activeElement;
-    el.querySelector('.res').innerHTML = `
-      <div class="isk">${isk(v)} <small>ISK/day${r.home_sale_unverified ? ' · regional estimate' : step.metric === 'sell' ? ' paid out' : ''}</small>${iskHelp.button}</div>
-      <div class="bar"><i></i></div>
-      <div class="metrics">${primary.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
-      <details class="answer-details" ${answerDetailsOpen.has(detailsKey) ? 'open' : ''}>
-        <summary>More figures and production <span class="sr-only">for ${esc(o.label)}</span></summary>
-        <div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
-        <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>
-      </details>
-      ${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
-      ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified ? `<p class="help-line">${HOME_SALE_NOTE}</p>` : ''}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
-      ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`;
+    const parts = {
+      figures: `<div class="isk">${isk(v)} <small>ISK/day${r.home_sale_unverified ? ' · regional estimate' : step.metric === 'sell' ? ' paid out' : ''}</small>${iskHelp.button}</div>
+        <div class="bar"><i></i></div>
+        <div class="metrics">${primary.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>`,
+      more: `<div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
+        <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
+      notes: `${tripWarningHTML(r.self_haul_trip || r.courier_haul)}
+        ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified ? `<p class="help-line">${HOME_SALE_NOTE}</p>` : ''}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
+        ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`,
+    };
+    paintAnswerFigures(el, detailsKey, o, parts);
     const barWidth = Math.max(3, v / top * 100);
     el.querySelector('.bar i').style.width = `${Number.isFinite(barWidth) ? barWidth : 3}%`;
-    const details = el.querySelector('.answer-details');
-    details.addEventListener('toggle', () => {
-      if (details.open) answerDetailsOpen.add(detailsKey);
-      else answerDetailsOpen.delete(detailsKey);
-    });
-    if (restoreDetailsFocus) details.querySelector('summary').focus({preventScroll: true});
   });
   $('advice').innerHTML = routineOnly(step) ? '' : advice(step, rec, pick);
   $('compare').innerHTML = routineOnly(step) || !done ? '' : compareHTML(step, rec, pick);
   $('compare-details')?.addEventListener('toggle', e => { compareOpen = e.target.open; });
-  hourControl.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
-  hourControl.setDisabled(saving);
+  hourControl?.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
+  hourControl?.setDisabled(saving);
+}
+
+// A card's figures are repainted on every streamed card and same_as re-send. Once the card has figures, only the
+// parts whose HTML changed are replaced: the "More figures and production" toggle stays the same element, so a click
+// that lands during a repaint still opens it (#381).
+const paintedHTML = new WeakMap();
+function setPart(node, html) {
+  if (!node || paintedHTML.get(node) === html) return;
+  node.innerHTML = html;
+  paintedHTML.set(node, html);
+}
+function paintAnswerFigures(el, detailsKey, o, parts) {
+  const res = el.querySelector('.res');
+  const details = el.querySelector('.answer-details');
+  if (details && details.dataset.key === detailsKey) {
+    setPart(el.querySelector('.answer-figures'), parts.figures);
+    setPart(el.querySelector('.answer-more'), parts.more);
+    setPart(el.querySelector('.answer-notes'), parts.notes);
+    return;
+  }
+  const focusedSummary = el.querySelector('.answer-details > summary');
+  const restoreDetailsFocus = focusedSummary && focusedSummary === document.activeElement;
+  res.innerHTML = `
+    <div class="answer-figures">${parts.figures}</div>
+    <details class="answer-details" data-key="${esc(detailsKey)}" ${answerDetailsOpen.has(detailsKey) ? 'open' : ''}>
+      <summary>More figures and production <span class="sr-only">for ${esc(o.label)}</span></summary>
+      <div class="answer-more">${parts.more}</div>
+    </details>
+    <div class="answer-notes">${parts.notes}</div>`;
+  paintedHTML.set(el.querySelector('.answer-figures'), parts.figures);
+  paintedHTML.set(el.querySelector('.answer-more'), parts.more);
+  paintedHTML.set(el.querySelector('.answer-notes'), parts.notes);
+  const fresh = el.querySelector('.answer-details');
+  fresh.addEventListener('toggle', () => {
+    if (fresh.open) answerDetailsOpen.add(detailsKey);
+    else answerDetailsOpen.delete(detailsKey);
+  });
+  if (restoreDetailsFocus) fresh.querySelector('summary').focus({preventScroll: true});
 }
 
 // Own trip figures on an answer card (planner/haul.py): cargo per trip, and a warning when the trip needs

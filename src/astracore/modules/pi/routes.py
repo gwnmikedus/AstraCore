@@ -39,9 +39,10 @@ from astracore.esi import sso
 from astracore.esi.client import ESI_BASE, default_headers
 
 from . import glossary, service, store
+from .intel import area as area_mod
 from .intel import space as space_mod
 from .module import MODULE
-from .planner import compare, nextup, operate, optimizer, prices, selling, setups
+from .planner import bases, compare, nextup, operate, optimizer, prices, selling, setups
 from .planner import skills as skills_mod
 from .planner.checklist import OWN_TRIP_NOTE
 from .settings import ADMIN_FIELDS, HOUR_DEFAULTS, TEXT_LIMITS, Settings, time_weights
@@ -307,6 +308,33 @@ async def api_home(request: Request, name: str):
     await service.courier_reach(home["name"], area)
     return JSONResponse({"home_system": home["name"], "selected_constellations": [home["constellation_id"]],
                          "selling_coverage": selling.coverage(home["name"], area)})
+
+
+@router.get("/api/home/bases")
+async def api_home_bases(request: Request, name: str):
+    """The Home step's "From <home>" panel: markets this home reaches and the bases "Compare bases" plans.
+
+    Read-only: nothing is saved. The comparison itself runs through /api/whatif with a home patch per base."""
+    pid = _pid(request)
+    s = store.load_settings(pid)
+    s.home_system = name.strip()[:TEXT_LIMITS["home_system"]]
+    s.max_jumps = max(0, min(space_mod.HOME_MAX_JUMPS, s.max_jumps))
+    if not s.home_system:
+        return JSONResponse({"error": "Enter your home system."}, status_code=400)
+    try:
+        area = await service.load_space(service.planning_characters(pid), s)
+    except Exception as error:  # noqa: BLE001 - the panel is optional; Continue still works
+        if not esi_errors.is_outage(error):
+            raise
+        return JSONResponse({"error": "Could not check markets from this home. " + esi_errors.explain(error)},
+                            status_code=503)
+    if area.get("home_error"):
+        return JSONResponse({"error": area["home_error"]}, status_code=400)
+    home = area_mod.system_by_name(area, s.home_system) or next(iter(area["systems"].values()))
+    await service.courier_reach(home["name"], area)   # a pickup beyond the loaded area, as api_home does
+    return JSONResponse({"home_system": home["name"], "max_jumps": s.max_jumps,
+                         "reach": bases.reach(home["name"], area),
+                         "bases": bases.candidates(home["name"], area, s, store.planet_overrides(pid))})
 
 
 @router.get("/api/area")

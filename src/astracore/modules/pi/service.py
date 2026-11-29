@@ -22,7 +22,7 @@ from .intel import area as area_mod
 from .intel import richness as rich
 from .intel import space as space_mod
 from .module import PI_REQUIRED
-from .planner import areas, checklist, compare, demand, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
+from .planner import areas, checklist, compare, demand, haul, nextup, notices, operate, optimizer, prices, selling, setups, upkeep
 from .planner import courier_reach as courier_reach_mod
 from .planner import skills as skills_mod
 from .settings import Settings, auto_teamwork
@@ -672,10 +672,22 @@ def _run_plan(ctx) -> dict:
     if res.get("home_sale_unverified"):
         res["warnings"].append(notices.note("home_sale_unverified", selling.HOME_SALE_NOTE,
                                              steps=("sell",), level="warn"))
+    trip = haul.trip(res, ctx["s"])
+    if trip:
+        res["self_haul_trip"] = trip
+        if trip["over_capacity"]:
+            res["warnings"].append(notices.note("self_haul_volume", haul.volume_text(trip),
+                                                 steps=("sell", "buy", "batch"), level="warn"))
+        if trip["inputs_dominate"]:
+            res["warnings"].append(notices.note("self_haul_inputs", haul.inputs_text(trip),
+                                                 steps=("buy", "sell"), level="warn"))
     if res.get("self_haul"):
+        estimate = (f" Your own trips are estimated at about {trip['minutes_per_week']:g} minutes a week "
+                    f"({trip['trips']} round trip{'s' if trip['trips'] != 1 else ''} of about {trip['minutes_per_trip']} "
+                    f"minutes per batch), included in the time estimate." if trip else "")
         res["warnings"].append(notices.note(
             "self_haul", "You haul to the trade hub yourself. Income includes sales tax, but excludes the "
-            "time, fuel and loss risk of that journey; the pickup-round time estimate does not include it.",
+            "fuel and loss risk of that journey." + estimate,
             steps=("sell",), level="info"))
     n_risky = len(res["demand"]["warnings"])
     if n_risky:
@@ -798,6 +810,7 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
             "holds": sum(1 for b in sp.get("batches", []) if b.get("hold")),
             "channels": sorted({b["label"] for b in sp.get("batches", []) if not b.get("hold")}),
             "warnings": len(res.get("warnings", [])), "facts": compare.plan_facts(res, s),
+            "self_haul_trip": res.get("self_haul_trip"),
             "area_choice": res.get("area_choice"),
             "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto"))}
 

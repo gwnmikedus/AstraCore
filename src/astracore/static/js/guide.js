@@ -98,9 +98,12 @@ const STEPS = [
      {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
      {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
      {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
-     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your journey time, fuel and loss risk are not priced.'},
+     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your time includes a trip estimate; fuel and loss risk are not priced.'},
      {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
-   match: st => Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null},
+   match: st => {
+     const k = Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null;
+     return k === 'self' && sellBuyPatch() && !st.buy_inputs ? 'self_own' : k;
+   }},
   {id: 'batch', title: 'Batches', q: 'How often do you want to sell a batch?', metric: 'sell',
    intro: 'Couriers charge a minimum fee per contract. Bigger, less frequent batches spread that fee; smaller ones turn into ISK sooner.',
    options: [
@@ -229,7 +232,7 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 const BUY_ENOUGH = 0.9;
 const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !res[o.id].home_sale_unverified);
 const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
-const SELF_HAUL_NOTE = 'Self-haul estimates exclude your journey time, fuel and loss risk. The weekly figure covers colony upkeep only; compare the extra trip yourself before choosing.';
+const SELF_HAUL_NOTE = 'Self-haul estimates exclude fuel and loss risk. Your time includes a rough estimate of the trip itself (about an hour per round trip, one per freighter load); compare the cargo per trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -467,6 +470,7 @@ function stepOptions(step) {
     const stage = stageText(SELL_COVERAGE.stage);
     if (stage)
       options = options.map(o => o.id === 'courier' || o.id === 'orders' ? {...o, blurb: `${stage} to Jita / Amarr. ${o.blurb} Your trip to the pickup counts in your time.`} : o);
+    options = splitSelfHaul(options);
   }
   const m = step.match(st);
   if (step.custom && m != null && !options.some(o => o.id === m))
@@ -479,6 +483,22 @@ function stageText(stage) {
   const n = +stage.jumps || 0;
   const who = stage.provider && stage.provider !== 'courier' ? `${stage.provider} courier` : 'the courier';
   return `Stage at ${stage.pickup} (${n} jump${n === 1 ? '' : 's'}), then ${who}`;  // escaped where shown
+}
+// Hauling yourself with bought inputs can turn into hauling other people's P1-P3 by the freighter load (#379).
+// When the Buying answer (as saved) buys inputs, Selling shows the own trip twice: own production only, and
+// with bought inputs. Every other selling answer keeps the Buying answer, so picking one after "own
+// production only" restores it. null = Buying is own production already: one own-trip answer.
+function sellBuyPatch() {
+  return saved.buy_inputs ? {buy_inputs: true, input_budget_isk: +saved.input_budget_isk || 0} : null;
+}
+function splitSelfHaul(options) {
+  const buy = sellBuyPatch();
+  if (!buy) return options;
+  return options.flatMap(o => o.id !== 'self' ? [{...o, patch: {...o.patch, ...buy}}] : [
+    {...o, id: 'self_own', label: 'Haul myself, own production only', patch: {...SELL.self, buy_inputs: false, input_budget_isk: 0},
+     blurb: 'Haul only what your own planets make. Picking this also sets Buying to own production.'},
+    {...o, label: 'Haul myself, with bought inputs', patch: {...SELL.self, ...buy},
+     blurb: 'Your Buying answer stays: you also haul the inputs your factories buy. Check the cargo per trip.'}]);
 }
 
 // While the pilot reads this question, the server plans the next question's cards with the answer picked
@@ -687,7 +707,7 @@ function showQuestion(step) {
     ${marketAccessHTML(step)}
     ${step.id === 'chain' && autoTeamwork(st) ? '<p class="muted">This is on right now because you chose Up to P3 or P4: those chains rarely fit one character’s slots. Pick an answer to decide yourself.</p>' : ''}
     ${cur <= 1 ? blockedNote() : ''}
-    <details class="question-explainer"><summary>How this affects your plan</summary><p>${step.id === 'batch' && st.use_self_haul ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move. Journey time, fuel and loss risk are not priced.' : step.intro}</p></details>
+    <details class="question-explainer"><summary>How this affects your plan</summary><p>${step.id === 'batch' && st.use_self_haul ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each freighter load is an extra trip. Your time includes about an hour per trip; fuel and loss risk are not priced.' : step.intro}</p></details>
     ${stepHelp(step)}
     <div class="opts" id="opts" role="radiogroup" aria-label="${esc(step.q)}">${step.options.map((o, index) => `
       <div class="opt" data-id="${esc(JSON.stringify(o.id))}" role="radio" tabindex="-1" aria-checked="false"
@@ -893,7 +913,7 @@ function paint(step) {
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
     const primary = [
-      [AC.icon('clock') + (r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
+      [AC.icon('clock') + (r.self_haul_trip ? 'Your time / week (trip incl.)' : r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
     ];
     const rows = [
       [AC.icon('truck') + 'Haul / week', m3(t.m3_per_week)],
@@ -905,6 +925,7 @@ function paint(step) {
     else if (step.metric === 'sell') primary.push([AC.icon('coins') + 'Per batch', isk(r.sell_net_per_cycle)]);
     else if (step.metric === 'buy') primary.push([AC.icon('wallet') + 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
     else primary.push(rows.shift());
+    if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip));
     if (t.transfers) rows.push([AC.icon('handshake') + 'Transfers', t.transfers]);
     if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
     if (r.holds) rows.push([AC.icon('pause') + 'Batches held back', r.holds]);
@@ -920,6 +941,7 @@ function paint(step) {
         <div class="metrics">${rows.map(([a, b]) => `<span>${a}</span><span>${b}</span>`).join('')}</div>
         <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>
       </details>
+      ${tripWarningHTML(r.self_haul_trip)}
       ${iskHelp.answer}${timeHelp.answer}${r.home_sale_unverified ? `<p class="help-line">${HOME_SALE_NOTE}</p>` : ''}${r.self_haul ? `<p class="help-line">${SELF_HAUL_NOTE}</p>` : ''}
       ${r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : ''}${step.id === 'tier' ? teamworkNoteHTML(r) : ''}`;
     const barWidth = Math.max(3, v / top * 100);
@@ -936,6 +958,19 @@ function paint(step) {
   $('compare-details')?.addEventListener('toggle', e => { compareOpen = e.target.open; });
   hourControl.setValue(iskPerHour(), HOUR_DEFAULT[goalId()], +st.hour_isk < 0);
   hourControl.setDisabled(saving);
+}
+
+// Own trip figures on an answer card (planner/haul.py): cargo per trip, and a warning when the trip needs
+// several freighter loads or the plan mostly resells bought inputs.
+function tripRow(trip) {
+  return [AC.icon('truck') + 'Haul / trip', `${m3(trip.trip_m3)}${trip.trips > 1 ? ` · ${trip.trips} loads` : ''}`];
+}
+function tripWarningHTML(trip) {
+  if (!trip) return '';
+  const out = [];
+  if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
+  if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
+  return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';
 }
 
 // Products step: a card planned with Teamwork turned on for its tier says so, when its plan uses it.

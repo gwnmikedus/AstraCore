@@ -34,8 +34,8 @@ test('unknown journey costs cannot make self-haul the effort-adjusted suggestion
 test('a manually chosen self-haul answer explains missing trip cost instead of claiming it is worth it', () => {
   const {ctx, step} = fixture();
   const html = ctx.advice(step, 'courier', 'self');
-  assert.match(html, /exclude your journey time, fuel and loss risk/);
-  assert.match(html, /colony upkeep only/);
+  assert.match(html, /exclude fuel and loss risk/);
+  assert.match(html, /estimate of the trip itself/);
   assert.doesNotMatch(html, /worth it|suggest|extra effort/);
 });
 
@@ -43,7 +43,7 @@ test('no priced alternatives means no automatic suggestion, while self-haul rema
   const {ctx, step} = fixture();
   ctx.results.sell.courier = {error: 'No courier available'};
   assert.equal(ctx.recommend(step), null);
-  assert.match(ctx.advice(step, null, 'self'), /compare the extra trip yourself/);
+  assert.match(ctx.advice(step, null, 'self'), /compare the cargo per trip yourself/);
   assert.equal(step.options.length, 2);
 });
 
@@ -63,4 +63,33 @@ test('regional home estimates cannot justify an automatic effort recommendation'
   ctx.results.sell.courier.home_sale_unverified = true;
   assert.equal(ctx.recommend(step), null);
   assert.equal(step.options.length, 2);
+});
+
+// #379: the card says when one batch needs several freighter loads or the plan mostly resells bought inputs.
+function cardFixture() {
+  const ctx = {AC: {icon: () => '!'}, m3: v => `${v} m3`, num: String, esc: String};
+  vm.createContext(ctx);
+  vm.runInContext(guide.slice(guide.indexOf('// Own trip figures on an answer card'), guide.indexOf('// Products step:')), ctx);
+  return ctx;
+}
+
+test('a self-haul card shows the cargo per trip and warns past a freighter load', () => {
+  const ctx = cardFixture();
+  const trip = {trip_m3: 955000, trips: 3, every_days: 7, over_capacity: true, inputs_dominate: false, bought_share: 0.1};
+  assert.match(ctx.tripRow(trip)[1], /955000 m3 · 3 loads/);
+  const html = ctx.tripWarningHTML(trip);
+  assert.match(html, /class="trip-warn"/);
+  assert.match(html, /3 freighter loads every 7 days/);
+  assert.doesNotMatch(html, /resold/);
+});
+
+test('a self-haul card warns when bought inputs dominate, and stays quiet for a small own haul', () => {
+  const ctx = cardFixture();
+  const html = ctx.tripWarningHTML({trip_m3: 12000, trips: 1, every_days: 7, over_capacity: false,
+    inputs_dominate: true, bought_share: 0.82});
+  assert.match(html, /82% of what the products sell for/);
+  assert.doesNotMatch(html, /freighter loads/);
+  assert.equal(ctx.tripWarningHTML({trip_m3: 12000, trips: 1, over_capacity: false, inputs_dominate: false}), '');
+  assert.equal(ctx.tripWarningHTML(null), '');
+  assert.doesNotMatch(ctx.tripRow({trip_m3: 12000, trips: 1})[1], /loads/);
 });

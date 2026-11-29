@@ -181,3 +181,47 @@ def test_couriers_page_lists_coalition_markets_with_visible_buyers(browser):  # 
     assert "Coalition markets" in page and "Tenerifis" in page and "789" in page
     assert "None visible" in page and "Not read yet" in page and "Sign in to check" in page
     assert "so plans don’t buy there" in page
+
+
+# --- with the courier fee model: own courier rates and jump-priced routes ------------------------------
+@pytest.fixture
+def own_courier():
+    yield lambda **kw: carrier.use_own([{"id": "t1", "name": "Fictional hauler", "pickup": "O4T-Z5", "dest": "UALX-3",
+                                         "region": "", "min_fee": 1_000_000, "per_m3": 0, "collateral_pct": 0,
+                                         "max_m3": 100_000, **kw}])
+    carrier.use_own([])
+
+
+def test_a_pilots_own_cheaper_courier_prices_the_coalition_market_and_its_contract(pi, own_courier):  # noqa: F811
+    own_courier(per_m3=300, per_jump=100_000, jumps=10)
+    s = Settings(**COURIER_ONLY)
+    books = {BIOCELLS: {"jita_buy": 10000.0, "ualx3_buy": 12000.0}}
+    r = carrier.route("O4T-Z5", "UALX-3")
+    assert r["provider"] == "own-t1"                                          # cheaper than Humpback's 750/m³
+    ch = selling.channel_values(pi, s, books, BIOCELLS, "O4T-Z5")
+    assert ch["ualx3_buy"] == pytest.approx(12000.0 * (1 - s.sales_tax_pct / 100)
+                                            - carrier.courier_variable_per_unit(r, pi.volume(BIOCELLS), 10000.0))
+    plan = selling.sell_plan(pi, s, books, "O4T-Z5", {BIOCELLS: 10_000})
+    c = plan["batches"][0]["contract"]
+    m3, value = 7 * 10_000 * pi.volume(BIOCELLS), 7 * 10_000 * 10000.0
+    assert c["assign_to"] == "Fictional hauler" and c["to"] == "UALX-3"
+    assert c["reward"] == round(carrier.shipment_fee(r, m3, value)) == round(m3 * 300 + 1_000_000)
+    # the shared order books never follow one pilot's own couriers
+    assert all(x["provider"] != "own-t1" for x in destinations.shared_routes())
+
+
+def test_an_own_couriers_new_destination_is_not_priced_from_shared_books(own_courier):
+    own_courier(dest="Fictional market", per_m3=100)
+    assert "Fictional market" in destinations.unresolved()                    # this pilot's request
+    assert "Fictional market" not in destinations.unresolved(destinations.shared_routes())
+
+
+def test_courier_capacity_check_counts_the_coalition_leg(pi):  # noqa: F811
+    from astracore.modules.pi.planner import haul
+    s = Settings(**COURIER_ONLY)
+    books = {BIOCELLS: {"jita_buy": 10000.0, "ualx3_buy": 12000.0}}
+    plan = selling.sell_plan(pi, s, books, "O4T-Z5", {BIOCELLS: 40_000})
+    legs = haul.courier({"selling": plan}, s)["legs"]
+    leg = next(x for x in legs if x["to"] == "UALX-3")
+    assert leg["direction"] == "out" and leg["max_m3"] == 160_000
+    assert leg["contracts"] == -(-leg["m3"] // 160_000) and leg["contracts"] >= 2

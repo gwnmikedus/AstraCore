@@ -21,6 +21,10 @@ SKILL_IDS = {
     "Remote Sensing": 13279,
     "Accounting": 16622,
     "Broker Relations": 3446,
+    # A jump freighter's range and isotope use, for self-haul trips in one (#427)
+    "Jump Drive Calibration": 21611,
+    "Jump Fuel Conservation": 21610,
+    "Jump Freighters": 29029,
 }
 LOCATIONS_KEY = "locations_v1"
 PRIVATE_CACHE_CLEANUP = "private_esi_cache_cleanup_v1"

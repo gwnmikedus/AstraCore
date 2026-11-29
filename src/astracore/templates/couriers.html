@@ -4,15 +4,22 @@
   <div class="eyebrow">PI / Selling reference</div>
   <h1 class="page-title">Couriers</h1>
   <p>The courier services AstraCore prices hauling with. Plans use every courier that runs now and, per route, the cheapest one.
+    Their prices come from their own public pages and calculators, credited below.
     They are EVE community services; AstraCore isn’t affiliated with them.</p>
+  <p>Ship with a service that isn’t listed? Add its rates under <a href="/pi/plan/assumptions{{ "#own-couriers" if user }}">Your own couriers</a>: they are used only in your plans.</p>
 </header>
 {% for c in couriers %}
 <article id="{{ c.p.id }}">
   <header><strong>{{ c.p.full_name }}</strong> <span class="muted">· {{ c.p.corp_name }}</span>
     {% if c.p.active %}<span class="badge you">Used in plans</span>{% else %}<span class="pill">Not used{% if c.p.status %}: {{ c.p.status }}{% endif %}</span>{% endif %}</header>
-  <p>{{ c.p.about }}</p>
+  <p>{{ c.p.about }}{% if c.p.pricing %} {{ c.p.pricing }}{% endif %}</p>
   <p>{{ external_link(c.p.site, c.p.name ~ ' website') }}{% if c.p.buyback_site %} · {{ external_link(c.p.buyback_site, c.p.name ~ ' buyback') }}{% endif %}</p>
-  {% if c.info.live %}
+  {% if c.p.sources %}<p class="muted">Sources, credited to {{ c.p.full_name }}: {% for label, url in c.p.sources %}{{ external_link(url, label) }}{% if not loop.last %} · {% endif %}{% endfor %}.</p>{% endif %}
+  {% if c.p.quoted %}
+  <p class="muted">Picks up wherever it serves: AstraCore asks its calculator for the price from your drop-off to Jita and Amarr,
+    at most once a day per route. The routes below were recorded by hand on {{ c.p.recorded }} and stand in until it answers.
+    Check {{ external_link(c.p.site, c.p.name) }} before creating a contract.</p>
+  {% elif c.info.live %}
   <p class="muted">Cached from {{ external_link(c.p.site, c.p.name) }}{% if c.info.at %}, refreshed {{ c.info.at|ago }}{% endif %}.
     Viewing this page does not refresh the tariff.</p>
   {% else %}
@@ -21,8 +28,13 @@
   {% endif %}
   <div class="scroll"><table>
     <caption>{{ c.p.name }} courier fees and contract limits</caption>
+    {% if c.routes and c.routes[0].price %}
+    <thead><tr><th>From</th><th>To</th><th>Price per contract</th><th>Maximum m³</th><th>Maximum collateral</th></tr></thead>
+    <tbody>{% for r in c.routes %}<tr><td>{{ r.origin }}</td><td>{{ r.dest }}</td><td>{{ r.price }}</td><td>{{ r.max_m3|num }}</td><td>{{ r.max_collateral|isk }}</td></tr>{% endfor %}</tbody>
+    {% else %}
     <thead><tr><th>From</th><th>To</th><th>Minimum fee</th><th>ISK per m³</th><th>Collateral fee</th><th>Maximum m³</th><th>Runs</th></tr></thead>
     <tbody>{% for r in c.routes %}<tr><td>{{ r.origin }}</td><td>{{ r.dest }}</td><td>{{ r.min_fee|isk }}</td><td>{{ r.per_m3|num }}</td><td>{{ r.collateral_pct|pct }}</td><td>{{ r.max_m3|num }}</td><td>{{ r.frequency or '–' }}</td></tr>{% endfor %}</tbody>
+    {% endif %}
   </table></div>
   {% if c.p.buyback_site %}
   <p class="muted">Buyback: {{ c.p.buyback_note }}{% if c.p.active %} AstraCore values it at <strong>{{ s.buyback_pct|pct }}</strong> of Jita buy for P2–P4 and

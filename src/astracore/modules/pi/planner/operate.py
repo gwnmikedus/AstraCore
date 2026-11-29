@@ -255,8 +255,8 @@ def _reality(g: dict, batches: List[dict], area: Optional[dict]) -> dict:
             r = carrier.route(origin, carrier.JITA if b["channel"].startswith("jita") else carrier.AMARR)
             if not r:
                 return out
-            fee += carrier.courier_fee(r, b["m3"], b["jita_value"])
-            contracts += max(1, math.ceil(b["m3"] / r["max_m3"]))
+            fee += carrier.shipment_fee(r, b["m3"], b["jita_value"])
+            contracts += carrier.contracts_needed(r, b["m3"], b["jita_value"])
         out["carrier"] = {"origin": origin, "jumps": jumps, "fee": round(fee), "contracts": contracts}
     return out
 

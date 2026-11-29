@@ -115,10 +115,11 @@ async def coalition_books(esi: ESIClient, items: List[int], books: Dict[int, dic
                           previous: Dict[int, dict]) -> int:
     """Visible buyers at every coalition market (in place): one paged request per region for all its buy
     orders. A region ESI didn't answer keeps its last books; returns how many markets failed."""
-    await destinations.resolve(esi)
+    shared = destinations.shared_routes()   # built-in couriers only, never one pilot's own rates
+    await destinations.resolve(esi, shared)
     wanted = set(items)
     failed, found = 0, {}
-    for m in destinations.coalition_markets():
+    for m in destinations.coalition_markets(shared):
         rows = await public.region_buy_orders(esi, m.region_id)
         if rows is None:
             failed += 1
@@ -213,7 +214,7 @@ async def refresh_history(esi: ESIClient, pi: PIData) -> Dict[str, Dict[int, dic
     out: Dict[str, Dict[int, dict]] = {}
     regions = {m: [rid for rid, _ in places] for m, places in markets().items()}
     # coalition markets: their region's trades (a staging system's structure is most of its region's market)
-    regions.update({m.key: [m.region_id] for m in destinations.coalition_markets()})
+    regions.update({m.key: [m.region_id] for m in destinations.coalition_markets(destinations.shared_routes())})
     failed = 0
     for market, region_ids in regions.items():
         rows: List[Optional[list]] = [[] for _ in items]

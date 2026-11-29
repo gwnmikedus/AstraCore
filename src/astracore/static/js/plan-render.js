@@ -215,14 +215,19 @@ function incomeCheckHTML(res) {
 const HOME_SALE_CAVEAT = (typeof PLAN_DATA === 'object' && PLAN_DATA.home_sale_note) || '';
 const SELF_HAUL_CAVEAT = 'Your own hauling trip is not priced: time, fuel and loss risk are yours.';
 // With the trip estimate (planner/haul.py, #379): cargo per trip, loads, and the time it takes at your hour value.
+// Plans since #427 carry the server's own words for which trip was priced and how (haul.priced_text).
 function selfHaulCaveat(res) {
   const t = res.self_haul_trip;
   if (!t) return SELF_HAUL_CAVEAT;
+  if (t.priced) return t.priced;    // names every hub with its own cargo and trips (#432)
   const hours = Math.round(t.minutes_per_week / 6) / 10;
-  const far = !t.hub ? '' : t.jumps == null ? ` (${t.hub}: distance not known yet, so the trip time is an estimate)`
-    : ` (${t.hub}, ${t.jumps} jumps each way)`;
+  // Saved before: still one clause per hub, and two hubs are two trips, not two loads (#432).
+  const hubs = (t.hubs || []).filter(h => h.out_m3 || h.in_m3);
+  const one = h => h.jumps == null ? `${h.hub}: distance not known yet, so the trip time is an estimate` : `${h.hub}, ${h.jumps} jumps each way`;
+  const far = hubs.length > 1 ? ` (${hubs.map(one).join('; ')})` : !t.hub ? '' : ` (${one(t)})`;
+  const count = t.trips <= 1 ? '' : hubs.length > 1 ? ` (${t.trips} round trips: ${hubs.map(h => h.hub).join(' and ')})` : ` (${t.trips} freighter loads)`;
   return `Your own trip to the trade hub${far}: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
-    `${t.trips > 1 ? ` (${t.trips} freighter loads)` : ''}, estimated at about ${hours} h a week of your time` +
+    `${count}, estimated at about ${hours} h a week of your time` +
     `${t.isk_per_day ? ` (${isk(t.isk_per_day)} ISK/day at your hour value)` : ''} and counted in the time estimate. ` +
     'The planner weighs that trip when it chooses the plan, but the ISK figures do not subtract it; fuel and loss risk are yours.';
 }
@@ -289,8 +294,8 @@ function planHTML(res, opts = {}) {
   const choice = res.area_choice;
   if (choice) h = `<p class="muted">Compared ${choice.compared} nearby area${choice.compared === 1 ? '' : 's'} and chose drop-off ${esc(choice.hub)}, about ${num(choice.minutes_per_week / 60, 1)} h/week of upkeep.</p>` + h;
   h = assumptionsHTML(res) + h;
-  // The Assumptions strip already says the home-sale caveat: the notes box doesn't repeat it.
-  h += AC.planWarningsHTML((res.warnings || []).filter(w => !(w && w.code === 'home_sale_unverified')), opts);
+  // The Assumptions strip already says the home-sale and own-trip caveats: the notes box doesn't repeat them.
+  h += AC.planWarningsHTML((res.warnings || []).filter(w => !(w && ['home_sale_unverified', 'self_haul'].includes(w.code))), opts);
   h += `<div class="toolbar">
     <a href="${EXPORT}/templates.zip${EXPORT_Q}" data-export="templates.zip" role="button">${AC.icon('download')} Templates for this plan (${res.templates_needed.length})</a>
     <a href="${EXPORT}/plan.md${EXPORT_Q}" data-export="plan.md" role="button" class="outline">Export .md</a>
@@ -373,7 +378,7 @@ function renderSelling(res) {
     if (!regional && b.note) h += `<div class="warnbox">${esc(b.note)}</div>`;
     h += sellOrdersHTML(b);
     if (b.contract && b.contract.type === 'Courier')
-      h += `<div class="muted contract-note">Contract: Courier · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
+      h += `<div class="muted contract-note">Contract: Courier${b.contract.courier && b.contract.courier !== b.contract.assign_to ? ` (${esc(b.contract.courier)})` : ''} · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
             reward <b>${num(b.contract.reward)}</b> · collateral <b>${num(b.contract.collateral)}</b> · ${b.contract.expiration} / ${b.contract.completion}
             ${b.contract.contracts_needed > 1 ? ` · split into ${b.contract.contracts_needed} contracts (max m³)` : ''}</div>`
           + (b.contract.move_first ? `<div class="warnbox">${esc(b.contract.move_first)}</div>` : '');

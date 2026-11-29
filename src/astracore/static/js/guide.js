@@ -52,13 +52,13 @@ const STEPS = [
    custom: st => ({id: +st.cycle_days, icon: 'map-pin', label: `Every ${st.cycle_days} days`, patch: {cycle_days: +st.cycle_days}, blurb: 'Your current setting.'})},
   {id: 'home', title: 'Home', q: 'Where are you based?', options: [], match: st => st.home_system || null,
    custom: st => ({label: st.home_system || 'Choose a home system'})},
-  {id: 'sell', title: 'Selling', extras: ['batch'], q: 'How do you want to turn products into ISK?',
+  {id: 'sell', title: 'Selling', extras: ['batch', 'ship', 'anyway'], q: 'How do you want to turn products into ISK?',
    intro: '',
    options: [
      {id: 'nohaul', icon: 'house', label: 'Home-market estimate', patch: SELL.nohaul, blurb: 'Regional buy prices in ' + HOME_MARKET + '. Confirm the buyer’s location, order range and access; delivery costs are not priced.'},
      {id: 'buyback', icon: 'handshake', label: 'Supported corp / alliance buyback', patch: SELL.buyback, blurb: 'Use the configured buyback only. Confirm eligibility, accepted products and current terms with your corp.'},
      {id: 'courier', icon: 'truck', label: 'Courier to Jita / Amarr', patch: SELL.courier, blurb: 'A courier hauls it, you sell into buy orders on arrival.'},
-     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. Your time includes a trip estimate; fuel and loss risk are not priced.'},
+     {id: 'self', icon: 'truck', label: 'Haul to Jita / Amarr myself', patch: SELL.self, blurb: 'Sell to visible buy orders. The trip is estimated for your ship (under Fine-tune); loss risk is not priced.'},
      {id: 'orders', icon: 'trending-up', label: 'Courier and list sell orders', patch: SELL.orders, blurb: 'Better prices, but you list orders and update them when undercut.'}],
    match: st => {
      const k = Object.keys(SELL).find(k => Object.entries(SELL[k]).every(([f, v]) => !!st[f] === v)) || null;
@@ -120,11 +120,29 @@ const EXTRAS = Object.fromEntries([
      {id: 28, icon: 'boxes', label: 'Every 4 weeks', patch: {ship_every_days: 28}, blurb: 'One big haul a month: fewer trips with more cargo.'}],
    match: st => +st.ship_every_days,
    custom: st => ({id: +st.ship_every_days, icon: 'map-pin', label: `Every ${st.ship_every_days} days`, patch: {ship_every_days: +st.ship_every_days}, blurb: 'Your current setting.'})},
+  // Your own trip (#427): shown once you haul it yourself; that answer's card is planned with them.
+  {id: 'ship', title: 'Ship', q: 'What ship do you haul it in?', when: st => !!st.use_self_haul,
+   intro: 'A freighter takes every gate to the hub. A jump freighter jumps from cyno to cyno to low-sec near the hub, then takes the last gates: far quicker from null-sec, but it burns isotopes, which the planner charges at the Jita price. Each hull burns its own isotope.',
+   options: [
+     {id: 'gate', icon: 'truck', label: 'Freighter, through gates', patch: {self_haul_ship: 'gate'}, blurb: 'About 350,000 m³ per load; every gate counts in your time.'},
+     ...['Anshar', 'Ark', 'Nomad', 'Rhea'].map(hull => ({id: hull, icon: 'ship', label: `Jump freighter: ${hull}`, patch: {self_haul_ship: hull},
+       blurb: 'About 320,000 m³ per load. Range and isotopes from EVE’s data and your skills; your cyno alt and jump fatigue are not priced.'}))],
+   match: st => ['Anshar', 'Ark', 'Nomad', 'Rhea'].includes(st.self_haul_ship) ? st.self_haul_ship : 'gate'},
+  {id: 'anyway', title: 'Trip', q: 'Do you fly to the hub anyway?', when: st => !!st.use_self_haul,
+   intro: 'If you already make this trip for other cargo, PI only takes up space: the trip’s time needn’t count against this plan. The cargo still has to fit in your loads.',
+   options: [
+     {id: 'charge', icon: 'clock', label: 'No, charge the trip', patch: {self_haul_anyway: false, self_haul_anyway_fuel: false}, blurb: 'The trip’s time (and a jump freighter’s isotopes) count against this plan.'},
+     {id: 'anyway', icon: 'route', label: 'Yes, I fly there anyway', patch: {self_haul_anyway: true, self_haul_anyway_fuel: false}, blurb: 'No trip time or fuel is charged; the cargo still has to fit.'},
+     {id: 'anyway_fuel', icon: 'route', label: 'Yes, but charge the isotopes', patch: {self_haul_anyway: true, self_haul_anyway_fuel: true}, blurb: 'No trip time is charged, but the jump freighter’s isotopes are.',
+      only: st => st.self_haul_ship && st.self_haul_ship !== 'gate'}],
+   match: st => !st.self_haul_anyway ? 'charge' : st.self_haul_anyway_fuel ? 'anyway_fuel' : 'anyway'},
 ].map(x => [x.id, x]));
 const MAIN = STEPS.map((step, i) => i);
 const RESULT = STEPS.length - 1;
 const QUESTIONS = MAIN.length - 1;
-const extrasOf = step => (step.extras || []).map(id => EXTRAS[id]);
+// A step's fine-tune settings on screen now (one with `when` only while it applies), and all it holds.
+const allExtrasOf = step => (step.extras || []).map(id => EXTRAS[id]);
+const extrasOf = step => allExtrasOf(step).filter(x => !x.when || x.when(st));
 // A result note or warning that names a fine-tune setting links to the step that holds it.
 const hostOf = id => EXTRAS[id] ? STEPS.find(s => (s.extras || []).includes(id)) : STEPS.find(s => s.id === id);
 EXTRAS.share.intro += ` <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert: how much an extra colony yields</a>`;
@@ -240,7 +258,7 @@ const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(
 const BUY_ENOUGH = 0.9;
 const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !res[o.id].home_sale_unverified);
 const HOME_SALE_NOTE = 'Regional home-market values are unverified estimates. Confirm an actual buyer’s location, buy-order range and access in EVE. Delivery time, fuel and loss risk are not priced.';
-const SELF_HAUL_NOTE = 'Self-haul estimates exclude fuel and loss risk. Your time includes the trip itself (the jumps to the hub and back, one round trip per freighter load), and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
+const SELF_HAUL_NOTE = 'Self-haul estimates exclude loss risk, and fuel unless you haul in a jump freighter. Your time includes the trip itself (the jumps to the hub and back, one round trip per load) unless you fly there anyway, and the plan weighs that trip when it picks products and inputs; compare the cargo per trip yourself before choosing.';
 function recommend(step) {
   const res = results[step.id]; if (!res || step.isGoal) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
@@ -290,18 +308,91 @@ const questionPosition = () => cur + 1;
 // so the comparison always shows it. Continue saves it with the step's answer.
 const fineTuneOpen = new Set();   // step ids whose Fine-tune stays open (opened, or reached from a result link)
 const extraIntro = x => x.id === 'batch' && st.use_self_haul
-  ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each freighter load is an extra trip. Your time includes about an hour per trip; fuel and loss risk are not priced.'
+  ? 'You make the trip yourself. Bigger batches mean fewer journeys, but more cargo to move: each load is an extra trip in the ship you choose below.'
   : x.intro;
 function extraOptions(x) {
-  const options = [...x.options], m = x.match(st);
+  const options = x.options.filter(o => !o.only || o.only(st)), m = x.match(st);
   if (x.custom && m != null && !options.some(o => o.id === m)) options.push({...x.custom(st), isCustom: true});
   return options;
 }
+// Your own couriers (#428): saved for the profile at once (also editable on Plan assumptions), then the cards are
+// planned again with them. The server never takes them from a settings body, only from this form.
+let ownCourierOpen = false;
+const ownCouriers = () => st.own_couriers || [];
+function ownCourierLine(c) {
+  const parts = [c.min_fee ? `minimum ${AC.isk(c.min_fee)}` : '', `${AC.num(c.per_m3)} ISK/m³`,
+    c.per_jump ? `${AC.isk(c.per_jump)} per jump × ${c.jumps}` : '', c.collateral_pct ? `${AC.pct(c.collateral_pct)} of collateral` : ''].filter(Boolean);
+  return `${c.pickup} ${c.both_ways ? '⇄' : '→'} ${c.dest}: ${parts.join(' + ')}, up to ${AC.num(c.max_m3)} m³`;
+}
+function ownCouriersHTML() {
+  const list = ownCouriers();
+  const field = (name, label, attrs = '') => `<label>${label}<input name="${name}" autocomplete="off" ${attrs}></label>`;
+  return `<fieldset class="fine-tune-part own-couriers-part" data-own-couriers>
+    <legend>Your own couriers</legend>
+    <p>Add a courier AstraCore doesn’t list, such as your corp’s freight service or a friend’s jump freighter. It is saved for your profile and the cards are planned again with it; per route the cheapest courier wins.</p>
+    ${list.length ? `<ul class="own-couriers">${list.map(c => `<li><strong>${esc(c.name)}</strong>${c.corp_name ? ` <span class="muted">· contracts to ${esc(c.corp_name)}</span>` : ''}
+      <div class="muted">${esc(ownCourierLine(c))}</div>
+      <button type="button" class="outline secondary" data-remove-courier="${esc(c.id)}">Remove <span class="eve-name">${esc(c.name)}</span></button></li>`).join('')}</ul>` : ''}
+    <details class="own-courier-edit" id="own-courier-add" ${ownCourierOpen ? 'open' : ''}><summary>Add a courier</summary>
+      <form id="own-courier-form">
+        <div class="grid own-courier-grid">
+          ${field('name', 'Name', 'maxlength="60" required placeholder="e.g. Corp freight"')}
+          ${field('pickup', 'Pickup system', `maxlength="100" required spellcheck="false" value="${esc(st.home_system || '')}"`)}
+          <label>Destination<select name="dest"><option>Jita</option><option>Amarr</option></select></label>
+          ${field('min_fee', 'Minimum fee (ISK)', 'inputmode="decimal" placeholder="0"')}
+          ${field('per_m3', 'ISK per m³', 'inputmode="decimal" placeholder="0"')}
+          ${field('collateral_pct', 'Collateral fee %', 'inputmode="decimal" placeholder="0"')}
+          ${field('max_m3', 'Maximum m³ per contract', 'inputmode="decimal" required placeholder="e.g. 60000"')}
+          ${field('per_jump', 'Price per jump (optional)', 'inputmode="decimal" placeholder="0"')}
+          ${field('jumps', 'Jumps (optional, else looked up)', 'inputmode="numeric"')}
+          ${field('corp_name', 'Corporation (optional, for contracts)', 'maxlength="60"')}
+        </div>
+        <label><input type="checkbox" role="switch" name="both_ways" checked> Also hauls back to the pickup at the same rates (for bought inputs)</label>
+        <p class="bad" id="own-courier-error" role="status"></p>
+        <button type="submit">Add courier</button>
+      </form>
+    </details>
+    <p class="muted"><small>Fee: the higher of the minimum fee or m³ × ISK per m³ + jumps × price per jump + collateral × collateral fee. <a href="${esc(SETTINGS_URL)}#own-couriers">Edit your couriers on Plan assumptions</a>.</small></p>
+  </fieldset>`;
+}
+async function saveOwnCourier(step, body) {
+  const result = await AC.post(API + '/couriers', body);
+  if (result.superseded) return;
+  if (result.error) {
+    if ($('own-courier-error')) $('own-courier-error').textContent = result.error;
+    else setHint(result.error);
+    return;
+  }
+  st.own_couriers = saved.own_couriers = result.own_couriers || [];
+  ownCourierOpen = false;
+  fineTuneOpen.add(step.id);
+  $('fine-tune').outerHTML = fineTuneHTML(step);
+  wireFineTune(step);
+  setHint([body.remove ? 'Courier removed.' : 'Courier saved.', ...(result.notes || [])].join(' '));
+  load(step);   // the cards are planned again with the courier
+}
+function wireOwnCouriers(step, box) {
+  const add = box.querySelector('#own-courier-add');
+  if (add) add.addEventListener('toggle', () => { ownCourierOpen = add.open; });
+  box.querySelectorAll('[data-remove-courier]').forEach(button => button.onclick = () => {
+    if (!saving) saveOwnCourier(step, {remove: button.dataset.removeCourier});
+  });
+  const form = box.querySelector('#own-courier-form');
+  if (form) form.onsubmit = event => {
+    event.preventDefault();
+    if (saving) return;
+    const courier = Object.fromEntries(new FormData(form));
+    courier.both_ways = !!form.querySelector('[name="both_ways"]').checked;
+    saveOwnCourier(step, {courier});
+  };
+}
+
 function fineTuneHTML(step) {
   const extras = extrasOf(step);
   if (!extras.length) return '';
+  const own = step.id === 'sell' ? ` · Own couriers: ${ownCouriers().length ? ownCouriers().map(c => esc(c.name)).join(', ') : 'none'}` : '';
   return `<details class="question-explainer fine-tune" id="fine-tune" ${fineTuneOpen.has(step.id) ? 'open' : ''}>
-    <summary>Fine-tune <span class="muted">· ${extras.map(x => `${esc(x.title)}: ${esc(labelOf(x))}`).join(' · ')}</span></summary>
+    <summary>Fine-tune <span class="muted">· ${extras.map(x => `${esc(x.title)}: ${esc(labelOf(x))}`).join(' · ')}${own}</span></summary>
     ${extras.map(x => {
       const now = x.match(st), options = extraOptions(x), current = options.find(o => o.id === now);
       return `<fieldset class="fine-tune-part" data-extra="${esc(x.id)}">
@@ -315,12 +406,14 @@ function fineTuneHTML(step) {
         ${stepHelp(x)}
       </fieldset>`;
     }).join('')}
+    ${step.id === 'sell' ? ownCouriersHTML() : ''}
   </details>`;
 }
 function wireFineTune(step) {
   const box = $('fine-tune');
   if (!box || !box.addEventListener) return;
   box.addEventListener('toggle', () => { if (box.open) fineTuneOpen.add(step.id); else fineTuneOpen.delete(step.id); });
+  if (step.id === 'sell') wireOwnCouriers(step, box);
   box.querySelectorAll('[data-extra-option]').forEach(button => button.onclick = () => {
     if (saving) return;
     const x = EXTRAS[button.closest('[data-extra]').dataset.extra], id = JSON.parse(button.dataset.extraOption);
@@ -395,7 +488,7 @@ async function navigate(target) {
 }
 // Leaving without Continue: the step's answer and its fine-tune settings fall back to what is saved.
 function revert(step) {
-  for (const q of [step, ...extrasOf(step)]) {
+  for (const q of [step, ...allExtrasOf(step)]) {
     for (const o of q.options) for (const k of Object.keys(o.patch)) st[k] = saved[k];
     delete picks[q.id];
   }
@@ -485,7 +578,7 @@ function cardSelling() {
 function ownTripNoteHTML(step) {
   if (!needsOwnTrip() || routineOnly(step)) return '';
   return step.id === 'sell'
-    ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. Journey time, fuel and loss risk are not priced.</p></div></div>'
+    ? '<div class="flash warn" id="own-trip-note"><div><strong>No courier serves this drop-off.</strong><p>You can haul to Jita or Amarr yourself: pick that below and confirm. The trip is estimated for your ship (under Fine-tune); loss risk is not priced.</p></div></div>'
     : '<p class="muted own-trip-note" id="own-trip-note">No courier serves this drop-off, so these estimates assume you haul to Jita or Amarr yourself. You choose how to sell at the Selling step.</p>';
 }
 // Products and Buying start by saying which markets value their cards (#377), with the Selling answer (#425),
@@ -1105,9 +1198,14 @@ function compareHTML(step, rec, pick) {
 
 function choose(step, id) {
   if (id === null || id === undefined || !optOf(step, id)) return;
+  const shown = extrasOf(step).map(x => x.id).join();
   picks[step.id] = id;
   Object.assign(st, answerOf(step, id).patch);
   paint(step);
+  if (extrasOf(step).map(x => x.id).join() !== shown && $('fine-tune')) {   // e.g. Ship appears with your own trip
+    $('fine-tune').outerHTML = fineTuneHTML(step);
+    wireFineTune(step);
+  }
   prefetchNext(step);
 }
 
@@ -1152,7 +1250,7 @@ function paint(step) {
     // The card's "?" buttons sit next to their figures; their answers open below the figures, at full card width.
     const iskHelp = AC.helpPartsFor(HELP.isk, {glossary: GLOSSARY}), timeHelp = AC.helpPartsFor(HELP.time, {glossary: GLOSSARY});
     const primary = [
-      [AC.icon('clock') + (r.self_haul_trip ? 'Your time / week (trip incl.)' : r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
+      [AC.icon('clock') + (r.self_haul_trip ? (r.self_haul_trip.anyway ? 'Your time / week (trip flown anyway)' : 'Your time / week (trip incl.)') : r.self_haul ? 'Upkeep / week (trip extra)' : 'Your time / week') + timeHelp.button, '≈ ' + duration(minutesPerWeek(o, r))],
     ];
     const rows = [
       [AC.icon('truck') + 'Haul / week', m3(t.m3_per_week)],
@@ -1165,7 +1263,7 @@ function paint(step) {
     else if (step.metric === 'buy') primary.push([AC.icon('wallet') + 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
     else primary.push(rows.shift());
     if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
-      ...[hubRow(r.self_haul_trip)].filter(Boolean));
+      ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
     else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
     if (t.transfers) rows.push([AC.icon('handshake') + 'Transfers', t.transfers]);
     if (t.buy_isk_per_day) rows.push([AC.icon('wallet') + 'Inputs bought / day', isk(t.buy_isk_per_day)]);
@@ -1264,14 +1362,34 @@ function exclusionNoteHTML(step, o, r, res, rec) {
 // when the trip needs several freighter loads or the plan mostly resells bought inputs.
 // A figure with several parts wraps between them only, never inside a number and its unit (#411).
 const figureParts = (...parts) => parts.filter(Boolean).map(p => `<span class="nw">${p}</span>`).join(' · ');
+// A batch that sells at one hub and buys at the other is a trip to each (#432): each hub is named with its own
+// cargo and distance, and "loads" only counts one hub's cargo past a load.
+const hubCargo = h => Math.max(+h.out_m3 || 0, +h.in_m3 || 0);
+const tripHubs = trip => (trip.hubs || []).filter(h => hubCargo(h) > 0);
 function tripRow(trip) {
+  const hubs = tripHubs(trip);
+  if (hubs.length > 1) return [AC.icon('truck') + 'Haul / trip', figureParts(...hubs.map(h =>
+    `${esc(h.hub)} ${m3(hubCargo(h))}${h.trips > 1 ? ` (${h.trips} loads)` : ''}`))];
   return [AC.icon('truck') + 'Haul / trip', figureParts(m3(trip.trip_m3), trip.trips > 1 && `${trip.trips} loads`)];
 }
-// The hub and its gate distance; a labelled estimate while the distance isn't known. None for plans saved before.
+// One hub's distance: gates, or a jump freighter's cyno jumps and gates (#427); a labelled estimate while unknown.
+function hubRoute(trip, h, sep = ' ') {
+  if (trip.ship === 'jump' && h.cyno_jumps && !h.gates_only)
+    return `${h.cyno_jumps} cyno + ${h.gate_jumps} gates${h.estimated ? `${sep}(estimate)` : ''}`;
+  return h.jumps == null ? `≈ ${h.minutes_per_trip} min${sep}(estimate)` : `${h.jumps} jumps`;
+}
+// The hub (or each hub) and its distance. None for plans saved before the distance was known.
 function hubRow(trip) {
   if (!trip.hub) return null;
-  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), trip.jumps == null
-    ? `≈ ${trip.minutes_per_trip} min</span> <span class="nw">(estimate)` : `${trip.jumps} jumps`)];
+  const hubs = tripHubs(trip);
+  if (hubs.length > 1) return [AC.icon('map-pin') + 'Trips to hubs', figureParts(...hubs.map(h => `${esc(h.hub)} ${hubRoute(trip, h)}`))];
+  const h = {minutes_per_trip: trip.minutes_per_trip, ...((trip.hubs || []).find(x => x.hub === trip.hub) || {}), jumps: trip.jumps};
+  return [AC.icon('map-pin') + 'Trip to hub', figureParts(esc(trip.hub), hubRoute(trip, h, '</span> <span class="nw">'))];
+}
+// A jump freighter's isotopes per day, when they are charged (#427).
+function fuelRow(trip) {
+  if (trip.ship !== 'jump' || !trip.fuel_charged || !trip.fuel_isk_per_day) return null;
+  return [AC.icon('coins') + 'Isotopes / day', `≈ ${isk(trip.fuel_isk_per_day)}`];
 }
 // Courier legs (#390): the fullest leg per batch, and how many contracts the batch needs on all legs. The warning
 // below counts one leg's contracts, so each number says which it covers (#411).
@@ -1284,7 +1402,11 @@ function tripWarningHTML(trip) {
   const out = [];
   if (trip.over_capacity && trip.legs) out.push(...trip.legs.filter(l => l.contracts > 1).map(l =>
     `${l.from} → ${l.to}: about ${m3(l.m3)} every ${num(trip.every_days)} days, at most ${m3(l.max_m3)} per contract (${l.contracts} contracts on this leg).`));
-  else if (trip.over_capacity) out.push(`About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
+  else if (trip.over_capacity) {
+    const full = tripHubs(trip).filter(h => h.trips > 1), ship = trip.ship === 'jump' ? 'jump freighter' : 'freighter';
+    out.push(full.length ? full.map(h => `${h.hub}: about ${m3(hubCargo(h))} every ${num(trip.every_days)} days, ${h.trips} ${ship} loads.`).join(' ')
+      : `About ${m3(trip.trip_m3)} per trip: ${trip.trips} freighter loads every ${num(trip.every_days)} days.`);
+  }
   if (trip.inputs_dominate) out.push(`Bought inputs cost ${Math.round(100 * Math.min(trip.bought_share, 9.99))}% of what the products sell for: mostly resold goods, not your own PI.`);
   return out.length ? `<div class="trip-warn">${AC.icon('triangle-alert')} ${out.map(esc).join(' ')}</div>` : '';
 }
@@ -1501,8 +1623,21 @@ async function save(step, target) {
     Object.assign(saved, o ? o.patch : {}, ...tuned.map(t => t.patch), {hour_isk: body.hour_isk});
     if (step.isArea && st.area_self_haul_preview && !answered.has('sell')) Object.assign(saved, SELL.self);
     if (step.id === 'sell') delete st.area_self_haul_preview;
+    dropOverriddenPicks(step, o ? o.patch : {});
   }
   return result;
+}
+// An answer can set another step's fields too ("own production only" at Selling sets Buying, #431). Another step's
+// pick made earlier on this page that no longer matches is dropped, so that step reopens on the saved answer
+// instead of putting its old pick back on Continue, and its answers are listed again (the tracker names it right).
+function dropOverriddenPicks(step, patch) {
+  const fields = Object.keys(patch);
+  for (const q of [...STEPS, ...Object.values(EXTRAS)]) {
+    if (q === step || picks[q.id] === undefined || !q.match || !(q.options || []).some(o => fields.some(f => f in (o.patch || {})))) continue;
+    if (q.match(st) === picks[q.id]) continue;
+    delete picks[q.id];
+    if (STEPS.includes(q)) q.options = stepOptions(q);
+  }
 }
 
 // ---- the result -----------------------------------------------------------------------------

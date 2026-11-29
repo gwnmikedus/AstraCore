@@ -29,8 +29,8 @@ def _clear_tariffs():
 def test_defaults_plan_with_humpback_only_and_offer_no_buyback(monkeypatch):
     monkeypatch.setattr(config, "COURIERS", [])
     _clear_tariffs()
-    assert [p.id for p in carrier.active_providers()] == ["humpback"]
-    assert carrier.courier_origins() == ["O4T-Z5", "R-ARKN"]
+    assert [p.id for p in carrier.active_providers()] == ["humpback", "redfrog", "blackfrog", "pushx"]
+    assert carrier.courier_origins() == ["O4T-Z5", "R-ARKN"]     # quoting couriers aren't fixed pickups
     assert not carrier.has_buyback() and carrier.buyback_site() == "" and carrier.buyback_locations() == []
     r = carrier.route("O4T-Z5", carrier.JITA)
     assert r["provider"] == "humpback" and r["min_fee"] == 5_000_000 and r["max_m3"] == 60_000

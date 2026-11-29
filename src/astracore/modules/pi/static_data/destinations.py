@@ -62,7 +62,7 @@ def key_for(system: str) -> str:
 
 
 def _pickups(routes: List[dict]) -> set:
-    out = {p for prov in carrier.PROVIDERS for p in prov.pickup_regions}
+    out = {p for prov in carrier.known_providers() for p in prov.pickup_regions}
     out.update(r["origin"] for r in routes if r["dest"] in carrier.HUB_STATIONS)
     return out
 
@@ -99,6 +99,12 @@ def coalition_markets(routes: Optional[List[dict]] = None, known: Optional[Dict[
             continue
         out.append(Market(key_for(name), name, int(loc[0]), loc[1], int(loc[2])))
     return out
+
+
+def shared_routes() -> List[dict]:
+    """Routes of the active built-in providers only: what the shared order books are fetched for. A pilot's own
+    courier rates (carrier.use_own) are per request and never decide what everyone's books hold."""
+    return [r for p in carrier.PROVIDERS if p.active for r in carrier.provider_routes(p)]
 
 
 def unresolved(routes: Optional[List[dict]] = None) -> List[str]:
@@ -204,9 +210,9 @@ def overview(chars: Optional[Iterable[dict]] = None) -> List[dict]:
     """The coalition markets for the reference page: where, how many buy orders public ESI showed in their
     market structure (None = not read yet) and, for a signed-in pilot, docking access."""
     found = structures()
-    status = access(chars) if chars is not None else {}
+    status = access(chars, shared_routes()) if chars is not None else {}
     return [{"market": m, "orders": (found.get(m.key) or {}).get("orders"), "access": status.get(m.key)}
-            for m in coalition_markets()]
+            for m in coalition_markets(shared_routes())]
 
 
 def without_denied(books: Dict[int, dict], status: Dict[str, str]) -> Dict[int, dict]:

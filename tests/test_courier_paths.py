@@ -299,9 +299,10 @@ def test_once_a_plan_exists_every_page_follows_its_origin():
 
 
 # --- a home whose only courier is priced per contract (#474) ------------------------------------------------
-def flat_only_plan(price):
+def flat_only_plan(price, legs=("out_jita", "in_jita")):
     """The solve for a fictional home whose only courier is a flat-priced jump freighter (`price` a contract, both
-    ways), no pickup in reach: products valued without the courier, the contracts charged per batch."""
+    ways), no pickup in reach: products valued without the courier, the contracts charged per batch. `legs` = the
+    contract legs expected (none when a pilot's own per-m³ courier from home is cheaper)."""
     from test_courier_reach import BOOKS, HOME as AREA_HOME, METADATA, PI as P4_PI, area
     from astracore.modules.pi.planner import optimizer
     db.kv_set(carrier.BLACK_FROG.quotes_key, {"routes": {
@@ -313,7 +314,7 @@ def flat_only_plan(price):
     origin, _ = selling.courier_origin(AREA_HOME, area(), s)
     assert origin == AREA_HOME
     s.contract_legs = selling.contract_legs(s, AREA_HOME, origin)
-    assert set(s.contract_legs) == {"out_jita", "in_jita"}
+    assert set(s.contract_legs) == set(legs)
     values = selling.best_values(P4_PI, s, BOOKS, AREA_HOME, local=False, origin=origin)
     buy = selling.buy_costs(P4_PI, s, BOOKS, AREA_HOME, local=False, origin=origin)
     chars = [{"character_id": 1, "name": "Fictional pilot", "slots": 6, "ccu_level": 5, "colonies": []}]
@@ -365,3 +366,31 @@ def test_contract_legs_charge_a_full_contract_and_per_m3_routes_none():
     assert not carrier.per_contract(hump) and carrier.unit_cost(hump, 1.0, 30_000) == pytest.approx(1250 + 300)
     assert selling.contract_legs(settings(), HOME, "R-ARKN") == {}
     assert set(selling.contract_legs(settings(), HOME, HOME)) == {"out_jita", "out_amarr"}   # no way back quoted
+
+
+def test_a_dominated_per_contract_route_adds_no_integer_to_the_solve(monkeypatch):
+    """A cheaper per-m³ courier from the same home (here the pilot's own, both ways) wins the route, so the flat
+    jump freighter is no contract leg and the solve gets no contract-count integer for it."""
+    from test_courier_reach import HOME as AREA_HOME
+    from astracore.modules.pi.planner import optimizer
+    made = []
+    real = optimizer.pulp.LpVariable
+
+    def record(name, *a, **k):
+        made.append(name)
+        return real(name, *a, **k)
+
+    monkeypatch.setattr(optimizer.pulp, "LpVariable", record)
+    flat_only_plan(925 * M)
+    assert {"trips_out_jita", "trips_in_jita"} <= set(made)          # the flat legs, when they're the only courier
+    made.clear()
+    carrier.use_own([{"id": "cheap", "name": "Fictional Freight", "pickup": AREA_HOME, "dest": carrier.JITA,
+                      "region": "", "min_fee": 1 * M, "per_m3": 500.0, "collateral_pct": 0.5, "max_m3": 340_000,
+                      "both_ways": True, "per_jump": 0, "jumps": 0, "corp_name": "", "corp_id": 0}])
+    try:
+        assert not carrier.per_contract(carrier.route(AREA_HOME, carrier.JITA))
+        res = flat_only_plan(925 * M, legs=())
+    finally:
+        carrier.use_own([])
+    assert not [n for n in made if n.startswith("trips_")]           # no contract (or trip) integer at all
+    assert res["totals"]["isk_per_day"] > 0

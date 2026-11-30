@@ -634,6 +634,17 @@ def colonies_cut(colonies: List[dict], item: str, cut: float) -> None:
                 c[key] = round(c[key] - share)
 
 
+def character_values(res: dict) -> None:
+    """Each character's `value_per_day` again from its colonies (in place), as the optimiser sums it: after
+    `colonies_cut`, a character card shows what its colony rows add up to."""
+    by_char: Dict[int, float] = {}
+    for c in res.get("colonies") or []:
+        by_char[c.get("character_id")] = by_char.get(c.get("character_id"), 0) + (c.get("value_per_day") or 0)
+    for ch in res.get("characters") or []:
+        if "value_per_day" in ch:
+            ch["value_per_day"] = round(by_char.get(ch.get("character_id"), 0))
+
+
 def _honest_isk(res: dict, used: Dict[int, float]) -> float:
     """The plan's ISK/day with every product counted at no more than its batches really fetch (`_overcounted`)."""
     over = _overcounted(res, used)
@@ -700,6 +711,7 @@ def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
                 totals["isk_per_day"] = round(totals["isk_per_day"] - cut)
                 colonies_cut(kept.get("colonies") or [], x["item"], cut)
         totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
+        character_values(kept)
     kept["solve_seconds"] = round(sum(plan["solve_seconds"] for plan, _ in tried), 2)
     rows = [r for plan, _ in tried for r in plan["demand"]["rows"]]   # each product's latest reason wins
     _describe_replan(pi, {"demand": {"rows": rows}}, kept, base, shown)

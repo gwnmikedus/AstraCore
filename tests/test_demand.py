@@ -301,6 +301,22 @@ def test_colony_rows_still_add_up_to_a_headline_counted_lower(pi):  # noqa: F811
     makers = [c for c in res["colonies"] if "Biofuels" in (c.get("out_per_day") or {})]
     assert makers and all(c["net_per_day"] < c["value_per_day"] for c in makers)
     assert abs(optimizer.export_rows(res)["rest"]) <= abs(optimizer.export_rows(deep)["rest"]) + len(makers)
+    # each character card shows what its colony rows add up to, the cut included
+    for ch in res["characters"]:
+        mine = [c["value_per_day"] for c in res["colonies"] if c["character_id"] == ch["character_id"]]
+        assert ch["value_per_day"] == pytest.approx(sum(mine), abs=1)
+    cut_chars = {c["character_id"] for c in makers}
+    assert any(ch["value_per_day"] < next(d for d in deep["characters"] if d["character_id"] == ch["character_id"])
+               ["value_per_day"] for ch in res["characters"] if ch["character_id"] in cut_chars)
+
+
+def test_character_values_follow_their_colonies():
+    res = {"colonies": [{"character_id": 1, "value_per_day": 700}, {"character_id": 1, "value_per_day": 400},
+                        {"character_id": 2, "value_per_day": 300}],
+           "characters": [{"character_id": 1, "value_per_day": 1500}, {"character_id": 2, "value_per_day": 300},
+                          {"character_id": 3, "value_per_day": 0}]}
+    service.character_values(res)
+    assert [ch["value_per_day"] for ch in res["characters"]] == [1100, 300, 0]
 
 
 def test_colonies_cut_spreads_a_cut_over_the_makers_pro_rata():

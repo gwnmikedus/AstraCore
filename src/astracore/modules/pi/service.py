@@ -1435,6 +1435,8 @@ def _no_limit_ge(wide, narrow) -> bool:
 
 # Answer fields that only widen what a plan may use: a plan for the narrower value also fits the wider one.
 NESTED_FIELDS = {
+    # A goal that asks less of each trip allows every plan a stricter goal makes (Maximum ISK weighs no trip).
+    "effort": lambda w, n, wp, np: float(w) >= float(n),
     "max_tier": lambda w, n, wp, np: float(w) >= float(n),
     "max_jumps": lambda w, n, wp, np: float(w) >= float(n),
     "max_systems": lambda w, n, wp, np: _no_limit_ge(w, n),

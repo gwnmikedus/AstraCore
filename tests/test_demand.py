@@ -292,6 +292,26 @@ def test_plan_keeps_a_thin_product_that_still_pays_best(pi, monkeypatch):  # noq
                    "Details under Market demand.")
 
 
+def test_colony_rows_still_add_up_to_a_headline_counted_lower(pi):  # noqa: F811
+    """The kept plan counts Biofuels lower without solving again: the colonies that make it carry that cut, so the
+    export's colony rows add up to the headline (its "rounding and small leftovers" row stays about 0)."""
+    deep = service.run_plan(_ctx(pi, [[2000.0, 10_000_000]]))
+    res = service.run_plan(_ctx(pi, [[2000.0, 500], [1700.0, 10_000_000]]))
+    assert res["demand"]["replanned"] and res["totals"]["isk_per_day"] < deep["totals"]["isk_per_day"]
+    makers = [c for c in res["colonies"] if "Biofuels" in (c.get("out_per_day") or {})]
+    assert makers and all(c["net_per_day"] < c["value_per_day"] for c in makers)
+    assert abs(optimizer.export_rows(res)["rest"]) <= abs(optimizer.export_rows(deep)["rest"]) + len(makers)
+
+
+def test_colonies_cut_spreads_a_cut_over_the_makers_pro_rata():
+    cols = [{"out_per_day": {"Fictional Gel": 30.0}, "net_per_day": 1000, "value_per_day": 1200},
+            {"out_per_day": {"Fictional Gel": 10.0, "Fictional Water": 5.0}, "net_per_day": 500, "value_per_day": 600},
+            {"out_per_day": {"Fictional Water": 50.0}, "net_per_day": 300, "value_per_day": 300}]
+    service.colonies_cut(cols, "Fictional Gel", 400.0)
+    assert [c["net_per_day"] for c in cols] == [700, 400, 300]
+    assert [c["value_per_day"] for c in cols] == [900, 500, 300]
+
+
 class _Names:
     names = {1: "Fictional Gel", 2: "Fictional Foam", 3: "Fictional Dust", 4: "Fictional Water"}
 
@@ -375,6 +395,20 @@ def test_a_batch_no_courier_pays_for_is_left_to_its_own_step():
     assert gel["isk_per_day"] == 100_000                    # every mix sells it here: unpaid_off takes it off
 
 
+def test_the_cut_starts_from_what_a_row_counts_not_from_the_solved_value():
+    """A sold row may count less than the value it was solved with (a split between channels): the cut down to what
+    the batch fetches starts from the row's own figure, so it is never taken twice, and never raises a row."""
+    calls, quoted, solve_with = _shifting_plan([{1}])
+    plan = solve_with(dict(quoted))
+    gel = next(x for x in plan["sold"] if x["type_id"] == 1)
+    gel["isk_per_day"] = 50_000                                   # counted at 500/unit, solved at 1,000
+    plan["totals"]["isk_per_day"] = 60_000
+    assert service._honest_isk(plan, dict(quoted)) == 60_000 - 100 * (500 - 400)
+    gel["isk_per_day"] = 30_000                                   # already below what it fetches: no cut
+    plan["totals"]["isk_per_day"] = 40_000
+    assert service._honest_isk(plan, dict(quoted)) == 40_000
+
+
 def test_a_small_cut_is_counted_without_another_solve():
     """Gel fetches 1.5% less than quoted: that moves the plan's ISK/day by about 1.4%, under REPLAN_MATERIAL, so it
     is counted at what it fetches without solving again."""
@@ -385,6 +419,32 @@ def test_a_small_cut_is_counted_without_another_solve():
     assert res["totals"]["isk_per_day"] == round(100 * 985.0 + 100 * 100.0)
     assert [r["item"] for r in res["demand"]["replanned"]] == ["Fictional Gel"]
     assert next(w for w in res["warnings"] if w["code"] == "replan")["text"].startswith("We priced Fictional Gel a bit lower")
+
+
+def test_a_product_valued_down_earlier_counts_at_what_its_final_batch_fetches():
+    """Gel was valued down at 400 on the first mix's batch. The kept mix ships a batch that fetches 398: 0.5% less,
+    under REPLAN_MIN_DROP, but the plan counts what the batch it ships fetches, not an earlier batch's figure."""
+    calls = []
+
+    def solve_with(values):
+        fetch, water = ((0.4, 100.0), (0.398, 300.0))[min(len(calls), 1)]
+        calls.append(dict(values))
+        sold = [{"type_id": 1, "item": "Fictional Gel", "units_per_day": 100.0, "isk_per_day": round(100 * values[1])},
+                {"type_id": 4, "item": "Fictional Water", "units_per_day": water, "isk_per_day": round(water * 100)}]
+        row = {"type_id": 1, "item": "Fictional Gel", "status": "thin", "side": "buy", "reason": "Gel buyers are thin",
+               "value": 1000.0, "alternative": None, "book_missing": False, "volume_share": None,
+               "immediate": {"filled": 100 * fetch, "short": 100 * (1 - fetch), "avg_net": 1000.0}}
+        return {"sold": sold, "totals": {"isk_per_day": sum(x["isk_per_day"] for x in sold), "isk_per_week": 0},
+                "demand": {"rows": [row], "replanned": [], "dropped": [], "cycle_days": 7.0},
+                "selling": {"every_days": 7, "batches": []}, "channels": [], "warnings": [], "solve_seconds": 1.0,
+                "colonies": [{"out_per_day": {"Fictional Gel": 100.0}, "net_per_day": 40_000, "value_per_day": 40_000}]}
+    base = {1: 1000.0, 4: 100.0}
+    res = service.demand_replan(_Names(), solve_with, solve_with(base), base)
+    assert len(calls) == 2 and calls[1][1] == pytest.approx(400.0)
+    gel = next(x for x in res["sold"] if x["type_id"] == 1)
+    assert gel["isk_per_day"] == 39_800 and res["totals"]["isk_per_day"] == 39_800 + 30_000
+    assert res["demand"]["replanned"][0]["realistic"] == pytest.approx(398.0)
+    assert res["colonies"][0]["net_per_day"] == 39_800                       # the colony row follows
 
 
 def test_a_plan_without_flagged_products_solves_once():

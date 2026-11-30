@@ -119,7 +119,8 @@ def buy_limits(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[st
     return out
 
 
-def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, float]:
+def realistic_values(assessment: dict, values: Dict[int, float],
+                     min_drop: float = REPLAN_MIN_DROP) -> Dict[int, float]:
     """Net ISK per unit that each flagged product's batch really fetches, for re-planning.
 
     Re-valued, with the remainder at the alternative channel that can take the whole batch (0 if
@@ -131,7 +132,7 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
     Held batches are valued like any other: the plan counts them, and they ship with a later batch. A batch no
     courier pays to ship at all (`unpaid`) fetches nothing, whatever its buyers.
     `values` = what the plan was valued at; only products that would be worth noticeably less
-    than that are returned."""
+    than that (by `min_drop`) are returned."""
     out: Dict[int, float] = {}
     cycle = float(assessment.get("cycle_days") or 0)
     for r in assessment.get("rows", []):
@@ -164,7 +165,7 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
             continue
         real = max(alt, real, 0.0)
         quoted = values.get(r["type_id"], 0.0)
-        if real < quoted * (1 - REPLAN_MIN_DROP):
+        if real < quoted * (1 - min_drop):
             out[r["type_id"]] = min(out.get(r["type_id"], quoted), real)
     return out
 

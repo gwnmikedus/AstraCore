@@ -589,6 +589,9 @@ def _buy_side(ctx, res: dict) -> None:
 
 
 REPLAN_PASSES = 2   # extra solves at most around thin markets; each one checks the mix the previous one chose
+# Another solve only when counting the mix's products at what they really fetch costs at least this share of its
+# ISK/day: a smaller cut is just counted (it can't move the best mix by more than that), and saves a solve.
+REPLAN_MATERIAL = 0.02
 
 
 def _overcounted(res: dict, used: Dict[int, float]) -> Dict[int, float]:
@@ -618,15 +621,16 @@ def capped_channels(channels: Optional[Dict[int, Dict[str, float]]], values: Dic
 
 def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
     """Plan around thin markets: while the chosen mix sells a product above what the demand check says its batch
-    fetches, solve again with every product flagged so far valued at that (at most REPLAN_PASSES more solves, so a
-    product a re-plan adds is checked too). Keeps the plan that earns most counted that way, and counts it that way:
+    fetches by a material amount (REPLAN_MATERIAL), solve again with every product flagged so far valued at that (at
+    most REPLAN_PASSES more solves, so a product a re-plan adds is checked too). Keeps the plan that earns most counted that way, and counts it that way:
     its headline (`totals`, `sold`) and batches never count a product above what sells in the cycle, also when the
     passes run out. Says which products were priced lower or left out in `demand` and a "replan" note.
     `solve_with(values)` = a full solve with its sell side; `res` = the solve at `base`."""
     tried, used, marks = [(res, base)], base, {}
     for _ in range(REPLAN_PASSES):
         over = _overcounted(tried[-1][0], used)
-        if not over:
+        isk = float(tried[-1][0]["totals"]["isk_per_day"])
+        if not over or isk - _honest_isk(tried[-1][0], used) < REPLAN_MATERIAL * max(1.0, abs(isk)):
             break
         marks = {**marks, **{t: min(v, marks.get(t, v)) for t, v in over.items()}}
         used = {**base, **marks}

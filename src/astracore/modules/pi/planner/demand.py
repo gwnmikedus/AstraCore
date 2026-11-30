@@ -32,6 +32,9 @@ BUY_VOLUME_CAPTURE = 0.50
 # Inputs a plan buys: at most this share of what the pilot's markets trade per day, so a plan never counts on
 # buying up a market (the low end of SELL_CAPTURE, the same modest share a new trader can expect).
 BUY_INPUT_SHARE = 0.10
+# A buy order below this share of the best visible one is no buyer for a batch (a lowball order at a few ISK):
+# the walk stops above it, and what's left counts as unsold.
+JUNK_PRICE_SHARE = 0.5
 
 
 def market_of(channel: str) -> str:
@@ -117,7 +120,8 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
     Re-valued, with the remainder at the alternative channel that can take the whole batch (0 if
     none can), or that alternative for everything if it pays more:
       buy orders   the units the visible book takes at their walked price; output above
-                   BUY_VOLUME_CAPTURE of the region's daily trades only up to that share.
+                   BUY_VOLUME_CAPTURE of the region's daily trades only up to that share. Below that share,
+                   buyers refill within the cycle: a day's output at a time against today's book.
       sell orders  "slow" batches: only the share that sells within one shipping cycle.
     Held batches are valued like any other: the plan counts them, and they ship with a later batch. A batch no
     courier pays to ship at all (`unpaid`) fetches nothing, whatever its buyers.
@@ -136,6 +140,7 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
         alt = (r.get("alternative") or {}).get("value") or 0.0
         im = r.get("immediate")
         if r["side"] == "buy" and im:
+            im = im.get("daily") or im   # sold over the cycle as buyers refill: a day's portion at a time
             qty = im["filled"] + im["short"]
             if qty <= 0:
                 continue
@@ -218,13 +223,22 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             elif side == "buy":
                 top = b.get(f"{m}_buy", 0.0)
                 cost = max(0.0, top * (1 - tax) - value)       # per-unit hauling the planner deducted
-                f = fill(depth, qty)
+                sane = [lv for lv in depth if lv[0] >= JUNK_PRICE_SHARE * depth[0][0]]
+                f = fill(sane, qty)
                 avg_net = f["avg_price"] * (1 - tax) - cost if f["filled"] else 0.0
                 row["immediate"] = {"filled": round(f["filled"]), "short": round(f["short"]),
                                     "levels": f["levels"], "worst_price": f["worst_price"],
                                     "avg_net": round(avg_net, 2), "quoted_net": round(value, 2),
                                     "proceeds": round(f["filled"] * avg_net),
                                     "quoted": round(qty * value)}
+                daily = None
+                if vol and 0 < per_day and per_day / vol <= BUY_VOLUME_CAPTURE:
+                    # Buyers refill at the region's traded volume: a batch sold a day's output at a time over the
+                    # cycle meets a book like today's each day, so what one day's portion fetches is what it earns.
+                    d = fill(sane, per_day)
+                    daily = {"filled": round(d["filled"], 1), "short": round(d["short"], 1),
+                             "avg_net": round(d["avg_price"] * (1 - tax) - cost if d["filled"] else 0.0, 2)}
+                    row["immediate"]["daily"] = daily
                 if not depth and top > 0:
                     row["status"] = "short"
                     row["min_volume_only"] = True
@@ -246,6 +260,9 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                     row["reason"] = f"buyers in {row['market_label']} don't take that much per day"
                     row["advice"] = (f"The plan makes {per_day:,.0f}/day; {market_label(m)} traded about "
                                      f"{vol:,.0f}/day over the last {hist['window']} days, so buyers may not refill fast enough.")
+                if daily and row["status"] in ("short", "thin") and not daily["short"]:
+                    row["advice"] += (f" Buyers there trade about {vol:,.0f} a day: sold about {per_day:,.0f} a day "
+                                      f"over the cycle, it fetches ≈ {daily['avg_net']:,.2f} net per unit.")
             elif side == "sell":
                 if vol:
                     lo, hi = (qty / (SELL_CAPTURE[1] * vol), qty / (SELL_CAPTURE[0] * vol))

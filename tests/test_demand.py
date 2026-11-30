@@ -282,7 +282,7 @@ class _Names:
         return self.names[t]
 
 
-def _shifting_plan(flagged_by_pass):
+def _shifting_plan(flagged_by_pass, fetch=0.4):
     """A fake solve whose mix depends on which products are valued down: each pass sells the products in
     `flagged_by_pass[k]` (k = solves so far), all of them flagged "thin" by the demand check at 40% of the quote."""
     calls = []
@@ -296,7 +296,8 @@ def _shifting_plan(flagged_by_pass):
                 for t in sorted(sell | {4})]
         rows = [{"type_id": t, "item": names[t], "status": "thin", "side": "buy", "reason": f"{names[t]} buyers are thin",
                  "value": quoted[t], "alternative": None, "book_missing": False, "volume_share": None,
-                 "immediate": {"filled": 40.0, "short": 60.0, "avg_net": quoted[t]}} for t in sorted(sell)]
+                 "immediate": {"filled": 100 * fetch, "short": 100 * (1 - fetch), "avg_net": quoted[t]}}
+                for t in sorted(sell)]
         return {"sold": sold, "totals": {"isk_per_day": sum(x["isk_per_day"] for x in sold), "isk_per_week": 0},
                 "demand": {"rows": rows, "replanned": [], "dropped": [], "cycle_days": 7.0},
                 "selling": {"every_days": 7, "batches": [{"channel": "jita_buy", "net": 7 * x["isk_per_day"],
@@ -357,6 +358,18 @@ def test_a_batch_no_courier_pays_for_is_left_to_its_own_step():
     assert gel["isk_per_day"] == 100_000                    # every mix sells it here: unpaid_off takes it off
 
 
+def test_a_small_cut_is_counted_without_another_solve():
+    """Gel fetches 1.5% less than quoted: that moves the plan's ISK/day by about 1.4%, under REPLAN_MATERIAL, so it
+    is counted at what it fetches without solving again."""
+    calls, quoted, solve_with = _shifting_plan([{1}], fetch=0.985)
+    first = solve_with(dict(quoted))
+    res = service.demand_replan(_Names(), solve_with, first, dict(quoted))
+    assert len(calls) == 1 and res is first
+    assert res["totals"]["isk_per_day"] == round(100 * 985.0 + 100 * 100.0)
+    assert [r["item"] for r in res["demand"]["replanned"]] == ["Fictional Gel"]
+    assert next(w for w in res["warnings"] if w["code"] == "replan")["text"].startswith("We priced Fictional Gel a bit lower")
+
+
 def test_a_plan_without_flagged_products_solves_once():
     calls, quoted, solve_with = _shifting_plan([set()])
     first = solve_with(dict(quoted))
@@ -405,6 +418,29 @@ def test_slow_sell_orders_are_valued_at_what_sells_within_a_cycle(pi):  # noqa: 
     assert row["alternative"]["value"] < real[BIOCELLS] < row["value"]
     fast = assess(pi, s, bk, history(avg_volume=1e6), "Jita", {BIOCELLS: 1000}, local=False)
     assert demand.realistic_values(fast, {BIOCELLS: fast["rows"][0]["value"]}) == {}
+
+
+def test_buyers_refill_over_the_cycle_and_lowball_orders_are_no_buyers(pi):  # noqa: F811
+    """A weekly batch of 3,500 into a book of 500 sane units (and 30,000 lowball units at 11 ISK): the region trades
+    5,000 a day, so a day's 500 units meet a refilled book each day and the batch earns about the top price. The
+    lowball orders never count as buyers. Without trade history there's no basis for refills: the batch is short."""
+    s = Settings(use_buyback=False, use_local=False, use_amarr=False, ship_every_days=7)
+    tax = 1 - s.sales_tax_pct / 100
+    bk = books(jita_buy_depth=[[10000.0, 300], [9900.0, 200], [11.11, 30_000], [1.0, 100_000]])
+    sp = selling.sell_plan(pi, s, bk, "Jita", {BIOCELLS: 3500}, per_day=False, local=False)
+    rows = selling.compare_table(pi, s, bk, "Jita", [BIOCELLS], False)
+    d = demand.assess(pi, s, bk, history(avg_volume=5000), sp, rows, {BIOCELLS: 500})
+    row = d["rows"][0]
+    im = row["immediate"]
+    assert row["status"] == "short" and im["filled"] == 500 and im["short"] == 3000   # 11 ISK isn't a buyer
+    assert im["daily"]["short"] == 0
+    assert im["daily"]["avg_net"] == pytest.approx((300 * 10000 + 200 * 9900) / 500 * tax, rel=1e-4)
+    assert "trade about 5,000 a day" in row["advice"]
+    assert demand.realistic_values(d, {BIOCELLS: 10000 * tax}) == {}         # within 1% of the quote
+    blind = demand.assess(pi, s, bk, {}, sp, rows, {BIOCELLS: 500})
+    assert "daily" not in blind["rows"][0]["immediate"]
+    assert demand.realistic_values(blind, {BIOCELLS: 10000 * tax})[BIOCELLS] == pytest.approx(
+        500 * im["daily"]["avg_net"] / 3500, rel=1e-3)                       # 3,000 unsold, no alternative
 
 
 def test_output_far_above_daily_trades_is_only_partly_valued(pi):  # noqa: F811

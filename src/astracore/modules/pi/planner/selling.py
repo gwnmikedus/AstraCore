@@ -497,14 +497,16 @@ def compare_table(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
 
 
 def contract_paid_legs(sell_plan: dict, routes: Optional[List[dict]] = None) -> set:
-    """Market keys ("jita", "amarr", a coalition market) of the per-contract courier legs a sell plan ships a batch on
-    (not held): the plan pays that contract, so nothing else riding it costs a contract more (compare_table)."""
+    """Market keys ("jita", "amarr", a coalition market) of the per-contract courier legs a sell plan ships a batch on:
+    the plan pays that contract, so nothing else riding it costs a contract more (compare_table). A held batch still
+    counts: the headline charges its leg's contracts from the solve all the same (it ships with a later batch). Only a
+    batch no courier pays for (`unpaid`) is left out, because its income and contract are off the headline."""
     routes = routes if routes is not None else carrier.routes_cached()
     origin = sell_plan.get("origin") or sell_plan.get("dropoff") or ""
     out = set()
     for b in sell_plan.get("batches") or []:
         c = b.get("channel") or ""
-        if b.get("hold") or not courier_channel(c):
+        if b.get("unpaid") or not courier_channel(c):
             continue
         m = destinations.channel_market(c, routes)
         if carrier.per_contract(carrier.route(origin, m.system if m else carrier.JITA if c.startswith("jita")

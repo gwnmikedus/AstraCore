@@ -69,11 +69,12 @@ const STEPS = [
      return own && sellBuyPatch() && !st.buy_inputs ? own : k;
    }},
   {id: 'area', title: 'Travel range', extras: ['share', 'fleet', 'roam'], q: 'How far from home will you travel for colonies?', isArea: true,
-   intro: 'More systems mean more planets to choose from (better types, richer deposits), but every system is a stop on your pickup round.',
+   get intro() { return 'More systems mean more planets to choose from (better types, richer deposits), but every system is a stop on your pickup round. ' +
+          `Another distance or number of systems? Set <i>Max jumps</i> and <i>Max systems</i> on the <a href="${ADVANCED_URL}">Advanced page</a>: your setting then shows here as its own answer.`; },
    options: [
      {id: 'compact', icon: 'map-pin', label: 'One system', patch: {max_systems: 1, max_jumps: 0}, blurb: 'All colonies in your home system.'},
-     {id: 'near', icon: 'route', label: 'Within 3 jumps of home', patch: {max_systems: 3, max_jumps: 3}, blurb: 'Up to 3 systems, at most 3 jumps out.'},
-     {id: 'wide', icon: 'map', label: 'Within 6 jumps of home', patch: {max_systems: 0, max_jumps: 6}, blurb: 'No system limit, up to 6 jumps.'}],
+     {id: 'near', icon: 'route', label: 'Within 3 jumps of home', patch: {max_systems: 3, max_jumps: 3}, blurb: 'Up to 3 systems, none more than 3 jumps from home.'},
+     {id: 'wide', icon: 'map', label: 'Within 6 jumps of home', patch: {max_systems: 0, max_jumps: 6}, blurb: 'Any number of systems, all within 6 jumps of home.'}],
    match: st => (+st.max_systems === 1 && +st.max_jumps === 0) ? 'compact' : (+st.max_systems === 3 && +st.max_jumps === 3) ? 'near'
                : (+st.max_systems === 0 && +st.max_jumps === 6) ? 'wide' : 'custom',
    custom: st => ({id: 'custom', icon: 'map-pin', label: `${+st.max_systems ? `Up to ${+st.max_systems} system${+st.max_systems === 1 ? '' : 's'}` : 'Any number of systems'}, ≤ ${st.max_jumps} jumps`,

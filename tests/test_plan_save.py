@@ -19,7 +19,7 @@ def plan_client(browser, eve, monkeypatch):
     sso_login(client, eve, character_id, "Snapshot Pilot")
     result = {"totals": {"isk_per_day": 123456, "colonies": 1}, "hub": "Fake hub", "warnings": [],
               "characters": [{"character_id": character_id}], "colonies": [{"planet_id": 40000001,
-              "character_id": character_id, "kind": "miner", "action": "build", "product": "Biofuels"}]}
+              "character_id": character_id, "kind": "miner", "tier": 1, "action": "build", "product": "Biofuels"}]}
     calls = []
 
     async def solve(profile_id, settings):

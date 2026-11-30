@@ -590,8 +590,9 @@ def _buy_side(ctx, res: dict) -> None:
 
 REPLAN_PASSES = 2   # extra solves at most around thin markets; each one checks the mix the previous one chose
 # Another solve only when counting the mix's products at what they really fetch costs at least this share of its
-# ISK/day: a smaller cut is just counted (it can't move the best mix by more than that), and saves a solve.
-REPLAN_MATERIAL = 0.02
+# ISK/day. A smaller cut is just counted: no other mix can earn more than the cut over this one (each product is
+# only ever valued lower), so another 10-25 s solve could win back less than this share of the plan.
+REPLAN_MATERIAL = 0.05
 
 
 def _overcounted(res: dict, used: Dict[int, float]) -> Dict[int, float]:

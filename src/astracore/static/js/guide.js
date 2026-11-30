@@ -68,7 +68,7 @@ const STEPS = [
      const own = k === 'self' ? 'self_own' : k === 'courier' || k === 'orders' ? 'courier_own' : null;
      return own && sellBuyPatch() && !st.buy_inputs ? own : k;
    }},
-  {id: 'area', title: 'Travel range', extras: ['share', 'fleet'], q: 'How far from home will you travel for colonies?', isArea: true,
+  {id: 'area', title: 'Travel range', extras: ['share', 'fleet', 'roam'], q: 'How far from home will you travel for colonies?', isArea: true,
    intro: 'More systems mean more planets to choose from (better types, richer deposits), but every system is a stop on your pickup round.',
    options: [
      {id: 'compact', icon: 'map-pin', label: 'One system', patch: {max_systems: 1, max_jumps: 0}, blurb: 'All colonies in your home system.'},
@@ -116,6 +116,13 @@ const EXTRAS = Object.fromEntries([
      {id: false, icon: 'user', label: 'One at a time', patch: {fly_together: false}, blurb: 'Each character flies its own round: the usual setup with several characters on one account.'},
      {id: true, icon: 'users', label: 'Together (multiboxing)', patch: {fly_together: true}, blurb: 'Your characters fly as one fleet, so shared systems and gates count once in your trips.'}],
    match: st => !!st.fly_together},
+  // A pilot who rats, roams or patrols the travel range stops at a colony on the way: only its pickup is PI time.
+  {id: 'roam', title: 'On your way', q: 'Are you out in this range anyway?',
+   intro: 'If you rat, roam or patrol the systems in your travel range, stopping at a colony is a short detour, not a trip of its own: the flying needn’t count against PI. Pulling goods out of customs offices, restocking factories and hauling still count.',
+   options: [
+     {id: false, icon: 'route', label: 'No, PI rounds are trips of their own', patch: {rounds_anyway: false}, blurb: 'Every stop and gate on your rounds counts in your trips.'},
+     {id: true, icon: 'orbit', label: 'Yes, I’m out there anyway', patch: {rounds_anyway: true}, blurb: 'Stops and gates don’t count; customs-office pickups, restocks and hauling still do.'}],
+   match: st => !!st.rounds_anyway},
   {id: 'chain', title: 'Teamwork', q: 'May your characters supply each other?',
    intro: 'A factory needs inputs from several miners. Without this, each factory is fed only by miners of the same character. With it, one character’s P1 can go to another character’s factory: you move it with 0 ISK contracts between your own characters.',
    options: [
@@ -192,7 +199,7 @@ const STEP_CONTEXT = {
 // [answer key, question shown] per step; no question = the answer's own label.
 const STEP_HELP = {
   area: [['dropoff'], ['isk', 'Why doesn’t a wider area always earn more?']],
-  tier: [['tier']], buy: [['buy']], share: [['share']], fleet: [['fleet']], chain: [['transfer']],
+  tier: [['tier']], buy: [['buy']], share: [['share']], fleet: [['fleet']], roam: [['roam']], chain: [['transfer']],
   sell: [["carrier"]], batch: [['batch']],
 };
 const stepHelp = step => (STEP_HELP[step.id] || []).map(([key, label]) => {
@@ -1858,13 +1865,14 @@ function worthHTML(res) {
   const trips = f.minutes_on_trips, logins = f.minutes_in_logins;
   if (trips == null || !(week > 0)) return '';
   const perTrip = AC.hourlyIsk(week, trips), mine = +st.compare_isk_hour || 0;
-  const unpriced = res.self_haul && !res.self_haul_trip ? ' Your own trip to the hub is not in it.' : '';
+  const unpriced = (res.self_haul && !res.self_haul_trip ? ' Your own trip to the hub is not in it.' : '') +
+    (st.rounds_anyway ? ' Flying through your travel range isn’t in it: you’re out there anyway.' : '');
   let verdict = '';
   if (mine && perTrip != null) verdict = perTrip >= mine
     ? `<p><b>Worth it.</b> Its trips earn more than the ${iskRound(mine)} ISK an hour you make elsewhere, even when they take that time.</p>`
     : `<p><b>Worth it in spare time, not instead of that.</b> Its trips earn less than the ${iskRound(mine)} ISK an hour you make elsewhere: fly them when you wouldn't earn that anyway (between fleets, while docked up, before logging off). ${goalId() === 'passive' ? '' : 'Set and forget at Goal asks the fewest trips.'}</p>`;
   return `<div class="advice worth"><h6>${AC.icon('timer')} Worth your time?</h6>
-    <p>About ${isk(week)} ISK a week for ${duration(trips)} of trips (stops, customs-office pickups, hauling and restocks)${perTrip == null ? '' : `: about <b>${iskRound(perTrip)} ISK an hour of trips</b>`}.${logins ? ` Plus ${duration(logins)} of restarts and logins, from anywhere, in logins you make anyway.` : ''}${unpriced}</p>
+    <p>About ${isk(week)} ISK a week for ${duration(trips)} of trips (${st.rounds_anyway ? '' : 'stops, '}customs-office pickups, hauling and restocks)${perTrip == null ? '' : `: about <b>${iskRound(perTrip)} ISK an hour of trips</b>`}.${logins ? ` Plus ${duration(logins)} of restarts and logins, from anywhere, in logins you make anyway.` : ''}${unpriced}</p>
     ${verdict}
     <form class="worth-form" id="worth-form"><label>What you make an hour elsewhere, all your accounts together (M ISK)
       <input name="rate" inputmode="decimal" autocomplete="off" placeholder="e.g. 60" value="${mine ? esc(String(Math.round(mine / 1e6))) : ''}"></label>

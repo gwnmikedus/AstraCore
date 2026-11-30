@@ -82,6 +82,11 @@ GLOSSARY: List[Dict[str, str]] = [
              "one round together: a system they share is one stop, the gates on the way count once, and each still "
              "carries its own hauler load. A character whose colonies need a visit sooner flies those extra rounds "
              "on its own (set it under Travel range, Fine-tune)."},
+    {"id": "on-your-way", "term": "On your way",
+     "text": "If you rat, roam or patrol the systems in your travel range, a stop at a colony is a short detour, not a "
+             "trip of its own. Say so under Travel range, Fine-tune: stops and gates then don't count as PI time, so the "
+             "planner can use richer planets further out. Pulling goods out of customs offices, restocking factories "
+             "and hauling still count."},
     {"id": "transfer", "term": "Transfer",
      "text": "Moving products between your own characters, for example one character's P1 feeding another's factory. "
              "You move the items in EVE yourself, for example with an item exchange contract."},
@@ -180,6 +185,7 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
         "dropoff": _term_answer("drop-off", "What is a drop-off?"),
         "transfer": _term_answer("transfer", "What is a transfer between characters?"),
         "fleet": _term_answer("flying-together", "How do rounds count when characters fly together?"),
+        "roam": _term_answer("on-your-way", "What counts when you're out there anyway?"),
         "batch": _term_answer("batch", "What is a batch?"),
         "isk": {"label": "Why this ISK figure?", "more": "isk-vs-time",
                 "text": "The plan weighs ISK against extra trips: hauling, extra systems and factory restocks are "

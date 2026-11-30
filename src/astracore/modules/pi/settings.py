@@ -60,6 +60,7 @@ class Settings:
     cross_character: bool = False  # characters may supply each other's factories
     cross_character_set: bool = False  # the pilot chose Teamwork themselves (else it follows the tier: auto_teamwork)
     fly_together: bool = False     # the characters fly their visit rounds together (multiboxed accounts, #499)
+    rounds_anyway: bool = False    # you're out in your travel range anyway (ratting, roaming): its flying isn't a PI trip
     product_blacklist: List[str] = field(default_factory=list)
 
     # --- Turning products into ISK (live) ------------------------------------------
@@ -255,6 +256,8 @@ def time_weights(s: "Settings") -> dict:
     is that trip spread over a full load, only a marginal figure."""
     from .planner import compare, haul
     per_min = hour_value(s) / 60
+    # out in your travel range anyway (ratting, roaming): stops and gates cost no PI time, pickups and restocks still do
+    fly_min = 0.0 if compare.rounds_anyway(s) else per_min
     stage = int(getattr(s, "stage_jumps", 0) or 0)
     every = compare.visit_every_days(s)
     return {
@@ -264,9 +267,9 @@ def time_weights(s: "Settings") -> dict:
         "free_m3_per_visit": compare.HAULER_LOAD_M3 / every,
         # each system a character visits, and each gate jump of its round, once per batch (compare.visit_every_days);
         # a colony that must be collected or restocked sooner adds rounds at `isk_per_minute` (optimizer._travel)
-        "isk_per_system": per_min * compare.travel_minutes(1, 0) / every,
-        "isk_per_jump": per_min * compare.travel_minutes(0, 1) / every,
-        "isk_per_minute": per_min,
+        "isk_per_system": fly_min * compare.travel_minutes(1, 0) / every,
+        "isk_per_jump": fly_min * compare.travel_minutes(0, 1) / every,
+        "isk_per_minute": fly_min,
         # characters flying together (#499) make one stop per system and one round trip to it, whoever's colonies
         "together": compare.flies_together(s),
         # a customs-office pickup per colony and batch, and a restock per factory and visit: the solve divides

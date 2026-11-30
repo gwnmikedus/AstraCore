@@ -73,7 +73,10 @@ def setup_comparison(browser, eve, pi, monkeypatch):
 
 
 def comparison(client, settings, options=TIERS, stream=False):
-    response = client.post('/pi/api/whatif', json={'base': json.loads(settings.to_json()),
+    base = json.loads(settings.to_json())
+    if options is TIERS:
+        base['max_tier'] = 1   # the pilot is on Up to P1 and previews Up to P4: the current answer never borrows
+    response = client.post('/pi/api/whatif', json={'base': base,
                            'options': options, 'stream': stream}, headers={'X-CSRF-Token': csrf(client)})
     assert response.status_code == 200, response.text
     if stream:
@@ -324,3 +327,24 @@ def test_data_refresh_without_a_new_request_returns_visible_retry_instead_of_sil
     body['stream'] = False
     response = client.post('/pi/api/whatif', json=body, headers={'X-CSRF-Token': csrf(client)})
     assert response.status_code == 409 and response.json()['retryable']
+
+
+def test_opening_a_question_never_swaps_the_current_answers_plan(setup_comparison):
+    """The current answers' plan (the result, and the current card on every question) stays the same when a
+    question opens with no answer changed, even when a contained answer earns more. Once the pilot picks the wider
+    card that shows the contained plan, that plan is theirs and stays."""
+    client, pid, settings, gate, _, _ = setup_comparison
+    own = asyncio.run(service.solve(pid, settings))            # the result the pilot sees for Up to P4
+    current = {'base': json.loads(settings.to_json()), 'options': TIERS}
+    rows = client.post('/pi/api/whatif', json=current, headers={'X-CSRF-Token': csrf(client)}).json()
+    assert all('same_as' not in row for row in rows)
+    assert next(row for row in rows if row['id'] == 4)['totals'] == own['totals']
+    assert asyncio.run(service.solve(pid, settings))['totals'] == own['totals']
+    assert store.plan_fallback(pid, settings, service.fallback_stamp(pid)) is None
+    # previewed from Up to P1, the P4 card shows the P1 plan; picking it makes that plan the P4 result
+    p4 = next(card for card in comparison(client, settings) if card['id'] == 4)
+    assert p4['same_as'] == 1 and p4['totals'] != own['totals']
+    assert asyncio.run(service.solve(pid, settings))['totals'] == p4['totals']
+    rows = client.post('/pi/api/whatif', json=current, headers={'X-CSRF-Token': csrf(client)}).json()
+    assert next(row for row in rows if row['id'] == 4)['totals'] == p4['totals']
+    assert asyncio.run(service.solve(pid, settings))['totals'] == p4['totals']

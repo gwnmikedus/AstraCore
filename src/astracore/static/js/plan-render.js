@@ -97,10 +97,20 @@ document.addEventListener('click', e => {
 });
 // A colony's value cell: its ISK/day, and which factories it supplies. A feeder whose own market value
 // is 0 or meaningless says its value is counted at the factory, never a bare 0.
-function colonyValueHTML(c) {
+function colonyValueHTML(c, ids) {
   const feeds = (c.feeds || []).map(f =>
-    `<br><span class="muted text-xs" title="${esc(num(f.units))} ${esc(f.item)}/day">→ feeds ${esc(f.character)}’s ${esc(f.product)} factory</span>`).join('');
+    `<br><span class="muted text-xs" title="${esc(num(f.units))} ${esc(f.item)}/day">→ feeds ${pilotHTML(f.character, ids, '’s')} ${esc(f.product)} factory</span>`).join('');
   return (c.value_at_factory && feeds ? `<span class="muted">value counted at the factory</span>` : isk(c.value_per_day)) + feeds;
+}
+// A character named in a line (feeds, transfers) with the portrait their card shows, so names that differ by
+// one character (a zero for an O) are told apart at a glance. `ids`: name -> character id. The portrait, the name
+// and `after` (a possessive "’s") stay on one line (.pilot in plan.css).
+function pilotHTML(name, ids, after = '') {
+  const id = ids && ids.get(name);
+  return `<span class="pilot">${id ? `<img class="pilot-face" src="https://images.evetech.net/characters/${+id}/portrait?size=32" width="16" height="16" alt="" loading="lazy">` : ''}<span class="eve-name">${esc(name)}</span>${after}</span>`;
+}
+function pilotIds(res) {
+  return new Map((res.characters || []).map(ch => [ch.name, ch.character_id]));
 }
 function colonyNotesHTML(c) {
   const notes = [...(c.upkeep && c.upkeep.issues || []), ...(c.notes || [])];
@@ -132,16 +142,16 @@ function boughtHTML(res) {
       the plan buys at most ${Math.round((b.share || 0.1) * 100)}% of what a market trades a day. Operate lists what to buy for each restock.</p>
     <div class="scroll"><table><thead><tr><th>Input</th><th>Per day</th><th>Per restock</th><th>Where</th><th>ISK / unit</th><th>ISK / day</th></tr></thead><tbody>` +
     rows.map(r => `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td><td>${num(r.units_per_day)}</td>
-      <td>${r.per_restock != null ? num(r.per_restock) : '–'}</td><td>${esc(r.where || '–')}</td><td>${num(r.isk_per_unit, 2)}</td><td>${isk(r.isk_per_day)}</td></tr>`).join('') +
+      <td>${r.per_restock != null ? num(r.per_restock) : '–'}</td><td class="where">${esc(r.where || '–')}</td><td>${num(r.isk_per_unit, 2)}</td><td>${isk(r.isk_per_day)}</td></tr>`).join('') +
     `</tbody></table></div>`;
 }
 // Transfers between characters, one line per receiving character.
-function transfersHTML(rows) {
+function transfersHTML(rows, ids) {
   if (!rows || !rows.length) return '';
   const by = new Map();
   for (const x of rows) { if (!by.has(x.to)) by.set(x.to, []); by.get(x.to).push(x); }
-  return `<h5>Transfers between characters</h5><ul>` + [...by].map(([to, xs]) => `<li><b>${esc(to)}</b> receives ` +
-    xs.map(x => `<span>${AC.eveImg(x.item, 16)}${num(x.units_per_day)} ${esc(x.item)}/day from ${esc(x.from)}</span>`).join(', ') +
+  return `<h5>Transfers between characters</h5><ul>` + [...by].map(([to, xs]) => `<li><b>${pilotHTML(to, ids)}</b> receives ` +
+    xs.map(x => `<span>${AC.eveImg(x.item, 16)}${num(x.units_per_day)} ${esc(x.item)}/day from ${pilotHTML(x.from, ids)}</span>`).join(', ') +
     `</li>`).join('') + `</ul>`;
 }
 // Richness as scanned in game, per planet row: ESI can't show it, so it is an estimate from security (or
@@ -149,8 +159,7 @@ function transfersHTML(rows) {
 function richnessHTML(c, labels = RICHNESS) {
   if (!c.planet_id || !labels.length) return '';
   const src = c.richness_source || 'estimate', r = +c.richness;
-  const base = src === 'extractors' ? `Your extractors: ${num(r, 2)}×`
-    : src === 'scan' ? 'Not scanned (estimate)' : `Not scanned: ${num(r, 2)}×`;
+  const base = src === 'scan' ? 'Back to the estimate' : richnessLabel(c, labels);
   let found = false;
   const opts = labels.map(([label, v]) => {
     const on = src === 'scan' && Math.abs(v - r) < 1e-6;
@@ -161,22 +170,26 @@ function richnessHTML(c, labels = RICHNESS) {
   return `<select class="rich-pick" data-richness-planet="${+c.planet_id}" aria-label="Richness of ${esc(c.planet)} as scanned in game"
     title="Saved right away: it is what you saw in game, not a planner setting."><option value=""${src === 'scan' ? '' : ' selected'}>${esc(base)}</option><optgroup label="Scanned in game">${opts}${own}</optgroup></select>`;
 }
-// The same on the result as one short button ("Not scanned: 1.22×"): the picker with every scan label is built
-// only when the pilot opens it, so a long plan doesn't repeat the full list on every planet row.
+// The same on the result as one short button ("Richness 1.22× (estimate)"): the picker with every scan label is
+// built only when the pilot opens it, so a long plan doesn't repeat the full list on every planet row. What
+// richness means is said once per table, by the "?" on its Planet column (HELP.richness).
 function richnessLabel(c, labels = RICHNESS) {
   const src = c.richness_source || 'estimate', r = +c.richness;
-  if (src === 'extractors') return `Your extractors: ${num(r, 2)}×`;
+  if (src === 'extractors') return `Richness ${num(r, 2)}× (your extractors)`;
   if (src === 'scan') {
     const hit = labels.find(([, v]) => Math.abs(v - r) < 1e-6);
-    return hit ? `Scanned: ${hit[0]} (${hit[1]}×)` : `Scanned: ${num(r, 2)}×`;
+    return hit ? `Richness ${hit[0]}, ${hit[1]}× (scanned)` : `Richness ${num(r, 2)}× (scanned)`;
   }
-  return `Not scanned: ${num(r, 2)}×`;
+  return `Richness ${num(r, 2)}× (estimate)`;
 }
+// On the button the value and where it comes from are two unbreakable parts ("Richness 1.22×", "(estimate)"), so a
+// narrow Planet cell wraps the label between them instead of the button running into the next column.
 function richnessToggleHTML(c, labels = RICHNESS) {
   if (!c.planet_id || !labels.length) return '';
+  const label = richnessLabel(c, labels), cut = label.lastIndexOf(' (') + 1 || label.length;
   return `<button type="button" class="rich-toggle outline secondary" data-richness-open="${+c.planet_id}"
     data-planet="${esc(c.planet)}" data-richness="${+c.richness}" data-source="${esc(c.richness_source || 'estimate')}"
-    aria-label="Richness of ${esc(c.planet)}: ${esc(richnessLabel(c, labels))}. Set what the in-game scan showed">${esc(richnessLabel(c, labels))}</button>`;
+    aria-label="${esc(c.planet)}: ${esc(label)}. Set what the in-game scan showed"><span>${esc(label.slice(0, cut).trim())}</span> <span>${esc(label.slice(cut))}</span></button>`;
 }
 // "Never produce": a checkbox per product this plan makes, plus the ones already left out (ticked).
 function neverProduceHTML(res) {
@@ -264,11 +277,16 @@ function assumptionsHTML(res) {
   return `<section class="warnbox plan-assumptions" id="plan-assumptions" aria-labelledby="plan-assumptions-title">
     <h6 id="plan-assumptions-title">${AC.icon('info')} Assumptions behind these numbers</h6><ul>${list.join('')}</ul></section>`;
 }
-// One "visit every … · buffer" line for a character whose colonies all share it, instead of one per row.
+// One "visit every … · buffer" line in each card's header when every colony of the plan shares it, instead of one
+// per row. Decided for the whole plan, so every character card has the same layout.
 function sharedUpkeep(colonies) {
   const key = c => c.upkeep && c.upkeep.visit_every_days ? `${c.kind === 'miner' ? 'visit' : 'restock'}|${c.upkeep.visit_every_days}|${c.upkeep.capacity_m3}` : '';
   const first = colonies.length ? key(colonies[0]) : '';
   return first && colonies.every(c => key(c) === first) ? colonies[0] : null;
+}
+// Richness only changes what a planet's extractors pull: a factory row has no richness to set.
+function extracts(c) {
+  return !!(c.p0 && c.p0.length);
 }
 function upkeepLine(c) {
   return `${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(c.upkeep.visit_every_days, 1)} days · ${m3(c.upkeep.capacity_m3)} buffer`;
@@ -325,9 +343,12 @@ function planHTML(res, opts = {}) {
   const fold = !!opts.collapseCharacters;
   // A fresh plan is all new colonies: the badge only helps when new, kept and rebuilt ones mix.
   const mixed = new Set(res.colonies.map(c => c.action)).size > 1;
+  // Plan-wide, so every character card has the same columns and upkeep lines, whatever its colonies are.
+  const shared = sharedUpkeep(res.colonies);
+  const needs = res.colonies.some(c => Object.keys(c.in_per_day || {}).length);
+  const ids = pilotIds(res);
   res.characters.forEach((ch, index) => {
     const mine = res.colonies.filter(c => c.character_id === ch.character_id);
-    const shared = sharedUpkeep(mine);
     const head = `<img src="https://images.evetech.net/characters/${ch.character_id}/portrait?size=64" alt="">
       <strong>${esc(ch.name)}</strong>
       <span class="muted">${ch.used}/${ch.slots} slots · ${isk(ch.value_per_day)}/day · ${m3(ch.m3_per_week)}/wk${shared ? ' · ' + upkeepLine(shared) : ''}</span>`;
@@ -341,16 +362,16 @@ function planHTML(res, opts = {}) {
     const close = fold ? '</details>' : '</div>';
     if (!mine.length) { h += `<p class="muted">Nothing worth placing for this character with the current settings.</p>${close}`; return; }
     const upkeepHelp = AC.helpPartsFor(HELP.upkeep, {glossary: GLOSSARY});
-    const needs = mine.some(c => Object.keys(c.in_per_day || {}).length);
-    h += `${upkeepHelp.answer}<p class="muted text-xs template-credit">Templates by ${AC.externalLink(TEMPLATE_REPO, 'DalShooth')}: each name links to its template.</p>
-      <div class="scroll"><table><thead><tr><th>Planet</th><th>Template to place${upkeepHelp.button}</th><th>Makes / day</th>${needs ? '<th>Needs / day</th>' : ''}<th>Value / day</th>${mixed ? '<th></th>' : ''}</tr></thead><tbody>`;
+    const rich = mine.some(extracts) ? AC.helpPartsFor(HELP.richness, {glossary: GLOSSARY}) : {button: '', answer: ''};
+    h += `${rich.answer}${upkeepHelp.answer}<p class="muted text-xs template-credit">Templates by ${AC.externalLink(TEMPLATE_REPO, 'DalShooth')}: each name links to its template.</p>
+      <div class="scroll"><table><thead><tr><th>Planet${rich.button}</th><th>Template to place${upkeepHelp.button}</th><th>Makes / day</th>${needs ? '<th>Needs / day</th>' : ''}<th>Value / day</th>${mixed ? '<th></th>' : ''}</tr></thead><tbody>`;
     for (const c of mine) {
       const outs = Object.entries(c.out_per_day).map(([k, v]) => `<span>${AC.eveImg(k)}${num(v)} ${esc(k)}</span>`).join(', ');
       const bought = c.bought_per_day || {};
       const ins = Object.entries(c.in_per_day).map(([k, v]) => `<span>${AC.eveImg(k, 16)}${num(v)} ${esc(k)}${bought[k]
         ? ` <span class="muted">(${bought[k] >= v - 0.5 ? 'bought' : num(bought[k]) + ' bought'})</span>` : ''}</span>`).join('<br>');
       h += `<tr>
-        <td><div class="cellimg">${AC.planetImg(c.planet_type, 28)}<div>${esc(c.planet)}<br><span class="muted">${esc(c.planet_type)} · sec ${c.security}</span>${richnessToggleHTML(c)}</div></div></td>
+        <td><div class="cellimg">${AC.planetImg(c.planet_type, 28)}<div>${esc(c.planet)}<br><span class="muted">${esc(c.planet_type)} · sec ${c.security}</span>${extracts(c) ? richnessToggleHTML(c) : ''}</div></div></td>
         <td><div class="cellimg">${AC.structureImg(c.kind === 'miner' ? 'miner' : (c.tier === 4 ? 'factory_p4' : 'factory'), 24)}<div>${AC.externalLink(c.template_url, c.template, {cls: `kind-${c.kind}`})}
             ${c.p0.length ? `<br><span class="muted">extract ${c.p0.map(esc).join(', ')}</span>` : ''}
             ${paceHTML(c)}
@@ -358,14 +379,14 @@ function planHTML(res, opts = {}) {
             ${colonyNotesHTML(c)}</div></div></td>
         <td><span class="itemlist">${outs}</span> <span class="muted">P${c.tier}</span></td>
         ${needs ? `<td class="muted">${ins || '-'}</td>` : ''}
-        <td>${colonyValueHTML(c)}</td>
+        <td>${colonyValueHTML(c, ids)}</td>
         ${mixed ? `<td><span class="act ${c.action}">${c.action}</span></td>` : ''}</tr>`;
     }
     h += `</tbody></table></div>${close}`;
   });
   h += neverProduceHTML(res);
   h += boughtHTML(res);
-  h += transfersHTML(res.transfers);
+  h += transfersHTML(res.transfers, ids);
   if (res.removals.length) {
     h += `<h5>Current colonies to pick up &amp; remove</h5><ul>` + res.removals.map(x =>
       `<li>${esc(x.character)}: ${esc(x.current)} (${x.planet ? esc(x.planet) : 'planet ' + esc(x.planet_id)})</li>`).join('') + `</ul>`;

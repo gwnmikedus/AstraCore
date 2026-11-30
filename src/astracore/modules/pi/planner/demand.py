@@ -32,6 +32,9 @@ BUY_VOLUME_CAPTURE = 0.50
 # Inputs a plan buys: at most this share of what the pilot's markets trade per day, so a plan never counts on
 # buying up a market (the low end of SELL_CAPTURE, the same modest share a new trader can expect).
 BUY_INPUT_SHARE = 0.10
+# A buy order below this share of the best visible one is no buyer for a batch (a lowball order at a few ISK):
+# the walk stops above it, and what's left counts as unsold.
+JUNK_PRICE_SHARE = 0.5
 
 
 def market_of(channel: str) -> str:
@@ -74,14 +77,19 @@ def fill(levels: List[List[float]], qty: float) -> dict:
             "avg_price": gross / filled if filled else 0.0}
 
 
+def sane_depth(depth: List[List[float]]) -> List[List[float]]:
+    """The buy-order levels that are buyers for a batch: none below JUNK_PRICE_SHARE of the best visible one."""
+    return [lv for lv in depth or [] if lv[0] >= JUNK_PRICE_SHARE * depth[0][0]]
+
+
 def _alternative(row: dict, channels: Dict[str, float], books: dict, history: dict) -> Optional[dict]:
-    """Best other channel that can take the whole batch."""
+    """Best other channel that can take the whole batch (lowball buy orders are no room: `sane_depth`)."""
     for c in sorted(channels, key=channels.get, reverse=True):
         if c == row["channel"]:
             continue
         m, side = market_of(c), side_of(c)
         if side == "buy":
-            if sum(u for _, u in books.get(f"{m}_buy_depth") or []) < row["qty"]:
+            if sum(u for _, u in sane_depth(books.get(f"{m}_buy_depth"))) < row["qty"]:
                 continue
         elif side == "sell":
             vol = (history.get(m) or {}).get("avg_volume") or 0
@@ -111,25 +119,34 @@ def buy_limits(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[st
     return out
 
 
-def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, float]:
+def realistic_values(assessment: dict, values: Dict[int, float],
+                     min_drop: float = REPLAN_MIN_DROP) -> Dict[int, float]:
     """Net ISK per unit that each flagged product's batch really fetches, for re-planning.
 
     Re-valued, with the remainder at the alternative channel that can take the whole batch (0 if
     none can), or that alternative for everything if it pays more:
       buy orders   the units the visible book takes at their walked price; output above
-                   BUY_VOLUME_CAPTURE of the region's daily trades only up to that share.
+                   BUY_VOLUME_CAPTURE of the region's daily trades only up to that share. Below that share,
+                   buyers refill within the cycle: a day's output at a time against today's book.
       sell orders  "slow" batches: only the share that sells within one shipping cycle.
+    Held batches are valued like any other: the plan counts them, and they ship with a later batch. A batch no
+    courier pays to ship at all (`unpaid`) fetches nothing, whatever its buyers.
     `values` = what the plan was valued at; only products that would be worth noticeably less
-    than that are returned."""
+    than that (by `min_drop`) are returned."""
     out: Dict[int, float] = {}
     cycle = float(assessment.get("cycle_days") or 0)
     for r in assessment.get("rows", []):
+        if r.get("unpaid"):
+            if values.get(r["type_id"], 0.0) > 0:
+                out[r["type_id"]] = 0.0
+            continue
         # an order book that didn't load says nothing about buyers: never value a product down for it
-        if r["hold"] or r.get("book_missing") or r["status"] not in ("short", "thin", "slow"):
+        if r.get("book_missing") or r["status"] not in ("short", "thin", "slow"):
             continue
         alt = (r.get("alternative") or {}).get("value") or 0.0
         im = r.get("immediate")
         if r["side"] == "buy" and im:
+            im = im.get("daily") or im   # sold over the cycle as buyers refill: a day's portion at a time
             qty = im["filled"] + im["short"]
             if qty <= 0:
                 continue
@@ -148,7 +165,7 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
             continue
         real = max(alt, real, 0.0)
         quoted = values.get(r["type_id"], 0.0)
-        if real < quoted * (1 - REPLAN_MIN_DROP):
+        if real < quoted * (1 - min_drop):
             out[r["type_id"]] = min(out.get(r["type_id"], quoted), real)
     return out
 
@@ -190,6 +207,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": label or selling.label(c),
                    "side": side, "market": m, "market_label": label or market_label(m), "qty": round(qty),
                    "per_day": round(per_day, 1), "hold": bool(batch.get("hold")),
+                   "unpaid": bool(batch.get("unpaid")),
                    "visible_units": round(sum(u for _, u in depth)), "visible_levels": len(depth),
                    "history": hist, "volume_share": None, "immediate": None, "horizon_days": None,
                    "price_uncertainty_pct": None, "status": "ok", "advice": "", "alternative": None,
@@ -211,13 +229,22 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             elif side == "buy":
                 top = b.get(f"{m}_buy", 0.0)
                 cost = max(0.0, top * (1 - tax) - value)       # per-unit hauling the planner deducted
-                f = fill(depth, qty)
+                sane = sane_depth(depth)
+                f = fill(sane, qty)
                 avg_net = f["avg_price"] * (1 - tax) - cost if f["filled"] else 0.0
                 row["immediate"] = {"filled": round(f["filled"]), "short": round(f["short"]),
                                     "levels": f["levels"], "worst_price": f["worst_price"],
                                     "avg_net": round(avg_net, 2), "quoted_net": round(value, 2),
                                     "proceeds": round(f["filled"] * avg_net),
                                     "quoted": round(qty * value)}
+                daily = None
+                if vol and 0 < per_day and per_day / vol <= BUY_VOLUME_CAPTURE:
+                    # Buyers refill at the region's traded volume: a batch sold a day's output at a time over the
+                    # cycle meets a book like today's each day, so what one day's portion fetches is what it earns.
+                    d = fill(sane, per_day)
+                    daily = {"filled": round(d["filled"], 1), "short": round(d["short"], 1),
+                             "avg_net": round(d["avg_price"] * (1 - tax) - cost if d["filled"] else 0.0, 2)}
+                    row["immediate"]["daily"] = daily
                 if not depth and top > 0:
                     row["status"] = "short"
                     row["min_volume_only"] = True
@@ -239,6 +266,9 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                     row["reason"] = f"buyers in {row['market_label']} don't take that much per day"
                     row["advice"] = (f"The plan makes {per_day:,.0f}/day; {market_label(m)} traded about "
                                      f"{vol:,.0f}/day over the last {hist['window']} days, so buyers may not refill fast enough.")
+                if daily and row["status"] in ("short", "thin") and not daily["short"]:
+                    row["advice"] += (f" Buyers there trade about {vol:,.0f} a day: sold about {per_day:,.0f} a day "
+                                      f"over the cycle, it fetches ≈ {daily['avg_net']:,.2f} net per unit.")
             elif side == "sell":
                 if vol:
                     lo, hi = (qty / (SELL_CAPTURE[1] * vol), qty / (SELL_CAPTURE[0] * vol))
@@ -261,7 +291,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                     row["advice"] = (row["advice"] + " " if row["advice"] else "") + \
                         "No trade history yet: the visible orders are the only evidence of demand."
 
-            if row["status"] in ("short", "thin", "slow") and not row["hold"]:
+            if row["status"] in ("short", "thin", "slow"):   # held batches too: they still have to sell
                 alt = _alternative(row, ch, b, {mk: (h or {}).get(t) or {} for mk, h in history.items()})
                 row["alternative"] = alt
                 if alt:

@@ -829,11 +829,7 @@ async def api_alternatives(request: Request):
             body = await request.json()
             s = store.load_settings(pid)
             s.update({k: v for k, v in body.get("base", {}).items() if k in ADVANCED_FIELDS})
-            ctx = await service.comparison_context(pid, s)
-            key = cache_key(service.data_stamp(pid), ctx["solve_s"].solve_json(), "alternatives")
-            alts = await GATE.cached(key, optimizer.alternatives, ctx["pi"], ctx["solve_s"], ctx["area"],
-                                     ctx["systems"], ctx["chars"], ctx["values"], ctx["tpl"], ctx["overrides"],
-                                     ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"), ctx.get("sell_channels"))
+            alts = await service.goal_cards(pid, s)
     except service.PlanningDataChanged:
         return data_changed_response()
     except Busy:

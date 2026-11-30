@@ -1137,7 +1137,9 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             col["utilisation"], room, own_buy, saturated, budget_bound)
     free = total_slots - len(colonies)
     if free > 0:
-        warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet))
+        room = sorted((len(x["planets"]) for x in scope.values()), reverse=True)[:s.max_systems or None]
+        warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet, sum(room), len(colonies),
+                                             characters=len(eligible)))   # the solve's cap: one per character
     if not prices or not any(prices.values()):
         warnings.append(notices.note("no_prices", "No market prices loaded, so ISK values are 0. Refresh prices."))
     return {
@@ -1234,9 +1236,13 @@ def alternatives(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], 
         out.append({"code": code, "name": name, "effort": effort, "error": res.get("error"),
                     "totals": res.get("totals", {}),
                     "mix": _mix(res.get("colonies", []))})
-    # Valuing time lower must never show less ISK. Stage 2 (fitting chains onto characters) and the
-    # solver's small optimality gap can make such a plan come out a little lower; in that case show
-    # the better plan for that option and point its card at that goal.
+    return mark_dominated(out)
+
+
+def mark_dominated(out: List[dict]) -> List[dict]:
+    """Goal cards (ALTERNATIVES order, in place): valuing time lower must never show less ISK. Stage 2 (fitting
+    chains onto characters) and the solver's small optimality gap can make such a plan come out a little lower; in
+    that case show the better plan for that option and point its card at that goal."""
     best = None
     for a in out:
         isk = a["totals"].get("isk_per_day")

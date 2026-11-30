@@ -335,11 +335,12 @@ def test_a_flat_contract_a_batch_pays_for_is_charged_once_per_batch_both_ways():
     res = flat_only_plan(925 * M)                # a week of Sterile Conduits is worth billions: the contract pays
     t = res["totals"]
     assert [c for c in res["colonies"] if c["product_id"] == METADATA["target"]] and t["isk_per_day"] > 0
-    # one contract a batch on each leg, taken off the headline: products out, bought inputs back
-    assert t["contract_out_isk_per_day"] == round(925 * M / 7) == t["contract_in_isk_per_day"]
+    # one contract a batch on each leg, taken off the headline at the collateral step the batch really pays:
+    # products out (billions a week: above 925M), bought inputs back
+    assert t["contract_out_isk_per_day"] > round(925 * M / 7) and t["contract_in_isk_per_day"] >= round(925 * M / 7)
     sales = sum(x["isk_per_day"] for x in res["sold"])
-    assert abs(t["isk_per_day"] - (sales - t["buy_isk_per_day"] - 2 * round(925 * M / 7)
-                                   - sum(c["tax_per_day"] for c in res["colonies"]))) <= 2
+    assert abs(t["isk_per_day"] - (sales - t["buy_isk_per_day"] - t["contract_out_isk_per_day"]
+                                   - t["contract_in_isk_per_day"] - sum(c["tax_per_day"] for c in res["colonies"]))) <= 3
 
 
 def test_the_planner_never_presents_a_losing_plan_and_says_why():
@@ -360,7 +361,7 @@ def test_the_planner_never_presents_a_losing_plan_and_says_why():
 def test_contract_legs_charge_a_full_contract_and_per_m3_routes_none():
     flat = carrier.black_frog_route(HOME, carrier.JITA, 925 * M)
     assert carrier.per_contract(flat) and carrier.unit_cost(flat, 1.0, 30_000) == 0
-    assert carrier.contract_charge(flat) == {"isk": 925 * M, "load": 340_000.0, "max_collateral": 50 * BN}
+    assert carrier.contract_charge(flat) == {"isk": 925 * M, "load": 340_000.0, "max_collateral": 50 * BN, "route": flat}
     pickup_in_reach(8)
     hump = carrier.route("R-ARKN", carrier.JITA)
     assert not carrier.per_contract(hump) and carrier.unit_cost(hump, 1.0, 30_000) == pytest.approx(1250 + 300)

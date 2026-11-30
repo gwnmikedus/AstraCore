@@ -434,9 +434,19 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         q = sold[t].value() or 0.0
         if q > 1e-6:
             realized[t] = (sum(val * (p.value() or 0.0) for val, p in split) + rest_value * (rest.value() or 0.0)) / q
+    # The solve priced each contract at up to 1 bn collateral (carrier.contract_charge), an approximation for
+    # choosing; the headline charges what the batch it carries really pays, its collateral step included.
     contracts = {"out": 0.0, "in": 0.0}
     for k, var in contract_n.items():
-        contracts[k.split("_", 1)[0]] += round(var.value() or 0.0) * float(contract_legs[k]["isk"]) / days
+        n = round(var.value() or 0.0)
+        if n <= 0:
+            continue
+        fee = n * float(contract_legs[k]["isk"])
+        if contract_legs[k].get("route"):
+            m3 = days * (pulp.value(pulp.lpSum(hub_out[k] + hub_in[k])) or 0.0)
+            coll = days * (pulp.value(pulp.lpSum(hub_coll[k])) or 0.0)
+            fee = max(fee, carrier.shipment_fee(contract_legs[k]["route"], m3, coll))
+        contracts[k.split("_", 1)[0]] += fee / days
     rounds_bound = _rounds_cost_more(pi, s, w, cands, planets, dist, instances, prices, poco,
                                      max_slots, total_slots)
     return (instances, planets, scope, dict(sources), None, realized, contracts,
@@ -1138,6 +1148,9 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         overrides, head_yield, eligible, buy or {}, buy_cap or {}, sell_channels)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
+    # #474: a product a per-contract courier leg could carry is worth what the solve's split of it earns (the leg, or
+    # its best other way): colony values, sold rows and `counted_values` all use that one value.
+    prices = {**prices, **realized}
     pool = without_top_ups(instances, {t: sum(chs.values()) for t, chs in sources.items()})
     known = {pi.name(t).lower(): pi.name(t) for t in pi.items}
     unknown = sorted(b for b in s.product_blacklist if b.strip() and b.strip().lower() not in known)
@@ -1272,8 +1285,6 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             bought_units[t] += q
     for t, q in bought_units.items():
         produced[t] += q
-    # #474: a product a per-contract courier leg could carry counts at what the solve's split of it earns
-    prices = {**prices, **realized}
     sold = sorted(({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "units_per_day": round(produced[t] - consumed[t], 1),
                     "isk_per_day": round(prices.get(t, 0.0) * keep * (produced[t] - consumed[t])),
                     "m3_per_week": round((produced[t] - consumed[t]) * pi.volume(t) * 7, 1)}
@@ -1367,6 +1378,8 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                                              if p["system_id"] in scope and p.get("type")},
                                per_colony=(revenue - tax_day) / len(colonies) if colonies else None),
         "never_produce": never,     # "Never produce", as PI product names (the plan result's checkboxes)
+        # #474: per-unit values the sold rows count that differ from the values the plan was solved with
+        "counted_values": {t: round(v, 2) for t, v in realized.items()},
     }
 
 

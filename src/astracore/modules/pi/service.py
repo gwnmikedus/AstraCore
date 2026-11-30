@@ -553,7 +553,7 @@ def _sell_side(ctx, res: dict) -> None:
                                        origin_jumps=ctx["origin_jumps"], history=history,
                                        market_access=ctx.get("market_access"), inbound_hubs=inbound)
     res["channels"] = selling.compare_table(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"],
-                                            list(units), ctx["local"], ctx["origin"], history)
+                                            list(units), ctx["local"], ctx["origin"], history, units)
     available = {k for row in res["channels"] for k in row["channels"]}
     res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
     res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
@@ -945,7 +945,7 @@ def _never_negative(ctx, res: dict) -> dict:
     if "error" in res:
         return res
     dropoff = ctx["dropoff"]
-    origin = ctx.get("origin") or dropoff
+    origin = (res.get("selling") or {}).get("origin") or ctx.get("origin") or dropoff   # the kept plan's origin
     here = [r for r in (carrier.route(origin, hub) for hub in (carrier.JITA, carrier.AMARR)) if r]
     cheapest = min(here, key=lambda r: carrier.shipment_fee(r, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL),
                    default=None)
@@ -961,10 +961,14 @@ def _never_negative(ctx, res: dict) -> dict:
                "and no cheaper courier picks up within reach")
     else:
         why = f"no courier from {origin} pays for what this plan would ship"
-    return {"error": f"Nothing pays from {dropoff} with the couriers available: {why}. What would help: a home or "
-                     "drop-off nearer a courier pickup, your own courier rates (Couriers), or hauling it yourself "
-                     "(Selling).",
-            "error_steps": ["sell", "home", "area"], "warnings": res.get("warnings") or [],
+    lead = f"Nothing pays from {dropoff} with the couriers available: {why}."
+    help_ = [{"text": "a home or drop-off nearer a courier pickup", "step": "home"},
+             {"text": "your own courier rates", "link": "own_couriers"},
+             {"text": "hauling it yourself", "step": "sell"}]
+    # Only this message and what would help: the solve's notes (unused slots, a re-plan around thin markets) give
+    # the wrong reason here and point at sections a result without a plan doesn't show.
+    return {"error": f"{lead} What would help: {help_[0]['text']}, {help_[1]['text']}, or {help_[2]['text']}.",
+            "error_lead": lead, "error_help": help_, "error_steps": ["sell", "home", "area"], "warnings": [],
             "selling_coverage": res.get("selling_coverage")}
 
 

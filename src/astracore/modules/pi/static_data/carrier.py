@@ -691,11 +691,14 @@ def per_contract(r: Optional[dict]) -> bool:
 
 def contract_charge(r: dict) -> dict:
     """What the solve charges for one contract on a per-contract route (#474): `isk`, the price of a full load at
-    up to 1 bn collateral (above that the collateral steps add a little, which the selling step charges), and the
-    contract's limits `load` (m³) and `max_collateral` (0: none)."""
+    up to 1 bn collateral, and the contract's limits `load` (m³) and `max_collateral` (0: none); `route` for the
+    real fee. The solve's choice is approximate: a batch worth more pays a higher collateral step (an 11.5 bn
+    batch pays 1,225M on a 925M Black Frog route), which the plan's headline charges after the solve
+    (optimizer._solve) and the selling step charges per batch."""
     coll = min(REFERENCE_COLLATERAL, float(r.get("max_collateral") or REFERENCE_COLLATERAL))
     load = float(r.get("max_m3") or 0) or REFERENCE_M3
-    return {"isk": courier_fee(r, load, coll), "load": load, "max_collateral": float(r.get("max_collateral") or 0)}
+    return {"isk": courier_fee(r, load, coll), "load": load, "max_collateral": float(r.get("max_collateral") or 0),
+            "route": r}
 
 
 def courier_variable(r: dict, m3: float, collateral: float) -> float:

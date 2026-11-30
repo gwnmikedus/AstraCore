@@ -1813,7 +1813,7 @@ async function showPlan() {
   $('planres').removeAttribute('aria-busy');
   if (res.error) {
     $('question-title').textContent = res.empty_plan ? 'No colonies fit this setup yet.' : 'Your plan is unavailable.';
-    $('planres').innerHTML = `<div class="flash warn"><span>${esc(res.error)}${stepLinks(res.error_steps)}</span><button class="outline" id="retry-plan">Retry plan</button></div>`
+    $('planres').innerHTML = `<div class="flash warn"><span>${errorHTML(res)}${stepLinks(res.error_steps)}</span><button class="outline" id="retry-plan">Retry plan</button></div>`
       + AC.planWarningsHTML(res.warnings, {steps: stepNames()});
     operateHandoff(PLANS.some(p => p.active), 'Plan unavailable');
     $('retry-plan').onclick = () => showPlan();
@@ -1845,6 +1845,16 @@ function onRichnessSaved() { showPlan(); }
 // Warnings on the result link to the question that changes them ("Change Area"). A fine-tune setting keeps its own
 // name ("Change Teamwork") and opens its step with Fine-tune unfolded.
 const stepNames = () => Object.fromEntries([...STEPS.filter(s => s.options), ...Object.values(EXTRAS)].map(s => [s.id, s.title]));
+// An error that says what would help (service._never_negative, #474): each option links to its step, or to your own
+// couriers on Plan assumptions. Other errors are their text.
+function errorHTML(res) {
+  if (!res.error_help || !res.error_lead) return esc(res.error);
+  const names = stepNames();
+  const parts = res.error_help.map(h => h.step && names[h.step] ? `<a href="#" data-step="${esc(h.step)}">${esc(h.text)}</a>`
+    : h.link === 'own_couriers' ? `<a href="${esc(SETTINGS_URL)}#own-couriers">${esc(h.text)}</a>` : esc(h.text));
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')}, or ${parts[parts.length - 1]}` : parts.join('');
+  return `${esc(res.error_lead)} What would help: ${list}.`;
+}
 function stepLinks(ids) {
   const names = stepNames();
   const links = (ids || []).filter(id => names[id]).map(id => `<a href="#" data-step="${esc(id)}">Change ${esc(names[id])}</a>`);

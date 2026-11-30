@@ -474,16 +474,42 @@ def buy_costs(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
 
 def compare_table(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str, type_ids: List[int],
                   local: bool = True, origin: Optional[str] = None,
-                  history: Optional[History] = None) -> List[dict]:
+                  history: Optional[History] = None, units_per_day: Optional[Dict[int, float]] = None) -> List[dict]:
+    """Net ISK per unit of each product per channel, for the plan's comparison table and the demand check's
+    fallbacks. Unlike the solve's values, a courier channel priced per contract (#474) carries its contract here:
+    spread over one batch of the product (`units_per_day` × ship_every_days) when known, else over a full contract
+    as before; a channel the contract eats is left out."""
     routes = carrier.routes_cached()
     rows = []
     for t in type_ids:
         ch = channel_values(pi, s, books, t, dropoff, routes, local, origin, history=history)
+        ch = _with_contract_cost(pi, s, books, t, ch, origin or dropoff, routes, (units_per_day or {}).get(t))
         best = max(ch, key=ch.get) if ch else None
         rows.append({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "volume": pi.volume(t),
                      "jita_buy": books.get(t, {}).get("jita_buy", 0.0),
                      "channels": {k: round(v, 2) for k, v in ch.items()}, "best": best})
     return rows
+
+
+def _with_contract_cost(pi: PIData, s: Settings, books: Dict[int, dict], t: int, ch: Dict[str, float], origin: str,
+                        routes: List[dict], per_day: Optional[float]) -> Dict[str, float]:
+    """`ch` with each per-contract courier channel's contract taken off per unit (see compare_table)."""
+    out = {}
+    b = books.get(t, {})
+    qty = float(per_day or 0) * max(1.0, float(s.ship_every_days))
+    for c, v in ch.items():
+        r = None
+        if courier_channel(c):
+            m = destinations.channel_market(c, routes)
+            r = carrier.route(origin, m.system if m else carrier.JITA if c.startswith("jita") else carrier.AMARR, routes)
+        if carrier.per_contract(r):
+            unit = b.get("jita_buy") or b.get(f"{c.split('_', 1)[0]}_buy") or 0.0
+            v -= (carrier.shipment_fee(r, qty * pi.volume(t), qty * unit) / qty if qty > 0
+                  else carrier.courier_variable_per_unit(r, pi.volume(t), unit))
+            if v <= 0:
+                continue
+        out[c] = v
+    return out
 
 
 def buyback_batch(bb: Optional[buyback_mod.Buyback], dropoff: str, net: float) -> dict:

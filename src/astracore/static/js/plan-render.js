@@ -137,6 +137,17 @@ function inputsArrive(res) {
   if (way === 'courier') return `, priced with the courier to ${esc((res.selling && res.selling.origin) || res.hub)}`;
   return way === 'self' ? ', bought at the trade hub and hauled in yourself' : ', bought on the home market';
 }
+// Products you use yourself (#509): kept at home, counted in the plan at what buying them would cost you.
+function keptHTML(res) {
+  const rows = res.kept || [];
+  if (!rows.length) return '';
+  return `<h5>Kept for your industry <span class="muted">· ${isk(res.totals.kept_isk_per_day || 0)}/day</span></h5>
+    <p class="muted text-small">You use these yourself, so they stay at your drop-off and aren't in any selling batch. The plan counts them at what buying them and bringing them there would cost you. Anything beyond the amount you use is sold as usual.</p>
+    <div class="scroll"><table><thead><tr><th>Product</th><th>Per week</th><th>Would cost / unit</th><th>ISK / day</th></tr></thead><tbody>` +
+    rows.map(r => `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td><td>${num(r.units_per_week)}</td>
+      <td>${num(r.isk_per_unit, 2)}</td><td>${isk(r.isk_per_day)}</td></tr>`).join('') +
+    `</tbody></table></div>`;
+}
 function boughtHTML(res) {
   const rows = res.bought || [];
   if (!rows.length) return '';
@@ -238,6 +249,7 @@ function incomeCheckHTML(res) {
   const parts = [];
   if (costs.length) parts.push(`that figure is after ${costs.join(' and ')}, which you pay apart from the batches`);
   if (!small(c.held)) parts.push(`${day(c.held)} sits in held-back batches and pays out with a later one`);
+  if (c.kept && !small(c.kept)) parts.push(`${day(c.kept)} is what you use yourself, counted at what buying it would cost you, never paid out`);
   // Products no courier pays to ship (selling.sell_plan unpaid batches) are already left out of the plan figure.
   if (!small(c.unpaid || 0)) parts.push(`${day(c.unpaid)} of products no courier pays to ship isn't counted in either`);
   if (!small(c.other)) parts.push(`courier minimum fees, batch routing and rounding ${c.other > 0 ? '+' : '−'}${isk(Math.abs(c.other))}`);
@@ -397,6 +409,7 @@ function planHTML(res, opts = {}) {
     h += `</tbody></table></div>${close}`;
   });
   h += neverProduceHTML(res);
+  h += keptHTML(res);
   h += boughtHTML(res);
   h += transfersHTML(res.transfers, ids);
   if (res.removals.length) {

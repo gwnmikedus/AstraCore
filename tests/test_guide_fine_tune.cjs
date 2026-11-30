@@ -201,3 +201,16 @@ test('Travel range says what each answer limits and where to set another distanc
                             'Any number of systems, all within 6 jumps of home.']);
   assert.doesNotMatch(blurbs.join(' '), /No system limit/);
 });
+
+test('Selling\'s Fine-tune asks which products you use yourself, and names them once set (#509)', () => {
+  const {run} = fixture();
+  const sell = "STEPS.find(s => s.id === 'sell')";
+  let html = run(`fineTuneHTML(${sell})`);
+  assert.match(html, /<legend>Products you use yourself<\/legend>/);
+  assert.match(html, /placeholder="e\.g\. Coolant 3000, Mechanical Parts 1500" value=""/);
+  assert.doesNotMatch(html, /For yourself:/);              // nothing set: the summary stays as it was
+  run("st.keep_products = ['Coolant 3000', 'Robotics 200']");
+  html = run(`fineTuneHTML(${sell})`);
+  assert.match(html, /· For yourself: Coolant 3000, Robotics 200<\/span><\/summary>/);
+  assert.match(html, /value="Coolant 3000, Robotics 200"/);
+});

@@ -373,10 +373,44 @@ function wireOwnCouriers(step, box) {
   };
 }
 
+// Products you use yourself (#509): kept up to the amount, at what buying them would cost you; saved at once, then the
+// cards are planned again. "Coolant 3000, Mechanical Parts 1500", units a week.
+const keepList = () => (Array.isArray(st.keep_products) ? st.keep_products : String(st.keep_products || '').split(','))
+  .map(x => String(x).trim()).filter(Boolean);
+function keepHTML() {
+  return `<fieldset class="fine-tune-part keep-part" data-keep>
+    <legend>Products you use yourself</legend>
+    <p>For your own industry: name a product and how many you use a week. Up to that amount the planner counts it at what buying it and bringing it to your drop-off would cost you, and keeps it out of your selling batches. Anything beyond it is sold as usual.</p>
+    <form id="keep-form" class="keep-form">
+      <label>Product and units a week, separated by commas
+        <input name="keep" autocomplete="off" spellcheck="false" maxlength="600" placeholder="e.g. Coolant 3000, Mechanical Parts 1500" value="${esc(keepList().join(', '))}"></label>
+      <button type="submit" class="outline">${keepList().length ? 'Update' : 'Keep these'}</button>
+    </form>
+  </fieldset>`;
+}
+function wireKeep(step, box) {
+  const form = box.querySelector('#keep-form');
+  if (!form) return;
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (saving) return;
+    const list = String(form.keep.value || '').split(',').map(x => x.trim()).filter(Boolean);
+    const result = await AC.post(API + '/save', {keep_products: list});
+    if (!result.ok) { setHint('Not saved'); return; }
+    st.keep_products = saved.keep_products = list;
+    fineTuneOpen.add(step.id);
+    $('fine-tune').outerHTML = fineTuneHTML(step);
+    wireFineTune(step);
+    setHint(list.length ? 'Saved: the cards are planned again with what you use yourself.' : 'Saved: nothing is kept for yourself.');
+    load(step);
+  };
+}
+
 function fineTuneHTML(step) {
   const extras = extrasOf(step);
   if (!extras.length) return '';
-  const own = step.id === 'sell' ? ` · Own couriers: ${ownCouriers().length ? ownCouriers().map(c => esc(c.name)).join(', ') : 'none'}` : '';
+  const own = step.id === 'sell' ? ` · Own couriers: ${ownCouriers().length ? ownCouriers().map(c => esc(c.name)).join(', ') : 'none'}` +
+    (keepList().length ? ` · For yourself: ${esc(keepList().join(', '))}` : '') : '';
   return `<details class="question-explainer fine-tune" id="fine-tune" ${fineTuneOpen.has(step.id) ? 'open' : ''}>
     <summary>Fine-tune <span class="muted">· ${extras.map(x => `${esc(x.title)}: ${esc(labelOf(x))}`).join(' · ')}${own}</span></summary>
     ${extras.map(x => {
@@ -392,14 +426,14 @@ function fineTuneHTML(step) {
         ${stepHelp(x)}
       </fieldset>`;
     }).join('')}
-    ${step.id === 'sell' ? ownCouriersHTML() : ''}
+    ${step.id === 'sell' ? ownCouriersHTML() + keepHTML() : ''}
   </details>`;
 }
 function wireFineTune(step) {
   const box = $('fine-tune');
   if (!box || !box.addEventListener) return;
   box.addEventListener('toggle', () => { if (box.open) fineTuneOpen.add(step.id); else fineTuneOpen.delete(step.id); });
-  if (step.id === 'sell') wireOwnCouriers(step, box);
+  if (step.id === 'sell') { wireOwnCouriers(step, box); wireKeep(step, box); }
   box.querySelectorAll('[data-extra-option]').forEach(button => button.onclick = () => {
     if (saving) return;
     const x = EXTRAS[button.closest('[data-extra]').dataset.extra], id = JSON.parse(button.dataset.extraOption);

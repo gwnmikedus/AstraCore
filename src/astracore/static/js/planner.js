@@ -48,6 +48,7 @@ function init() {
   $('auto_area').checked = !!S.auto_area;
   $('hub_system').disabled = !!S.home_system || !!S.auto_area;
   setNever(S.product_blacklist || []);
+  $('keep_products').value = (Array.isArray(S.keep_products) ? S.keep_products : []).join(', ');
   setTier(S.max_tier);
   showLabels();
 }
@@ -72,6 +73,7 @@ function state() {
     hub_system: $('hub_system').value,
     buy_inputs: $('buy_inputs').checked, input_budget_isk: Math.max(0, +$('input_budget_b').value || 0) * 1e9,
     product_blacklist: neverNames(), ship_every_days: +$('ship_every_days').value,
+    keep_products: $('keep_products').value.split(',').map(x => x.trim()).filter(Boolean),
     ...Object.fromEntries(CHANNELS.map(k => [k, $(k).checked])),
   };
 }
@@ -233,6 +235,7 @@ for (const k of ['cross_character', 'fly_together', 'rounds_anyway', 'hub_system
 $('cross_character').addEventListener('change', () => { crossSet = true; });
 $('buy_inputs').addEventListener('change', () => { $('input_budget_b').disabled = !$('buy_inputs').checked; schedule(0); });
 $('input_budget_b').addEventListener('change', () => schedule(0));
+$('keep_products').addEventListener('change', () => schedule(0));
 neverBoxes().forEach(b => b.addEventListener('change', () => { showNever(); schedule(0); }));
 // The same choices from the plan result: a preview like every other control here, until Apply.
 function onNeverProduce(names) { setNever(names); schedule(0); }

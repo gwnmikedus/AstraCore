@@ -966,7 +966,22 @@ def _run_plan(ctx) -> dict:
     itself (#429), the pickup path has to pay for its round trips (#475): if this plan's own cargo would cost less
     shipped from the drop-off, the plan is solved again from there and the one that earns more after the trips' time
     is kept."""
-    return _never_negative(ctx, _plan_from_best_origin(ctx))
+    return _zero_values_cause(ctx, _never_negative(ctx, _plan_from_best_origin(ctx)))
+
+
+def _zero_values_cause(ctx, res: dict) -> dict:
+    """The solve notes "no prices" when every product is worth 0 ISK. With order books loaded that means none of
+    the pilot's ways to sell reaches a market from the drop-off (#495), so say that instead."""
+    if not ctx.get("books") or "error" in res:
+        return res
+    ws = res.get("warnings") or []
+    if not any(isinstance(w, dict) and w.get("code") == "no_prices" for w in ws):
+        return res
+    text = (f"None of your ways to sell reaches a market from {ctx['dropoff']}, so every product counts at 0 ISK. "
+            "Pick another way to sell, or a home nearer a courier pickup.")
+    res["warnings"] = [notices.note("no_channel", text, steps=["sell"]) if isinstance(w, dict)
+                       and w.get("code") == "no_prices" else w for w in ws]
+    return res
 
 
 def _plan_from_best_origin(ctx) -> dict:

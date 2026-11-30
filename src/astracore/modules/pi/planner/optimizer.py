@@ -45,6 +45,8 @@ from . import compare, dropouts, notices, operate, routing, selling, setups, ski
 
 NO_WHOLE_PLAN = ("The planner couldn't find a whole plan for these answers within its search. Try again, or make "
                  "the plan simpler: fewer products, a lower tier or a smaller area.")
+NO_CHARACTERS = ("No character is included in this plan. Include one under Characters in this plan, at the top of "
+                 "the page.")
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
 BUFFER_HEADROOM = 0.99  # factories are planned to fill at most 99% of their space in one cycle
@@ -1203,6 +1205,8 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     head_yield = head_yield or s.head_yield_per_hour
     eligible = [c for c in characters if setups.can_plan(c)]
     warnings = notices.low_ccu(characters, MINER_CCU)
+    if not characters:
+        return {"error": NO_CHARACTERS}
     if not eligible:
         return {"error": "None of your characters can place the templates yet (Command Center Upgrades too low).",
                 "warnings": warnings}

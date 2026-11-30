@@ -133,7 +133,9 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
            n_chars: int, total_slots: int, max_slots: int, slots_by_ccu: Dict[int, int],
            prices: Dict[int, float],
            templates: List[dict], overrides: dict, head_yield: float, characters: List[dict],
-           buy: BuyCosts, buy_cap: BuyCaps, sell_channels: Optional[Dict[int, Dict[str, float]]] = None):
+           buy: BuyCosts, buy_cap: BuyCaps, sell_channels: Optional[Dict[int, Dict[str, float]]] = None,
+           drop: frozenset = frozenset()):
+    """`drop`: products (lower-case names) no factory candidate may make: chains a first plan couldn't keep (`plan`)."""
     dist = area_mod.jumps_from(area, hub_id)
     scope = {sid: sys for sid, sys in systems.items() if dist.get(sid, 999) <= s.max_jumps}
     black = {b.lower() for b in s.product_blacklist}
@@ -179,7 +181,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         if fkey not in fac_cache:
             ptype = planets[ht_planets[0]]["type"] if ht_planets else planets[fac_planets[0]]["type"]
             fac_cache[fkey] = [st for st in setups.factories(pi, ptype, templates, s.max_tier)
-                               if pi.name(st.product).lower() not in black]
+                               if pi.name(st.product).lower() not in black | drop]
         for st in fac_cache[fkey]:
             j = len(cands)
             cands.append((None, st, 0))
@@ -1189,10 +1191,44 @@ def export_rows(res: dict) -> dict:
 
 
 # ----------------------------------------------------------------------------- public API
+# A factory stage 2 runs at less than this share of what stage 1 planned for it counts as a chain it couldn't keep.
+KEPT_SHARE = 0.75
+PLAN_RETRIES = 1   # plans made again without such chains, at most (each is one more solve; a second found no more)
+
+
 def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characters: List[dict],
          prices: Dict[int, float], templates: List[dict], overrides: Optional[dict] = None,
          head_yield: Optional[float] = None, buy: Optional[BuyCosts] = None,
          buy_cap: Optional[BuyCaps] = None, sell_channels: Optional[Dict[int, Dict[str, float]]] = None) -> dict:
+    """The plan for these settings (`_plan_once`). Stage 1 pools every character's slots, so a factory chain it
+    plans may not fit one character: stage 2 then drops that factory or runs it slower, and its slots can stay
+    empty (#505). Then the plan is made once more without those chains, and the one worth more at the goal's
+    ISK per hour of trips wins (as `areas.utility` weighs it), so a goal that weighs trips less never loses ISK
+    to a chain it can't keep."""
+    from .areas import utility
+    args = (pi, s, area, systems, characters, prices, templates, overrides, head_yield, buy, buy_cap, sell_channels)
+    best = _plan_once(*args)
+    cut, drop = best.pop("_cut", None), frozenset()
+    if "error" in best:
+        return best
+    for _ in range(PLAN_RETRIES):
+        if not cut:
+            break
+        drop |= {n.lower() for n in cut}
+        other = _plan_once(*args, drop=drop)
+        cut = other.pop("_cut", None)
+        if "error" in other:
+            break
+        if utility(other, s) > utility(best, s) + 1.0:
+            best = other
+    return best
+
+
+def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characters: List[dict],
+               prices: Dict[int, float], templates: List[dict], overrides: Optional[dict] = None,
+               head_yield: Optional[float] = None, buy: Optional[BuyCosts] = None,
+               buy_cap: Optional[BuyCaps] = None, sell_channels: Optional[Dict[int, Dict[str, float]]] = None,
+               drop: frozenset = frozenset()) -> dict:
     """`prices` = net ISK per unit sold at the drop-off; `buy` = ISK per unit for an input bought and
     delivered there, per channel (selling.buy_costs; empty or None = own production only); `buy_cap` =
     units/day each market can supply (demand.buy_limits; a market not listed has no limit);
@@ -1223,7 +1259,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
         slots_by_ccu[int(c["ccu_level"])] += int(c["slots"])
     instances, planets, scope, sources, err, realized, contracts, flags = _solve(
         pi, s, systems, hub["system_id"], area, len(eligible), total_slots, max_slots, slots_by_ccu, prices, templates,
-        overrides, head_yield, eligible, buy or {}, buy_cap or {}, sell_channels)
+        overrides, head_yield, eligible, buy or {}, buy_cap or {}, sell_channels, drop)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
     # #474: a product a per-contract courier leg could carry is worth what the solve's split of it earns (the leg, or
@@ -1248,6 +1284,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
 
     d = routing.distances(area)
     rounds = Rounds(d, hub["system_id"], s, lambda x: upkeep.setup_fill_days(pi, x["setup"], x["util"] or 1.0))
+    stage1_util = [x["util"] for x in instances]   # what stage 1 planned for each factory, before stage 2 fits it
     if s.cross_character:
         owner, links = _assign_teamwork(pi, instances, eligible, planets, pool, rounds)
     else:
@@ -1464,6 +1501,10 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
                                              if p["system_id"] in scope and p.get("type")},
                                per_colony=(revenue - tax_day) / len(colonies) if colonies else None),
         "never_produce": never,     # "Never produce", as PI product names (the plan result's checkboxes)
+        # factories stage 2 dropped or slowed below KEPT_SHARE of their plan (`plan` tries once without them)
+        "_cut": sorted({pi.name(x["setup"].product) for i, x in enumerate(instances)
+                                        if x["setup"].inputs and stage1_util[i]
+                                        and (i not in owner or (x["util"] or 0) < stage1_util[i] * KEPT_SHARE)}),
         # #474: per-unit values the sold rows count that differ from the values the plan was solved with
         "counted_values": {t: round(v, 2) for t, v in realized.items()},
     }

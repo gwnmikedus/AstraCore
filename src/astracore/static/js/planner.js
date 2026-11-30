@@ -34,6 +34,7 @@ function init() {
   for (const k of CHANNELS) $(k).checked = !!S[k];
   $('max_systems').value = S.max_systems === 0 ? 11 : S.max_systems;
   $('cross_character').checked = !!S.cross_character;
+  $('fly_together').checked = !!S.fly_together;
   $('buy_inputs').checked = !!S.buy_inputs;
   $('input_budget_b').value = (+S.input_budget_isk || 0) / 1e9;
   $('input_budget_b').disabled = !S.buy_inputs;
@@ -66,7 +67,8 @@ function state() {
   return {
     auto_area: $('auto_area').checked, effort: S.effort, max_tier: S.max_tier, max_systems: ms >= 11 ? 0 : ms,
     max_jumps: +$('max_jumps').value, cycle_days: +$('cycle_days').value, per_planet: +$('per_planet').value,
-    cross_character: $('cross_character').checked, cross_character_set: crossSet, hub_system: $('hub_system').value,
+    cross_character: $('cross_character').checked, cross_character_set: crossSet, fly_together: $('fly_together').checked,
+    hub_system: $('hub_system').value,
     buy_inputs: $('buy_inputs').checked, input_budget_isk: Math.max(0, +$('input_budget_b').value || 0) * 1e9,
     product_blacklist: neverNames(), ship_every_days: +$('ship_every_days').value,
     ...Object.fromEntries(CHANNELS.map(k => [k, $(k).checked])),
@@ -171,7 +173,7 @@ function render(res, st) {
   updateSellingCoverage(res.selling_coverage);
   const w = res.weights || {};
   $('h-effort').textContent = w.isk_per_m3 !== undefined
-    ? (w.isk_per_m3 > 0 ? `Extra trips have to earn ${AC.iskRound(hourValue())} ISK an hour: each system a character visits is weighed at ` +
+    ? (w.isk_per_m3 > 0 ? `Extra trips have to earn ${AC.iskRound(hourValue())} ISK an hour: ${w.together ? 'each system on your characters’ shared round' : 'each system a character visits'} is weighed at ` +
        `${isk(w.isk_per_system)}/day, each gate jump of its round ${isk(w.isk_per_jump || 0)}/day, each colony pickup ${isk(w.isk_per_colony || 0)}/day, each factory restock ${isk(w.isk_per_factory)}/day at the batch rhythm, ` +
        `and each m³ beyond a hauler load per round ${num(w.isk_per_m3)} ISK. Restarts and logins aren't weighed.` : 'Only income counts: extra trips are taken on for any extra ISK.') : '';
   EXPORT_Q = res.result_id ? '?result=' + encodeURIComponent(res.result_id) : '';
@@ -226,7 +228,7 @@ init();
 for (const k of ['max_systems', 'max_jumps', 'cycle_days', 'per_planet', 'ship_every_days']) $(k).addEventListener('input', () => schedule());
 document.querySelectorAll('#goal button').forEach(b => b.onclick = () => { setGoal(b.dataset.v); schedule(0); });
 $('auto_area').addEventListener('change', () => { $('hub_system').disabled = $('auto_area').checked; schedule(0); });
-for (const k of ['cross_character', 'hub_system', ...CHANNELS]) $(k).addEventListener('change', () => schedule(0));
+for (const k of ['cross_character', 'fly_together', 'hub_system', ...CHANNELS]) $(k).addEventListener('change', () => schedule(0));
 $('cross_character').addEventListener('change', () => { crossSet = true; });
 $('buy_inputs').addEventListener('change', () => { $('input_budget_b').disabled = !$('buy_inputs').checked; schedule(0); });
 $('input_budget_b').addEventListener('change', () => schedule(0));

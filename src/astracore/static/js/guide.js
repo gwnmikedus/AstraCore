@@ -68,7 +68,7 @@ const STEPS = [
      const own = k === 'self' ? 'self_own' : k === 'courier' || k === 'orders' ? 'courier_own' : null;
      return own && sellBuyPatch() && !st.buy_inputs ? own : k;
    }},
-  {id: 'area', title: 'Travel range', extras: ['share'], q: 'How far from home will you travel for colonies?', isArea: true,
+  {id: 'area', title: 'Travel range', extras: ['share', 'fleet'], q: 'How far from home will you travel for colonies?', isArea: true,
    intro: 'More systems mean more planets to choose from (better types, richer deposits), but every system is a stop on your pickup round.',
    options: [
      {id: 'compact', icon: 'map-pin', label: 'One system', patch: {max_systems: 1, max_jumps: 0}, blurb: 'All colonies in your home system.'},
@@ -109,6 +109,13 @@ const EXTRAS = Object.fromEntries([
      {id: 2, icon: 'users', label: 'Up to 2', patch: {per_planet: 2}, blurb: 'Good planets get used twice.'},
      {id: 3, icon: 'users', label: 'Up to 3', patch: {per_planet: 3}, blurb: 'Tightest grouping, lowest extra yield.'}],
    match: st => +st.per_planet},
+  // #499: characters on one account fly one at a time; multiboxed accounts fly one round together.
+  {id: 'fleet', title: 'Flying', q: 'Do your characters fly their PI rounds together?', when: () => PLANNABLE > 1,
+   intro: 'Characters on one account can’t be online at the same time, so each flies its own round from the drop-off. If they’re on separate accounts and you multibox them, they fly one round together: a system they share is one stop, and the gates on the way count once.',
+   options: [
+     {id: false, icon: 'user', label: 'One at a time', patch: {fly_together: false}, blurb: 'Each character flies its own round: the usual setup with several characters on one account.'},
+     {id: true, icon: 'users', label: 'Together (multiboxing)', patch: {fly_together: true}, blurb: 'Your characters fly as one fleet, so shared systems and gates count once in your trips.'}],
+   match: st => !!st.fly_together},
   {id: 'chain', title: 'Teamwork', q: 'May your characters supply each other?',
    intro: 'A factory needs inputs from several miners. Without this, each factory is fed only by miners of the same character. With it, one character’s P1 can go to another character’s factory: you move it with 0 ISK contracts between your own characters.',
    options: [
@@ -185,7 +192,7 @@ const STEP_CONTEXT = {
 // [answer key, question shown] per step; no question = the answer's own label.
 const STEP_HELP = {
   area: [['dropoff'], ['isk', 'Why doesn’t a wider area always earn more?']],
-  tier: [['tier']], buy: [['buy']], share: [['share']], chain: [['transfer']],
+  tier: [['tier']], buy: [['buy']], share: [['share']], fleet: [['fleet']], chain: [['transfer']],
   sell: [["carrier"]], batch: [['batch']],
 };
 const stepHelp = step => (STEP_HELP[step.id] || []).map(([key, label]) => {

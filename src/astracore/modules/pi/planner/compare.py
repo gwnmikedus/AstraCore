@@ -64,10 +64,42 @@ def visit_every_days(settings: Any, buffers: Iterable[Optional[float]] = ()) -> 
     return max(1.0, min([ship] + [float(b) for b in buffers if b]))
 
 
+def flies_together(settings: Any) -> bool:
+    """Whether the pilot's characters fly their visit rounds together (#499: multiboxed on separate accounts), so a
+    system they share is one stop and the gates their routes share count once. Off: each character flies its own
+    round, as characters on one account must."""
+    return bool(_get(settings, "fly_together", False))
+
+
+def fleet_order(fills: Dict[Any, Iterable[Optional[float]]]) -> List[Any]:
+    """Characters from the one whose colonies need a visit soonest (`fills`: each character's colonies' fill days,
+    upkeep.fill_days) to the most relaxed, then by id. visit_every_days never orders them differently, whatever the
+    batch rhythm, so the optimizer stores a fleet route for each leading group of this order (`fleet_routes`) and the
+    estimate finds it again under other settings."""
+    def soonest(cid: Any) -> Tuple[float, str]:
+        days = [float(f) for f in fills[cid] if f]
+        return (min(days) if days else float("inf"), str(cid))
+    return sorted(fills, key=soonest)
+
+
+def fleet_layers(fills: Dict[Any, Iterable[Optional[float]]], settings: Any) -> List[Tuple[List[Any], float]]:
+    """Characters flying together (#499): (characters on the round, rounds a week) for each leading group of
+    fleet_order. Every round brings the characters whose colonies need it: the fleet flies everyone's round at the most
+    relaxed rhythm, and the characters that need visits sooner fly the extra rounds on their own (each character
+    still flies 7 / its visit_every_days rounds a week)."""
+    order = fleet_order(fills)
+    every = [7 / visit_every_days(settings, fills[cid]) for cid in order] + [0.0]
+    return [(order[:k + 1], every[k] - every[k + 1]) for k in range(len(order)) if every[k] - every[k + 1] > 1e-9]
+
+
 def rounds_per_week(res: dict, settings: Any) -> Optional[Tuple[float, float]]:
     """(character-system stops, gate jumps) a week: each character flies its route (`characters[].route`) through
     the systems of its colonies as often as they need (`visit_every_days` of their `upkeep.fill_days`). None when
-    the colonies don't say where they are (the time estimate then counts the plan's totals once per batch)."""
+    the colonies don't say where they are (the time estimate then counts the plan's totals once per batch).
+
+    Characters that fly together (flies_together, #499) fly fleet rounds (fleet_layers): a system on the round is one
+    stop however many of them have colonies there, and the round's gate jumps are the fleet's route through all
+    their systems (`fleet_routes`, stored by the optimizer; plans saved without it count each character's route)."""
     mine: Dict[Any, Dict[str, Any]] = {}
     for c in res.get("colonies") or []:
         if c.get("system"):
@@ -79,6 +111,13 @@ def rounds_per_week(res: dict, settings: Any) -> Optional[Tuple[float, float]]:
     routes = {ch.get("character_id"): int((ch.get("route") or {}).get("round_trip_jumps") or 0)
               for ch in res.get("characters") or []}
     stops = jumps = 0.0
+    if flies_together(settings) and len(mine) > 1:
+        fleet = {frozenset(r.get("characters") or ()): int(r.get("round_trip_jumps") or 0)
+                 for r in res.get("fleet_routes") or []}
+        for group, per_week in fleet_layers({cid: m["fills"] for cid, m in mine.items()}, settings):
+            stops += per_week * len(set().union(*(mine[cid]["systems"] for cid in group)))
+            jumps += per_week * fleet.get(frozenset(group), sum(routes.get(cid, 0) for cid in group))
+        return stops, jumps
     for cid, m in mine.items():
         per_week = 7 / visit_every_days(settings, m["fills"])
         stops += per_week * len(m["systems"])
@@ -116,7 +155,8 @@ def characters_used(res: dict) -> int:
 
 def travel_minutes(system_visits: float, route_jumps: float) -> float:
     """Minutes one visit round takes: a stop in every system each character visits (`system_visits`: a system two
-    characters visit counts twice) and every gate jump of their rounds from the drop-off (`route_jumps`)."""
+    characters visit counts twice, unless they fly together: rounds_per_week) and every gate jump of their rounds from
+    the drop-off (`route_jumps`)."""
     return system_visits * MIN_PER_SYSTEM_VISIT + route_jumps * MIN_PER_JUMP
 
 

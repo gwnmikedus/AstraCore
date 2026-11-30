@@ -202,7 +202,7 @@ def test_empty_candidate_never_hides_a_productive_plan(pi, monkeypatch):
     assert service.run_plan(ctx)['hub'] == 'NEXT'
     ctx['area']['systems'].pop('2')
     result = service.run_plan(ctx)
-    assert 'error' in result and 'lower value for your time' in result['error']
+    assert 'error' in result and 'goal that takes on more work' in result['error']
 
 
 def test_comparison_errors_keep_actionable_selling_recovery_steps():

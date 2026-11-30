@@ -73,7 +73,8 @@ def test_apply_rejects_changed_baseline_before_solving(plan_client):
 
 def test_alternatives_and_sensitivity_use_unsaved_preview_base(plan_client, monkeypatch):
     from astracore.modules.pi import routes
-    client, pid, _, _, _ = plan_client
+    import json
+    client, pid, _, _, calls = plan_client
     seen = []
     async def context(pid, s, persist_default):
         seen.append((copy.deepcopy(s), persist_default))
@@ -87,6 +88,9 @@ def test_alternatives_and_sensitivity_use_unsaved_preview_base(plan_client, monk
     for mode in ['alternatives', 'sensitivity']:
         assert post(client, mode, base={'effort': 100, 'cycle_days': 7}).status_code == 200
     assert all(s.effort == 100 and s.cycle_days == 7 and not persist for s, persist in seen)
+    # the goal cards are the plans each goal loads (service.solve), on the same unsaved base
+    goals = [json.loads(c) for c in calls]
+    assert sorted(g["effort"] for g in goals) == [0, 50, 100] and all(g["cycle_days"] == 7 for g in goals)
     assert store.load_settings(pid).to_json() == original
 
 

@@ -588,34 +588,153 @@ def _buy_side(ctx, res: dict) -> None:
                      "share": demand.BUY_INPUT_SHARE}
 
 
-def realistic_isk(res: dict, used: Dict[int, float], base: Dict[int, float]) -> float:
-    """ISK/day of a solved plan once its batches are really sold: products the demand check flags
-    at what the visible buyers pay for the batch, every other product at its quoted best value.
-    `used` = the values the plan was solved with."""
-    real = demand.realistic_values(res["demand"], base)
-    isk = float(res["totals"]["isk_per_day"])
-    for x in res["sold"]:
-        t = x["type_id"]
-        isk += x["units_per_day"] * (real.get(t, base.get(t, 0.0)) - used.get(t, 0.0))
-    return isk
+REPLAN_PASSES = 2   # extra solves at most around thin markets; each one checks the mix the previous one chose
+# Another solve only when counting the mix's products at what they really fetch costs at least this share of its
+# ISK/day. A smaller cut is just counted: no other mix can earn more than the cut over this one (each product is
+# only ever valued lower), so another 10-25 s solve could win back less than this share of the plan.
+REPLAN_MATERIAL = 0.05
+
+
+def _overcounted(res: dict, used: Dict[int, float]) -> Dict[int, float]:
+    """Products this plan counts above what the demand check says its batches really fetch in the shipping cycle:
+    net ISK per unit, for those whose batch fetches noticeably less than `used` (the values it was solved with)."""
+    return demand.realistic_values(res["demand"], used)
+
+
+def _counted_cut(x: dict, real: float) -> float:
+    """ISK/day a sold row (`res["sold"]`) counts above `real` net per unit: what the row itself counts per unit,
+    not the value it was solved with, so a row counted lower than that (a split value) is never cut twice."""
+    units = float(x.get("units_per_day") or 0)
+    return max(0.0, float(x.get("isk_per_day") or 0) - units * real) if units > 0 else 0.0
+
+
+def colonies_cut(colonies: List[dict], item: str, cut: float) -> None:
+    """Take `cut` ISK/day off the colonies that make `item`, pro rata to their output (in place), so the colony rows
+    (`net_per_day`, `value_per_day`) still add up to the headline once a product counts lower (#407)."""
+    makers = [(c, float((c.get("out_per_day") or {}).get(item) or 0)) for c in colonies]
+    makers = [(c, q) for c, q in makers if q > 0]
+    total = sum(q for _, q in makers)
+    if cut <= 0 or total <= 0:
+        return
+    for c, q in makers:
+        share = cut * q / total
+        for key in ("net_per_day", "value_per_day"):
+            if key in c:
+                c[key] = round(c[key] - share)
+
+
+def character_values(res: dict) -> None:
+    """Each character's `value_per_day` again from its colonies (in place), as the optimiser sums it: after
+    `colonies_cut`, a character card shows what its colony rows add up to."""
+    by_char: Dict[int, float] = {}
+    for c in res.get("colonies") or []:
+        by_char[c.get("character_id")] = by_char.get(c.get("character_id"), 0) + (c.get("value_per_day") or 0)
+    for ch in res.get("characters") or []:
+        if "value_per_day" in ch:
+            ch["value_per_day"] = round(by_char.get(ch.get("character_id"), 0))
+
+
+def _honest_isk(res: dict, used: Dict[int, float]) -> float:
+    """The plan's ISK/day with every product counted at no more than its batches really fetch (`_overcounted`)."""
+    over = _overcounted(res, used)
+    return float(res["totals"]["isk_per_day"]) - sum(
+        _counted_cut(x, over[x["type_id"]]) for x in res["sold"] if x["type_id"] in over)
+
+
+def capped_channels(channels: Optional[Dict[int, Dict[str, float]]], values: Dict[int, float],
+                    base: Dict[int, float]) -> Optional[Dict[int, Dict[str, float]]]:
+    """selling.sell_channels for a re-plan (#485): the solve weighs a product sold on your own trip by its channel
+    values, not by `values`, so a product the demand check valued down gets no channel above that value either.
+    `base` = the quoted values (each product's best channel); unchanged when `values` is `base`."""
+    if not channels or values is base:
+        return channels
+    return {t: {c: min(v, values[t]) for c, v in ch.items()} if values.get(t, math.inf) < base.get(t, math.inf)
+            else ch for t, ch in channels.items()}
+
+
+def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
+    """Plan around thin markets: while the chosen mix sells a product above what the demand check says its batch
+    fetches by a material amount (REPLAN_MATERIAL), solve again with every product flagged so far valued at that (at
+    most REPLAN_PASSES more solves, so a product a re-plan adds is checked too). Keeps the plan that earns most counted that way, and counts it that way:
+    its headline (`totals`, `sold`) and batches never count a product above what sells in the cycle, also when the
+    passes run out. Says which products were priced lower or left out in `demand` and a "replan" note.
+    `solve_with(values)` = a full solve with its sell side; `res` = the solve at `base`."""
+    tried, used, marks = [(res, base)], base, {}
+    for _ in range(REPLAN_PASSES):
+        over = _overcounted(tried[-1][0], used)
+        isk = float(tried[-1][0]["totals"]["isk_per_day"])
+        if not over or isk - _honest_isk(tried[-1][0], used) < REPLAN_MATERIAL * max(1.0, abs(isk)):
+            break
+        marks = {**marks, **{t: min(v, marks.get(t, v)) for t, v in over.items()}}
+        used = {**base, **marks}
+        again = solve_with(used)
+        if "error" in again:
+            break
+        tried.append((again, used))
+    first = _honest_isk(res, base)
+    best = max(range(len(tried)), key=lambda i: _honest_isk(*tried[i]))
+    if _honest_isk(*tried[best]) - first <= max(1.0, REPLAN_MIN_GAIN * abs(first)):   # not just rounding
+        best = 0
+    kept, used = tried[best]
+    # a batch no courier pays for (#476) comes off the headline in its own step, with its own note
+    unpaid = {r["type_id"] for r in kept["demand"]["rows"] if r.get("unpaid")}
+    over = _overcounted(kept, used)
+    # a product valued down on an earlier, different batch counts at what this plan's own batch fetches, even
+    # a little less (under REPLAN_MIN_DROP): its value comes from the batch the pilot ships
+    over.update({t: v for t, v in demand.realistic_values(kept["demand"], used, min_drop=0.0).items() if t in marks})
+    over = {t: v for t, v in over.items() if t not in unpaid}
+    if not over and best == 0:
+        return kept
+    # what each product counts at: the values it was solved with, lowered where its batch fetches less still
+    counted = {**{t: v for t, v in used.items() if v < base.get(t, v)}, **over}
+    sold = {x["type_id"] for x in kept["sold"]}
+    earlier = {x["type_id"] for plan, _ in tried[:best] for x in plan["sold"]}
+    shown = {t: v for t, v in counted.items()
+             if t not in unpaid and (t in sold or (t in marks and t in earlier))}   # unpaid: the batch says why
+    if over:
+        totals = kept["totals"]
+        for x in kept["sold"]:
+            if x["type_id"] in over:
+                cut = _counted_cut(x, over[x["type_id"]])
+                x["isk_per_day"] = round(x["isk_per_day"] - cut)
+                totals["isk_per_day"] = round(totals["isk_per_day"] - cut)
+                colonies_cut(kept.get("colonies") or [], x["item"], cut)
+        totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
+        character_values(kept)
+    kept["solve_seconds"] = round(sum(plan["solve_seconds"] for plan, _ in tried), 2)
+    rows = [r for plan, _ in tried for r in plan["demand"]["rows"]]   # each product's latest reason wins
+    _describe_replan(pi, {"demand": {"rows": rows}}, kept, base, shown)
+    count_realistic(kept["selling"], kept["channels"], counted)
+    if kept["demand"]["replanned"] or kept["demand"]["dropped"]:
+        kept["warnings"].append(notices.note("replan", replan_summary(kept["demand"]), level="info"))
+    return kept
 
 
 def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+# A product the re-solve leaves out while buyers still pay at least this share of its quote: the plan dropped it
+# because it no longer pays at that price (mining or buying its inputs earns more), not because nobody buys it.
+REPRICED_OUT_SHARE = 0.5
+REPRICED_OUT_REASON = "no longer pays at what buyers really pay"
+
+
 def _describe_replan(pi, first: dict, again: dict, base: Dict[int, float], real: Dict[int, float]) -> None:
     """What the re-plan around thin markets changed, in `again["demand"]`: products it still sells at
     a lower value (`replanned`) and products it no longer sells (`dropped`), each with a plain reason
-    from the first plan's demand check."""
+    from the first plan's demand check. A product left out although its buyers still pay most of its quote
+    (REPRICED_OUT_SHARE) says it no longer pays at that price instead (REPRICED_OUT_REASON)."""
     kept = {x["type_id"] for x in again["sold"]}
     why = {r["type_id"]: r.get("reason") or "" for r in first["demand"]["rows"] if r.get("reason")}
     order = sorted(real, key=pi.name)
     again["demand"]["replanned"] = [
         {"type_id": t, "item": pi.name(t), "quoted": round(base.get(t, 0.0), 2), "realistic": round(real[t], 2),
          "reason": why.get(t, "")} for t in order if t in kept]
-    again["demand"]["dropped"] = [{"type_id": t, "item": pi.name(t), "reason": why.get(t, "")}
-                                  for t in order if t not in kept]
+    again["demand"]["dropped"] = [
+        {"type_id": t, "item": pi.name(t),
+         "reason": REPRICED_OUT_REASON if real[t] >= REPRICED_OUT_SHARE * base.get(t, 0.0) > 0 else why.get(t, "")}
+        for t in order if t not in kept]
 
 
 def count_realistic(sp: dict, channels: List[dict], real: Dict[int, float]) -> None:
@@ -650,6 +769,8 @@ def _replan_why(reason: str, cycle_days: float, n: int) -> str:
     if reason == SLOW_SELL_REASON:
         days = f"{cycle_days:g}-day " if cycle_days else ""
         return f"at full price {'it' if n == 1 else 'they'} wouldn't sell within your {days}shipping cycle"
+    if reason == REPRICED_OUT_REASON:
+        return f"{'it no longer pays' if n == 1 else 'they no longer pay'} at what buyers really pay"
     return reason
 
 
@@ -800,7 +921,7 @@ def run_plan(ctx, progress=None) -> dict:
             continue
         if not result["totals"].get("colonies"):
             error = {"error": "No productive PI plan fits the areas compared with these answers. Try a wider "
-                              "travel range, another selling option or a lower value for your time.",
+                              "travel range, another selling option or a goal that takes on more work.",
                      "error_steps": ["area", "sell", "goal"]}
             continue
         score = areas.utility(result, settings)
@@ -820,15 +941,15 @@ def run_plan(ctx, progress=None) -> dict:
 
 def _run_plan(ctx) -> dict:
     """The optimiser solve (blocking; call through GATE). If the market-demand check finds products
-    whose batch the visible buyers can't absorb at the quoted price, it solves once more with those
-    products valued at what the batch really fetches, and keeps whichever plan earns more that way."""
+    whose batch the visible buyers can't absorb at the quoted price, it plans around them (`demand_replan`:
+    up to REPLAN_PASSES more solves, each mix checked again) and keeps whichever plan earns more that way."""
     s = ctx["solve_s"]
     base = ctx["values"]
 
     def solve_with(values):
         r = optimizer.plan(ctx["pi"], s, ctx["area"], ctx["systems"], ctx["chars"], values,
                            ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"),
-                           ctx.get("sell_channels"))
+                           capped_channels(ctx.get("sell_channels"), values, base))
         if "error" not in r:
             _sell_side(ctx, r)
             _buy_side(ctx, r)
@@ -837,20 +958,7 @@ def _run_plan(ctx) -> dict:
     res = solve_with(base)
     if "error" in res:
         return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])}
-    real = demand.realistic_values(res["demand"], base)
-    if real:   # at most one extra solve: the GATE slot is held for both
-        values = {**base, **real}
-        again = solve_with(values)
-        if "error" not in again:
-            first, second = realistic_isk(res, base, base), realistic_isk(again, values, base)
-            if second - first > max(1.0, REPLAN_MIN_GAIN * abs(first)):   # not just rounding
-                again["solve_seconds"] = round(again["solve_seconds"] + res["solve_seconds"], 2)
-                _describe_replan(ctx["pi"], res, again, base, real)
-                count_realistic(again["selling"], again["channels"], real)
-                again["warnings"].append(notices.note(
-                    "replan", replan_summary(again["demand"]),
-                    level="info"))
-                res = again
+    res = demand_replan(ctx["pi"], solve_with, res, base)   # the GATE slot is held for every pass
     if ctx.get("teamwork_auto"):
         res["teamwork_auto"] = True
         n = len(res.get("transfers") or [])
@@ -1127,6 +1235,20 @@ async def refresh_plan(profile_id: int, s: Settings, wanted, deadline: float, ga
     return None
 
 
+async def goal_cards(profile_id: int, s: Settings) -> List[dict]:
+    """The Advanced page's "Compare the three goals": `s` planned for each goal (optimizer.ALTERNATIVES) with `solve`,
+    the plan result's own pipeline (demand re-plan, couriers, isotopes) and cache, so a card shows exactly the plan
+    that clicking it loads."""
+    out = []
+    for code, name, effort in optimizer.ALTERNATIVES:
+        ss = copy.deepcopy(s)
+        ss.effort, ss.hour_isk = effort, -1.0
+        res = await solve(profile_id, ss)
+        out.append({"code": code, "name": name, "effort": effort, "error": res.get("error"),
+                    "totals": res.get("totals", {}), "mix": optimizer._mix(res.get("colonies", []))})
+    return optimizer.mark_dominated(out)
+
+
 def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
     """One comparison row: totals plus effort (`minutes_per_week` for settings `s`) and uncertainty."""
     if "error" in res:
@@ -1143,7 +1265,8 @@ def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
             "self_haul_trip": res.get("self_haul_trip"),
             "courier_haul": res.get("courier_haul"),
             "area_choice": res.get("area_choice"),
-            "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto"))}
+            "tier_need": res.get("tier_need"), "teamwork_auto": bool(res.get("teamwork_auto")),
+            "doubts": compare.doubts(res)}
 
 
 def _no_limit_ge(wide, narrow) -> bool:
@@ -1175,7 +1298,9 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
     goals): each solve has a node limit and a small optimality gap, and it weighs ISK against effort, so
     the wider one can come out lower. Such a card shows the best contained answer's plan instead, with
     `same_as` = that answer's id. The requested answer stays unchanged; the server retains the
-    qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id."""
+    qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id.
+    A plan with `doubts` (compare.doubts: buyers flagged short, thin or slow, or mostly resale of bought inputs) is
+    never shown on another answer's card: its headline is weaker evidence than the wider answer's own plan."""
     by_id = {c.get("id"): c for c in cards if "error" not in c and (c.get("totals") or {}).get("isk_per_day") is not None}
     patches = [(o.get("id"), o.get("patch") or {}) for o in options if o.get("id") in by_id]
     out = []
@@ -1183,7 +1308,7 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
         isk = by_id[oid]["totals"]["isk_per_day"]
         best = None
         for cid, cpatch in patches:
-            if answer_contains(patch, cpatch) and \
+            if answer_contains(patch, cpatch) and not by_id[cid].get("doubts") and \
                     (best is None or by_id[cid]["totals"]["isk_per_day"] > by_id[best]["totals"]["isk_per_day"]):
                 best = cid
         if best is not None and by_id[best]["totals"]["isk_per_day"] > isk:
@@ -1392,6 +1517,7 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
     if expires <= time.time():
         return []   # no unexpired quote to retain: keep the actual wide result instead
     out = []
+    current = plan_key(profile_id, base)
     for corrected in same_plan_cards(options, cards):
         requested, source = settings[corrected["id"]], settings[corrected["same_as"]]
         source_result = cached_plan(gate, plan_key(profile_id, source))
@@ -1401,6 +1527,8 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
             continue   # a refresh/eviction means these summaries no longer prove an owned snapshot
         if source_result.get("totals") != corrected.get("totals"):
             continue
+        if plan_key(profile_id, requested) == current and target_result.get("totals") != source_result.get("totals"):
+            continue   # the pilot's current answers: opening a question never swaps the plan they already have
         result = copy.deepcopy(source_result)
         source_expiry = (result.get("comparison_fallback") or {}).get("expires", expires)
         valid_until = min(expires, source_expiry)

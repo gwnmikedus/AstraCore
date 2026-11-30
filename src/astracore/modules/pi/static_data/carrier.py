@@ -643,6 +643,19 @@ def shipment_fee(r: dict, m3: float, collateral: float) -> float:
     return n * courier_fee(r, m3 / n, collateral / n)
 
 
+def paying_m3(r: dict, value_per_m3: float, net_per_m3: float, share: float, most: float) -> Optional[float]:
+    """The smallest shipment on route `r`, up to `most` m³, whose fee is at most `share` of its value and still
+    leaves something: goods worth `value_per_m3` (the collateral) that net `net_per_m3` per m³ before the part of
+    the fee the per-unit values don't cover. Rounded up to 100 m³; None when no shipment up to `most` does."""
+    m = 100.0
+    while m <= most:
+        fee = shipment_fee(r, m, m * value_per_m3)
+        if fee <= share * m * value_per_m3 and net_per_m3 * m - (fee - courier_variable(r, m, m * value_per_m3)) > 0:
+            return math.ceil(m / 100) * 100.0
+        m = max(m + 100.0, m * 1.02)
+    return None
+
+
 def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Optional[dict]:
     """The cheapest route from `origin` to `dest` among the given (default: active providers') routes."""
     found = [r for r in (routes or routes_cached())
@@ -669,9 +682,35 @@ def assignee(r: Optional[dict]) -> str:
     return p.corp_name if p else "the courier"
 
 
+def per_contract(r: Optional[dict]) -> bool:
+    """Whether a route is priced per contract (a jump-freight or public courier's flat price, a volume and
+    collateral tier) rather than per m³. Its price is the same for a small batch as for a full contract, so the
+    solve charges it per contract (`contract_charge`, #474) instead of per unit."""
+    return bool(r) and (bool(r.get("tiers")) or (bool(r.get("max_collateral")) and not r.get("per_m3")))
+
+
+def contract_charge(r: dict) -> dict:
+    """What the solve charges for one contract on a per-contract route (#474): `isk`, the price of a full load at
+    up to 1 bn collateral, and the contract's limits `load` (m³) and `max_collateral` (0: none); `route` for the
+    real fee. The solve's choice is approximate: a batch worth more pays a higher collateral step (an 11.5 bn
+    batch pays 1,225M on a 925M Black Frog route), which the plan's headline charges after the solve
+    (optimizer._solve) and the selling step charges per batch."""
+    coll = min(REFERENCE_COLLATERAL, float(r.get("max_collateral") or REFERENCE_COLLATERAL))
+    load = float(r.get("max_m3") or 0) or REFERENCE_M3
+    return {"isk": courier_fee(r, load, coll), "load": load, "max_collateral": float(r.get("max_collateral") or 0),
+            "route": r}
+
+
 def courier_variable(r: dict, m3: float, collateral: float) -> float:
-    """The fee of a shipment without the minimum-fee top-up (per-jump charge spread as for valuing)."""
-    return courier_variable_per_unit(r, m3, collateral)
+    """The part of a shipment's fee the per-unit values carry (`unit_cost`); the rest (a minimum fee, a price per
+    contract) is the batch's top-up."""
+    return unit_cost(r, m3, collateral)
+
+
+def unit_cost(r: dict, volume: float, collateral_value: float) -> float:
+    """What the per-unit values charge for shipping on route `r`: the per-m³ part of its fee, and nothing for a
+    route priced per contract, which the solve charges per contract instead (#474)."""
+    return 0.0 if per_contract(r) else courier_variable_per_unit(r, volume, collateral_value)
 
 
 def _isk_short(v: float) -> str:

@@ -128,7 +128,7 @@ def test_each_candidate_prices_its_own_dropoff(pi, monkeypatch):
     ctx = context(pi, s)
     seen = []
     monkeypatch.setattr(selling, 'in_home', lambda name, area: name == 'NEXT')
-    monkeypatch.setattr(selling, 'courier_origin', lambda name, area: ('Fictional pickup', 2))
+    monkeypatch.setattr(selling, 'courier_origin', lambda name, area, s=None: ('Fictional pickup', 2))
     monkeypatch.setattr(selling, 'sell_channels', lambda pi, s, books, name, local, origin, hist:
                         seen.append(('sell', name, local)) or {1: {'jita_self': 2}})
     monkeypatch.setattr(selling, 'buy_costs', lambda pi, s, books, name, local, origin:

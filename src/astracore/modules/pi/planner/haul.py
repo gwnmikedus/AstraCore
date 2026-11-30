@@ -417,13 +417,78 @@ def priced_text(t: dict) -> str:
 def plan_trip_note(plan: Optional[dict]) -> Optional[str]:
     """Which own trip a saved plan (store.get_plan_run) was priced with, for Operate; None for a plan without one
     or saved before #427 (the page then says the general caveat)."""
-    priced = (((plan or {}).get("result") or {}).get("self_haul_trip") or {}).get("priced")
-    return f"Your active plan was {priced[0].lower()}{priced[1:]}" if priced else None
+    result = (plan or {}).get("result") or {}
+    priced = (result.get("self_haul_trip") or {}).get("priced")
+    if priced:
+        return f"Your active plan was {priced[0].lower()}{priced[1:]}"
+    stage = result.get("stage_trip") or {}
+    if stage.get("text"):   # #475: the trips to the courier pickup are in the plan's time estimate, not its ISK
+        return (f"Your active plan's time estimate counts its trips to the courier pickup in {stage['pickup']} "
+                f"({stage['text']}); fuel and loss risk are yours.")
+    return None
 
 
 def trip_text(t: dict) -> str:
     """How far one round trip goes and how long it takes, per hub, for notes."""
     return "; ".join(_hub_route(h) for h in t.get("hubs") or [])
+
+
+def stage_minutes(jumps: int) -> float:
+    """One round trip between the drop-off and a courier pickup `jumps` gates away (#475): there and back at
+    `compare.MIN_PER_JUMP`. The goods change hands in your own hangar or a contract, so no docking time is added."""
+    return 2 * max(0, int(jumps or 0)) * compare.MIN_PER_JUMP
+
+
+def stage_trip_isk(settings: Any, jumps: int) -> float:
+    """What one round trip to the courier pickup costs in the solve, at `charge_hour_isk` like your own trips."""
+    return charge_hour_isk(settings) / 60 * stage_minutes(jumps)
+
+
+def ship_name(settings: Any) -> str:
+    """The self-haul ship in words: "freighter" (through gates) or the jump freighter hull."""
+    hull = ship(settings)
+    return "freighter" if hull == GATE else hull
+
+
+def stage(res: dict, settings: Any) -> Optional[dict]:
+    """The trips between the drop-off and the courier pickup of a solved plan (#475), or None when couriers start
+    at the drop-off or nothing goes by courier. Per batch of `every_days`: `out_m3` products in the courier batches
+    that ship (not held), `in_m3` bought inputs a courier brings to the pickup, and `trips` round trips (the fuller
+    leg in loads of the self-haul ship, `capacity_m3`). `trips_per_week`, `minutes_per_week` (counted in the time
+    estimate) and `isk_per_day` (at your hour value) follow; `text` says it in words."""
+    sp = (res or {}).get("selling") or {}
+    origin, dropoff, jumps = sp.get("origin"), sp.get("dropoff"), int(sp.get("origin_jumps") or 0)
+    if not origin or origin == dropoff or jumps <= 0:
+        return None
+    days = _days(settings)
+    out_m3 = sum(float(b.get("m3") or 0) for b in sp.get("batches") or []
+                 if not b.get("hold") and (b.get("contract") or {}).get("from") == origin)
+    in_m3 = _bought_m3(res, days, lambda c: _hub_of(c) in ("jita", "amarr") and not _self(c))
+    if out_m3 <= 0 and in_m3 <= 0:
+        return None
+    load = capacity_m3(settings)
+    trips = max(1, math.ceil(max(out_m3, in_m3) / load))
+    per_week = trips * 7 / days
+    minutes = per_week * stage_minutes(jumps)
+    out = {"pickup": origin, "jumps": jumps, "every_days": days, "out_m3": round(out_m3), "in_m3": round(in_m3),
+           "capacity_m3": load, "ship": ship_name(settings), "trips": trips, "trips_per_week": round(per_week, 1),
+           "minutes_per_week": round(minutes, 1), "isk_per_day": round(per_week * stage_trip_isk(settings, jumps) / 7)}
+    out["text"] = stage_text(out)
+    return out
+
+
+def stage_sentence(t: dict) -> str:
+    """The trip to the courier pickup in one sentence (plan page, plan.md, Operate)."""
+    return (f"Take the goods to {t['pickup']} and collect bought inputs there: {t['text']} (about "
+            f"{fmt.m3(t['out_m3'])} out and {fmt.m3(t['in_m3'])} back every {t['every_days']:g} days), counted in your time.")
+
+
+def stage_text(t: dict) -> str:
+    """"≈ 1 trip of 8 jumps a week in a freighter" (to the courier pickup and back)."""
+    n = t["trips_per_week"]
+    count = f"{n:g} trip" + ("" if n == 1 else "s")
+    article = "an" if t["ship"][:1].lower() in "aeiou" else "a"
+    return f"≈ {count} of {notice_plural(t['jumps'], 'jump')} a week in {article} {t['ship']}"
 
 
 def _couriered(channel: str, hub: str) -> bool:

@@ -113,9 +113,10 @@ UNRESOLVED_NOTE = ("EVE didn't answer when AstraCore looked this location up, so
 
 
 def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: List[dict],
-                 area: Optional[dict] = None) -> List[dict]:
+                 area: Optional[dict] = None, active: Optional[dict] = None) -> List[dict]:
     """PI products sitting in stations/structures, grouped by character + location,
-    each with the best way to sell it from there."""
+    each with the best way to sell it from there. Couriers start where the `active` plan (a result) ships from at
+    its drop-off, elsewhere where `selling.courier_origin` puts them with the same settings `s`."""
     locs = locations()
     by_name = {ch["name"]: ch for ch in characters}
     groups: Dict[tuple, Dict[int, float]] = defaultdict(lambda: defaultdict(float))
@@ -147,7 +148,7 @@ def hangar_stock(pi: PIData, s: Settings, books: Dict[int, dict], characters: Li
             plan = {"batches": [], "net_per_cycle": 0, "unsellable": [], "unresolved": True,
                     "note": UNRESOLVED_NOTE}
         else:
-            origin, jumps = selling.courier_origin(here, area)
+            origin, jumps = selling.courier_origin(here, area, s, active)
             plan = selling.sell_plan(pi, skills.for_character(s, by_name[who]), books, here,
                                      {t: q for t, q in stock.items()}, per_day=False,
                                      local=selling.in_home(here, area), origin=origin or here,
@@ -177,7 +178,7 @@ HAUL_SHIPS = (("Deep Space Transport", 60_000), ("Freighter (high-sec only)", 90
 BIG_STACK_M3 = 30_000
 
 
-def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict]:
+def consolidate(stock: List[dict], area: Optional[dict] = None, s=None, active: Optional[dict] = None) -> Optional[dict]:
     """One "Consolidate & sell" summary for everything in hangars: totals, the best seller once,
     each kind of advice once (with where it applies), and a size reality check for stacks you'd
     have to haul yourself."""
@@ -205,9 +206,10 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
                 a["where"].append(where)
             continue
         for b in g["plan"]["batches"]:
-            key = b["channel"]
-            a = advice.setdefault(key, {"label": b["label"], "channel": key, "m3": 0.0, "net": 0.0, "where": [],
-                                        "hold": False, "note": None})
+            key = b["channel"] + (":unpaid" if b.get("unpaid") else "")   # no courier pays: its own line (#473)
+            a = advice.setdefault(key, {"label": b["label"], "channel": b["channel"], "m3": 0.0, "net": 0.0,
+                                        "where": [], "hold": False, "unpaid": bool(b.get("unpaid")),
+                                        "note": b.get("note") if b.get("unpaid") else None})
             a["m3"] += b["m3"]
             a["net"] += 0 if b.get("hold") else b["net"]
             a["hold"] = a["hold"] or bool(b.get("hold"))
@@ -220,7 +222,7 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
     for g in stock:   # one size check per hangar, however many hubs its stock goes to
         hauled = [b for b in g["plan"]["batches"] if b["channel"].endswith("_self")]
         if sum(b["m3"] for b in hauled) >= BIG_STACK_M3:
-            reality.append(_reality(g, hauled, area))
+            reality.append(_reality(g, hauled, area, s, active))
     self_haul = any(b["channel"].endswith("_self") and not b.get("hold") for g in stock for b in g["plan"]["batches"])
     fuel = sum(b.get("fuel_isk") or 0 for g in stock for b in g["plan"]["batches"] if not b.get("hold"))   # #448
     return {"total_m3": round(total_m3, 1), "total_value": round(total_value),
@@ -232,7 +234,7 @@ def consolidate(stock: List[dict], area: Optional[dict] = None) -> Optional[dict
             "reality": reality, "locations": len(stock)}
 
 
-def _reality(g: dict, batches: List[dict], area: Optional[dict]) -> dict:
+def _reality(g: dict, batches: List[dict], area: Optional[dict], s=None, active: Optional[dict] = None) -> dict:
     """What hauling a hangar's stack yourself really means, next to letting a courier take it from its nearest
     pickup. `batches` are that hangar's self-haul batches (normally one hub, see selling._one_hub)."""
     import math
@@ -250,7 +252,7 @@ def _reality(g: dict, batches: List[dict], area: Optional[dict]) -> dict:
         trips.append({"ship": name, "trips": n, "capacity": cap})
     out = {"where": g["location"], "system": g["system"], "m3": m3, "value": value, "dest": " and ".join(dests),
            "trips": trips, "carrier": None}
-    origin, jumps = selling.courier_origin(g["system"], area)
+    origin, jumps = selling.courier_origin(g["system"], area, s, active)
     if origin:
         fee, contracts = 0.0, 0
         for b in batches:

@@ -23,6 +23,7 @@ from ..static_data import carrier
 
 MAX_STAGE_JUMPS = 15
 KEY = "pi_courier_reach_v1:"
+RETRY_AFTER = 15 * 60   # after ESI failed, plans don't ask again for this long (each try can take ~16 s offline)
 log = logging.getLogger("astracore")
 
 
@@ -54,7 +55,7 @@ async def _system_ids(esi: ESIClient, names: List[str]) -> dict:
 
 async def ensure(esi: ESIClient, dropoff: str, area: Optional[dict] = None) -> Tuple[Optional[str], int]:
     """Look up the gate distance from `dropoff` to every active courier pickup not checked yet (once per
-    pickup; kept). ESI failures store nothing new, so the next plan tries again."""
+    pickup; kept). An ESI failure is noted (`failed_at`): plans ask again after RETRY_AFTER, not every time."""
     dropoff = (dropoff or "").strip()
     pickups = carrier.courier_origins()
     if not dropoff or not pickups or dropoff in pickups:
@@ -62,7 +63,7 @@ async def ensure(esi: ESIClient, dropoff: str, area: Optional[dict] = None) -> T
     row = db.kv_get(_key(dropoff)) or {}
     checked = _checked(row)
     pickups = [p for p in pickups if p not in checked]
-    if not pickups:
+    if not pickups or time.time() - float(row.get("failed_at") or 0) < RETRY_AFTER:
         return cached(dropoff)
     try:
         ids = {}
@@ -84,6 +85,7 @@ async def ensure(esi: ESIClient, dropoff: str, area: Optional[dict] = None) -> T
                 jumps[name] = len(path) - 1
     except ESIError as error:
         log.info("courier reach for %s not checked: %s", dropoff, error)
+        db.kv_set(_key(dropoff), {**row, "failed_at": time.time()})   # asked again after RETRY_AFTER
         return cached(dropoff)
-    db.kv_set(_key(dropoff), {"checked": checked + pickups, "jumps": jumps, "at": time.time()})
+    db.kv_set(_key(dropoff), {"checked": checked + pickups, "jumps": jumps, "at": time.time()})   # no failed_at
     return cached(dropoff)

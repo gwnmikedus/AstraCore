@@ -202,6 +202,28 @@ test('isotopes for a trip that only brings inputs are paid apart from the batche
   assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /isotopes/);
 });
 
+test('the inputs intro says how the inputs really arrive: courier, your own trip, home, or nothing for a mix', () => {
+  const context = load();
+  Object.assign(context, {HELP: {}, GLOSSARY: ''});
+  context.AC.helpFor = () => '';
+  const plan = channels => ({hub: 'Fictional home', selling: {origin: 'Fictional pickup'}, totals: {buy_isk_per_day: 1, capital_isk: 1},
+    bought: channels.map((ch, i) => ({item: `Fictional P${i}`, tier: 1, units_per_day: 1, sources: [{channel: ch, units_per_day: 1}]}))});
+  const intro = channels => context.boughtHTML(plan(channels)).match(/inputs from the market([^.]*)\./)[1];
+  assert.equal(intro(['amarr_order', 'jita']), ', priced with the courier to Fictional pickup');
+  assert.equal(intro(['jita_self', 'amarr_order_self']), ', bought at the trade hub and hauled in yourself');
+  assert.equal(intro(['local']), ', bought on the home market');
+  assert.equal(intro(['jita_self', 'amarr']), '');            // a mix: each row's Where says how it arrives
+  assert.doesNotMatch(context.boughtHTML(plan(['jita_self'])), /courier/);
+});
+
+test('products no courier pays to ship are named apart from held-back batches, not as paying out later', () => {
+  const {incomeCheckHTML} = load();
+  const html = incomeCheckHTML({income_check: {paid: 0, plan: -33e6, customs: 9e6, inputs: 24e6, held: 0, fuel: 0, unpaid: 74e6, other: 0}});
+  assert.match(html, /74000000 ISK ISK\/day of products no courier pays to ship isn't counted in either/);
+  assert.doesNotMatch(html, /held-back/);
+  assert.doesNotMatch(incomeCheckHTML({income_check: {paid: 80e6, plan: 80e6, customs: 0, inputs: 0, held: 0, other: 0}}), /no courier/);
+});
+
 test('richness on the result is one short button until opened, labelled like the picker', () => {
   const {richnessToggleHTML, richnessLabel} = load();
   const LABELS = [['poor', 0.6], ['average', 1], ['good', 1.25], ['rich', 1.5]];
@@ -276,6 +298,23 @@ test('the home-sale caveat appears once: in Assumptions, with short tags elsewhe
   assert.match(html, /Yield is an estimate/);
   assert.match(html, /Buyers may not refill fast enough\./);   // legacy advice keeps its own words
   assert.ok((html.match(/class="est-tag"/g) || []).length >= 3);
+  // #475: the round trips to a courier pickup are said once, under How you get paid
+  assert.doesNotMatch(html, /stage-trip/);
+  const staged = context.renderSelling({...res, stage_trip: {pickup: 'Fictional pickup', every_days: 7, out_m3: 100, in_m3: 50,
+    text: '≈ 2 trips of 8 jumps a week in a freighter'}});
+  assert.equal(staged.split('≈ 2 trips of 8 jumps a week in a freighter').length - 1, 1);
+  assert.match(staged, /Take the goods to Fictional pickup and collect bought inputs there: .* \(about 100 out and 50 back every 7 days\), counted in your time\./);
+  // #473: a batch no courier pays for shows why, and no contract to make or pickup to move it to
+  const contract = {type: 'Courier', assign_to: 'Fictional Freight', from: 'Fictional pickup', to: 'Jita', reward: 5000000,
+    collateral: 1125408, expiration: '7 days', completion: '3 days', move_first: 'Move it to Fictional pickup first.'};
+  const unpaid = {channel: 'jita_buy', label: 'Courier → Jita', speed: '~3 days', items: {}, m3: 112, net: -4e6, hold: true,
+    unpaid: true, note: 'No courier pays for this batch.', contract};
+  const shown = context.renderSelling({...res, selling: {...res.selling, batches: [unpaid]}});
+  assert.match(shown, /no courier pays/);
+  assert.match(shown, /No courier pays for this batch\./);
+  assert.doesNotMatch(shown, /Contract: Courier|5000000|Move it to Fictional pickup/);
+  const held = context.renderSelling({...res, selling: {...res.selling, batches: [{...unpaid, unpaid: false}]}});
+  assert.match(held, /Contract: Courier/);
 });
 
 // #432: a saved trip to Jita and Amarr names both hubs and counts two trips, not two freighter loads.

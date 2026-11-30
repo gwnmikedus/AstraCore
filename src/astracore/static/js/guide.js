@@ -911,7 +911,8 @@ function basesTableHTML(data, cards, done) {
     else if (card.error) figures = `<p class="muted where-wait">${esc(card.error)}</p>`;
     else {
       const f = card.facts || {}, mins = f.minutes_per_week;
-      const stage = f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
+      const stage = f.stage_text ? ` <small>incl. the trips to the courier pickup (${esc(f.stage_text)})</small>`
+        : f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
       figures = `<dl class="where-figures">
         <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day * 7)} a week${card.stale ? ' <small>older prices, updating</small>' : ''}${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
         <div><dt>Your time</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_per_week || 0), minutesDiff)}</dd></div>
@@ -1352,13 +1353,15 @@ function cardFigures(step, o, r, res, rec) {
   else primary.push(rows.shift());
   if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
     ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
-  else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul));
+  else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul),
+    ...[stageRow(r.stage_trip)].filter(Boolean));
   // ISK for each hour of your time, the yardstick of ratting and the hour value above. Not when the time leaves out the trip.
   const perHour = r.self_haul && !r.self_haul_trip ? null : AC.hourlyIsk(v * 7, minutesPerWeek(o, r));
   if (perHour != null) rows.unshift(['timer', 'ISK / hour', '≈' + isk(perHour)]);
   if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
   if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
+  if (r.unpaid_batches) rows.push(['circle-x', 'No courier pays', r.unpaid_batches]);   // #473: not counted as income
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
     emptyPlan(r) ? emptyPlanNoteHTML() : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
     r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
@@ -1509,6 +1512,12 @@ function fuelRow(trip) {
 function courierRow(c) {
   return ['truck', 'Courier / batch', figureParts(m3(c.trip_m3),
     c.contracts > c.legs.length && `${c.contracts} contracts${c.legs.length > 1 ? '</span> <span class="nw">on all legs' : ''}`)];
+}
+// The round trips to a courier pickup a few jumps from the drop-off (#475): haul.stage, in the self-haul ship's loads.
+function stageRow(st) {
+  if (!st || !st.trips_per_week) return null;
+  return ['map-pin', 'To the pickup', figureParts(`≈ ${num(st.trips_per_week, Number.isInteger(st.trips_per_week) ? 0 : 1)} trip${st.trips_per_week === 1 ? '' : 's'} / week`,
+    `<small>${esc(st.jumps)} jumps to ${esc(st.pickup)} · ${esc(st.ship)}</small>`)];
 }
 function tripWarningHTML(trip) {
   if (!trip) return '';
@@ -1804,7 +1813,7 @@ async function showPlan() {
   $('planres').removeAttribute('aria-busy');
   if (res.error) {
     $('question-title').textContent = res.empty_plan ? 'No colonies fit this setup yet.' : 'Your plan is unavailable.';
-    $('planres').innerHTML = `<div class="flash warn"><span>${esc(res.error)}${stepLinks(res.error_steps)}</span><button class="outline" id="retry-plan">Retry plan</button></div>`
+    $('planres').innerHTML = `<div class="flash warn"><span>${errorHTML(res)}${stepLinks(res.error_steps)}</span><button class="outline" id="retry-plan">Retry plan</button></div>`
       + AC.planWarningsHTML(res.warnings, {steps: stepNames()});
     operateHandoff(PLANS.some(p => p.active), 'Plan unavailable');
     $('retry-plan').onclick = () => showPlan();
@@ -1836,6 +1845,16 @@ function onRichnessSaved() { showPlan(); }
 // Warnings on the result link to the question that changes them ("Change Area"). A fine-tune setting keeps its own
 // name ("Change Teamwork") and opens its step with Fine-tune unfolded.
 const stepNames = () => Object.fromEntries([...STEPS.filter(s => s.options), ...Object.values(EXTRAS)].map(s => [s.id, s.title]));
+// An error that says what would help (service._never_negative, #474): each option links to its step, or to your own
+// couriers on Plan assumptions. Other errors are their text.
+function errorHTML(res) {
+  if (!res.error_help || !res.error_lead) return esc(res.error);
+  const names = stepNames();
+  const parts = res.error_help.map(h => h.step && names[h.step] ? `<a href="#" data-step="${esc(h.step)}">${esc(h.text)}</a>`
+    : h.link === 'own_couriers' ? `<a href="${esc(SETTINGS_URL)}#own-couriers">${esc(h.text)}</a>` : esc(h.text));
+  const list = parts.length > 1 ? `${parts.slice(0, -1).join(', ')}, or ${parts[parts.length - 1]}` : parts.join('');
+  return `${esc(res.error_lead)} What would help: ${list}.`;
+}
 function stepLinks(ids) {
   const names = stepNames();
   const links = (ids || []).filter(id => names[id]).map(id => `<a href="#" data-step="${esc(id)}">Change ${esc(names[id])}</a>`);

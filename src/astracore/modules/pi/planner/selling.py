@@ -22,6 +22,8 @@ import math
 from collections import defaultdict
 from typing import Dict, Iterable, List, Optional, Tuple
 
+from astracore.core import fmt
+
 from ..settings import Settings, hour_value
 from ..static_data import buyback as buyback_mod
 from ..static_data import carrier, destinations, markets
@@ -79,6 +81,17 @@ HOME_SALE_NOTE = ("Unverified regional estimate: confirm an actual buyer's locat
                   "does not establish a sale at your drop-off. Delivery time, fuel and loss risk are not priced.")
 
 
+def batch_status(b: dict) -> str:
+    """A batch's state in words, the same on every page and export: "no courier pays, not counted as income"
+    (`unpaid`), "hold" (ships with a later batch) or its net."""
+    if b.get("unpaid"):
+        return UNPAID_STATUS
+    return "hold" if b.get("hold") else f"≈ {fmt.isk(b.get('net') or 0)} net"
+
+
+UNPAID_STATUS = "no courier pays, not counted as income"
+
+
 def home_sale_unverified(result: dict) -> bool:
     """Regional depth has no retained buyer location/range, including in older saved plans."""
     return any(b.get("channel") == "local_buy" for b in (result.get("selling") or {}).get("batches", []))
@@ -123,6 +136,11 @@ def sell_order_gap(book: dict, history: Optional[History], type_id: int, hub: st
 # pilots with a 0 ISK hour don't get a separate trip for a fraction of a percent).
 EXTRA_TRIP_MIN = 30
 EXTRA_TRIP_FLOOR_ISK = 20e6
+
+# A courier batch whose fee is more than this share of its value is held for a later batch; when not even
+# HOLD_MAX_BATCHES batches together would bring the fee under it, no courier pays for it (`unpaid`).
+HOLD_SHARE = 0.25
+HOLD_MAX_BATCHES = 4
 
 
 def extra_trip_isk(s: Settings) -> float:
@@ -186,14 +204,63 @@ def in_home(system: str, area: Optional[dict]) -> bool:
     return markets.is_home_region(carrier.pickup_region(system))
 
 
-def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], int]:
+def courier_origin(dropoff: str, area: Optional[dict], s=None, plan: Optional[dict] = None) -> Tuple[Optional[str], int]:
     """Courier pickup to start couriers from: the drop-off itself when a courier serves it, otherwise the
     nearest courier pickup (you stage the goods there first). The pickup is looked for in your space and,
     when it isn't there, by real gate distance up to courier_reach.MAX_STAGE_JUMPS (looked up beforehand
-    by `courier_reach.ensure`). (None, 0) if none is known."""
+    by `courier_reach.ensure`). (None, 0) if none is known.
+
+    A courier that quotes any route (#429) may pick up at the drop-off itself, but a jump-freight service charges
+    a flat price per contract (about a billion ISK from deep null-sec), so a fixed pickup a few jumps away usually
+    ships the same goods for a fraction of that. Then the cheaper of the two for a typical shipment wins, the
+    staging trip at your hour value included (`shipping_cost`; `s` = Settings or a saved plan's settings, the same
+    ones the planner used, so every page names the same pickup).
+
+    `plan` = a solved plan result for this drop-off: once a plan exists, the origin it ships from wins
+    (`plan_origin`), also when the planner switched it after the solve (service._run_plan)."""
+    chosen = plan_origin(plan, dropoff)
+    if chosen is not None:
+        return chosen
+    if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values():
+        return dropoff, 0   # a fixed pickup or a trade hub
+    pickup = fixed_pickup(dropoff, area)
+    if carrier.quoted_from(dropoff) and (pickup[0] is None or
+                                         shipping_cost(dropoff, 0, s) <= shipping_cost(pickup[0], pickup[1], s)):
+        return dropoff, 0   # a courier that picks up here itself, for less than staging at a pickup
+    return pickup
+
+
+def plan_origin(plan: Optional[dict], dropoff: str) -> Optional[Tuple[Optional[str], int]]:
+    """Where a solved plan (`plan`, a result) starts couriers for `dropoff` (its `selling.origin`), as
+    `courier_origin` answers; None without a plan for that drop-off."""
+    sp = (plan or {}).get("selling") or {}
+    if not dropoff or sp.get("dropoff") != dropoff or "origin" not in sp:
+        return None
+    origin = sp.get("origin") or dropoff
+    if origin != dropoff:
+        return origin, int(sp.get("origin_jumps") or 0)
+    served = dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values() or carrier.quoted_from(dropoff)
+    return (dropoff, 0) if served else (None, 0)
+
+
+def shipping_cost(origin: str, jumps: int, s=None) -> float:
+    """What a typical shipment (carrier.REFERENCE_M3 worth REFERENCE_COLLATERAL) costs to ship from `origin` to the
+    cheaper hub you sell at, plus the round trip of `jumps` gates to take it there (none from the drop-off itself).
+    Compares where couriers start from (`courier_origin`); inf when no courier goes from there."""
+    from . import haul
+    hubs = [dest for key, dest in (("jita", carrier.JITA), ("amarr", carrier.AMARR)) if haul._get(s, f"use_{key}", True)]
+    fees = [carrier.shipment_fee(r, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL)
+            for r in (carrier.route(origin, dest) for dest in hubs or (carrier.JITA, carrier.AMARR)) if r]
+    if not fees:
+        return math.inf
+    stage = haul.charge_hour_isk(s) / 60 * haul.round_trip_minutes(jumps) if jumps else 0.0
+    return min(fees) + stage
+
+
+def fixed_pickup(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], int]:
+    """The nearest fixed courier pickup from the drop-off: in your space, or by real gate distance up to
+    courier_reach.MAX_STAGE_JUMPS (`courier_reach.cached`). (None, 0) if none is known."""
     from . import courier_reach
-    if dropoff in carrier.courier_origins() or dropoff in HUB_SYSTEMS.values() or carrier.quoted_from(dropoff):
-        return dropoff, 0   # a fixed pickup, a trade hub, or a courier that picks up here itself (#429)
     best = None
     if area:
         from ..intel import area as area_mod
@@ -210,10 +277,11 @@ def courier_origin(dropoff: str, area: Optional[dict]) -> Tuple[Optional[str], i
     return best or (None, 0)
 
 
-def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None) -> dict:
+def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None, plan: Optional[dict] = None) -> dict:
     """Candidate channels for the drop-off; local means a regional estimate, not verified buyer access.
-    `buyback` is the profile's buyback (`s`) as buyback.Buyback.summary() when it is offered here, else False."""
-    origin, jumps = courier_origin(dropoff, area)
+    `buyback` is the profile's buyback (`s`) as buyback.Buyback.summary() when it is offered here, else False.
+    The courier pickup is `courier_origin`'s with the same settings, or the solved `plan`'s."""
+    origin, jumps = courier_origin(dropoff, area, s, plan)
     local = in_home(dropoff, area)
     courier = any(carrier.route(origin or dropoff, dest) for dest in (carrier.JITA, carrier.AMARR))
     bb = buyback_for(s, local) if s is not None else None
@@ -225,6 +293,26 @@ def coverage(dropoff: str, area: Optional[dict], s: Optional[Settings] = None) -
     if courier and origin and origin != dropoff:
         # No courier picks up at the drop-off: you stage the goods at this pickup first.
         out["stage"] = {"pickup": origin, "jumps": jumps, "provider": carrier.pickup_name(origin)}
+    return out
+
+
+def contract_legs(s: Settings, dropoff: str, origin: Optional[str]) -> Dict[str, dict]:
+    """The courier legs from `origin` priced per contract (#474), which the solve charges per contract: "out_<market>"
+    for products to each courier market, "in_<hub>" for inputs from Jita / Amarr; each carrier.contract_charge."""
+    origin = origin or dropoff
+    if s.use_self_haul or not origin:
+        return {}
+    routes = carrier.routes_cached()
+    out: Dict[str, dict] = {}
+    for key, dest in courier_dests(routes):
+        on = getattr(s, f"use_{key}") if key in HUB_SYSTEMS else coalition_on(s)
+        r = carrier.route(origin, dest, routes) if on else None
+        if carrier.per_contract(r) and origin != HUB_SYSTEMS.get(key, dest) and dropoff != HUB_SYSTEMS.get(key, dest):
+            out[f"out_{key}"] = carrier.contract_charge(r)
+    for key, station in (("jita", carrier.JITA), ("amarr", carrier.AMARR)):
+        r = carrier.route(station, origin, routes) if getattr(s, f"use_{key}") else None
+        if carrier.per_contract(r) and dropoff != HUB_SYSTEMS[key]:
+            out[f"in_{key}"] = carrier.contract_charge(r)
     return out
 
 
@@ -265,7 +353,7 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
                     out[f"{hub_key}_self"] = b[f"{hub_key}_buy"] * (1 - tax)
                 continue
             coll = jita_buy or b.get(f"{hub_key}_buy", 0.0)
-            cost = carrier.courier_variable_per_unit(r, vol, coll)
+            cost = carrier.unit_cost(r, vol, coll)
         if b.get(f"{hub_key}_buy"):
             out[f"{hub_key}_buy"] = b[f"{hub_key}_buy"] * (1 - tax) - cost
         if s.use_sell_orders and b.get(f"{hub_key}_sell") and not sell_order_gap(b, history, type_id, hub_key):
@@ -277,7 +365,7 @@ def channel_values(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int
             price = b.get(f"{m.key}_buy")
             r = carrier.route(origin, m.system, routes) if price else None
             if r and dropoff != m.system:
-                out[f"{m.key}_buy"] = price * (1 - tax) - carrier.courier_variable_per_unit(r, vol, jita_buy or price)
+                out[f"{m.key}_buy"] = price * (1 - tax) - carrier.unit_cost(r, vol, jita_buy or price)
     return {k: v for k, v in out.items() if v > 0}
 
 
@@ -360,7 +448,7 @@ def buy_channels(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int, 
             else:
                 r = carrier.route(src, origin, routes)
                 if r:
-                    out[f"{hub_key}{suffix}"] = price + carrier.courier_variable_per_unit(r, vol, price)
+                    out[f"{hub_key}{suffix}"] = price + carrier.unit_cost(r, vol, price)
     if s.use_local and local:
         for suffix, price in prices("home").items():
             out[f"local{suffix}"] = price
@@ -386,16 +474,66 @@ def buy_costs(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
 
 def compare_table(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str, type_ids: List[int],
                   local: bool = True, origin: Optional[str] = None,
-                  history: Optional[History] = None) -> List[dict]:
+                  history: Optional[History] = None, units_per_day: Optional[Dict[int, float]] = None,
+                  paid_legs: Iterable[str] = ()) -> List[dict]:
+    """Net ISK per unit of each product per channel, for the plan's comparison table and the demand check's
+    fallbacks. Like the solve's values, a courier channel priced per contract (#474) carries no courier cost on a leg
+    the plan already ships a batch on (`paid_legs`, market keys such as "jita": `contract_paid_legs`): the plan pays
+    that contract once, in its headline (`totals.contract_out_isk_per_day`), whatever else rides along. On any other
+    per-contract leg the channel is only a fallback, and it carries the contract a batch of the product alone would
+    pay: spread over one batch (`units_per_day` × ship_every_days) when known, else over a full contract as before;
+    a channel the contract eats is left out."""
     routes = carrier.routes_cached()
     rows = []
+    paid = set(paid_legs)
     for t in type_ids:
         ch = channel_values(pi, s, books, t, dropoff, routes, local, origin, history=history)
+        ch = _with_contract_cost(pi, s, books, t, ch, origin or dropoff, routes, (units_per_day or {}).get(t), paid)
         best = max(ch, key=ch.get) if ch else None
         rows.append({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "volume": pi.volume(t),
                      "jita_buy": books.get(t, {}).get("jita_buy", 0.0),
                      "channels": {k: round(v, 2) for k, v in ch.items()}, "best": best})
     return rows
+
+
+def contract_paid_legs(sell_plan: dict, routes: Optional[List[dict]] = None) -> set:
+    """Market keys ("jita", "amarr", a coalition market) of the per-contract courier legs a sell plan ships a batch on:
+    the plan pays that contract, so nothing else riding it costs a contract more (compare_table). A held batch still
+    counts: the headline charges its leg's contracts from the solve all the same (it ships with a later batch). Only a
+    batch no courier pays for (`unpaid`) is left out, because its income and contract are off the headline."""
+    routes = routes if routes is not None else carrier.routes_cached()
+    origin = sell_plan.get("origin") or sell_plan.get("dropoff") or ""
+    out = set()
+    for b in sell_plan.get("batches") or []:
+        c = b.get("channel") or ""
+        if b.get("unpaid") or not courier_channel(c):
+            continue
+        m = destinations.channel_market(c, routes)
+        if carrier.per_contract(carrier.route(origin, m.system if m else carrier.JITA if c.startswith("jita")
+                                              else carrier.AMARR, routes)):
+            out.add(c.split("_", 1)[0])
+    return out
+
+
+def _with_contract_cost(pi: PIData, s: Settings, books: Dict[int, dict], t: int, ch: Dict[str, float], origin: str,
+                        routes: List[dict], per_day: Optional[float], paid: set) -> Dict[str, float]:
+    """`ch` with each per-contract courier channel's contract taken off per unit (see compare_table)."""
+    out = {}
+    b = books.get(t, {})
+    qty = float(per_day or 0) * max(1.0, float(s.ship_every_days))
+    for c, v in ch.items():
+        r = None
+        if courier_channel(c) and c.split("_", 1)[0] not in paid:
+            m = destinations.channel_market(c, routes)
+            r = carrier.route(origin, m.system if m else carrier.JITA if c.startswith("jita") else carrier.AMARR, routes)
+        if carrier.per_contract(r):
+            unit = b.get("jita_buy") or b.get(f"{c.split('_', 1)[0]}_buy") or 0.0
+            v -= (carrier.shipment_fee(r, qty * pi.volume(t), qty * unit) / qty if qty > 0
+                  else carrier.courier_variable_per_unit(r, pi.volume(t), unit))
+            if v <= 0:
+                continue
+        out[c] = v
+    return out
 
 
 def buyback_batch(bb: Optional[buyback_mod.Buyback], dropoff: str, net: float) -> dict:
@@ -461,31 +599,38 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
     if self_haul or s.use_self_haul:
         _one_hub(choice, per_item, extra_trip_isk(s))
         _trips_pay(choice, per_item, pi, haul.trip_isk(s, dropoff), load, set(inbound_hubs))
+
+    def top_up(dest_key: str, dest: str, ch: Dict[int, str]) -> float:
+        """What a courier batch costs above the per-unit values: a minimum fee, or the part of a flat price per
+        contract (a jump freighter's) that a smaller batch than a full contract doesn't spread (0: none)."""
+        r = carrier.route(origin, dest, routes)
+        members = [t for t, c in ch.items() if c.split("_", 1)[0] == dest_key and not c.endswith("_self")]
+        if not r or not members or origin == HUB_SYSTEMS.get(dest_key, dest):
+            return 0.0
+        m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
+        coll = sum(per_item[t]["qty"] * books.get(t, {}).get("jita_buy", 0.0) for t in members)
+        return max(0.0, carrier.shipment_fee(r, m3, coll) - carrier.courier_variable(r, m3, coll))
+
+    def plan_net(ch: Dict[int, str]) -> float:
+        return (sum(per_item[t]["qty"] * per_item[t]["charged"][c] for t, c in ch.items())
+                - sum(top_up(k, d, ch) for k, d in courier_dests(routes)))
+
     for _ in range(3):  # re-check courier batches against the minimum fee
         changed = False
         for dest_key, dest in courier_dests(routes):
-            r = carrier.route(origin, dest, routes)
-            members = [t for t, c in choice.items() if c.split("_", 1)[0] == dest_key and not c.endswith("_self")]
-            if not r or not members or origin == HUB_SYSTEMS.get(dest_key, dest):
+            if top_up(dest_key, dest, choice) <= 0:
                 continue
-            m3 = sum(per_item[t]["qty"] * pi.volume(t) for t in members)
-            coll = sum(per_item[t]["qty"] * books.get(t, {}).get("jita_buy", 0.0) for t in members)
-            fee = carrier.shipment_fee(r, m3, coll)
-            variable = carrier.courier_variable(r, m3, coll)
-            extra = fee - variable  # minimum-fee top-up spread over the batch
-            if extra <= 0:
-                continue
-            courier_total = sum(per_item[t]["qty"] * per_item[t]["channels"][choice[t]] for t in members) - extra
-            alt = {}
-            for t in members:
+            moved = dict(choice)
+            for t, c in choice.items():
+                if c.split("_", 1)[0] != dest_key or c.endswith("_self"):
+                    continue
                 others = {k: v for k, v in per_item[t]["charged"].items() if k.split("_", 1)[0] != dest_key}
-                alt[t] = max(others, key=others.get) if others else None
-            alt_total = sum(per_item[t]["qty"] * per_item[t]["charged"][alt[t]] for t in members if alt[t])
-            if alt_total > courier_total:
-                for t in members:
-                    if alt[t]:
-                        choice[t] = alt[t]
-                        changed = True
+                if others:
+                    moved[t] = max(others, key=others.get)
+            # Move the batch only when the whole plan nets more that way, the other batch's own fee included: two
+            # hubs that each cost more than their batch never swap back and forth, and the planned hub stays.
+            if moved != choice and plan_net(moved) > plan_net(choice):
+                choice, changed = moved, True
         if not changed:
             break
 
@@ -558,16 +703,35 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
         if c.endswith("_self"):
             total += net
         elif net <= 0 or (batch.get("contract", {}).get("reward") and
-                        batch["contract"]["reward"] > 0.25 * max(1.0, jita_value)):
-            # The minimum courier fee eats this batch: hold it and ship with a later one.
-            r = carrier.route(origin, coalition.system if coalition else
-                              carrier.JITA if c.startswith("jita") else carrier.AMARR, routes)
-            per_m3_value = (jita_value / m3) if m3 else 0
-            per_m3_cost = carrier.courier_variable(r, 1.0, per_m3_value) if r else 0.0
-            need_m3 = r["min_fee"] / per_m3_cost if r and per_m3_cost > 0 else 0
-            batch["hold"] = True
-            batch["note"] = (f"Too small for the courier's minimum fee - keep it in the hangar and ship it once you "
-                             f"have about {need_m3:,.0f} m³ of it.")
+                        batch["contract"]["reward"] > HOLD_SHARE * max(1.0, jita_value)):
+            # The courier's fee takes more than HOLD_SHARE of this batch. When a few batches together bring it under
+            # that (a minimum fee, a flat price per contract), hold it and ship it with a later one. When a bigger
+            # batch doesn't help (the fee per m³ itself is high, #435), ship it if it still nets something. Otherwise
+            # no courier pays for it: it isn't income (`unpaid`, left out of the plan's ISK by service.unpaid_off).
+            dest = coalition.system if coalition else carrier.JITA if c.startswith("jita") else carrier.AMARR
+            r = carrier.route(origin, dest, routes)
+            fee = batch.get("contract", {}).get("reward") or 0.0
+            gross = sum(per_item[t]["qty"] * per_item[t]["channels"][c] for t in members)   # before the top-up
+            need = carrier.paying_m3(r, jita_value / m3, gross / m3, HOLD_SHARE, HOLD_MAX_BATCHES * m3) \
+                if r and m3 > 0 else None
+            who = carrier.route_provider(r).name if carrier.route_provider(r) else "the courier"
+            share = f"{fee / max(1.0, jita_value):.0%} of what the batch is worth"
+            if need:
+                what = "minimum fee" if r and r.get("per_m3") else "price per contract"
+                batch["hold"] = True
+                batch["note"] = (f"Too small for {who}'s {what} ({fmt.isk(fee)}): keep it in the hangar and ship it "
+                                 f"once you have about {need:,.0f} m³ of it.")
+            elif net > 0:
+                total += net
+                batch["note"] = (f"{who}'s fee takes {share}, and a bigger batch wouldn't change that: sell these "
+                                 f"another way if you can.")
+            else:
+                batch.update(hold=True, unpaid=True)
+                worth = "more than the batch is worth" if fee >= jita_value else share
+                batch["note"] = (f"No courier pays for this batch: {who} charges {fmt.isk(fee)} to take it from "
+                                 f"{origin} to {carrier.MARKET_HUBS.get(dest, {}).get('label', dest)}, {worth}, and "
+                                 f"not even {HOLD_MAX_BATCHES} batches together would make a contract pay. "
+                                 f"It isn't counted as income.")
         else:
             total += net
         batches.append(batch)

@@ -59,6 +59,7 @@ class Settings:
     per_planet: int = 1         # max of your colonies per planet
     cross_character: bool = False  # characters may supply each other's factories
     cross_character_set: bool = False  # the pilot chose Teamwork themselves (else it follows the tier: auto_teamwork)
+    fly_together: bool = False     # the characters fly their visit rounds together (multiboxed accounts, #499)
     product_blacklist: List[str] = field(default_factory=list)
 
     # --- Turning products into ISK (live) ------------------------------------------
@@ -243,7 +244,8 @@ def hour_value(s) -> float:
 
 def time_weights(s: "Settings") -> dict:
     """Penalty weights (ISK per day) for the trips a plan asks (#497): hauling beyond a load per round, each
-    character's visit round (a stop per system it visits and its gate jumps from the drop-off), customs-office
+    character's visit round (a stop per system it visits and its gate jumps from the drop-off; one fleet round for
+    characters that fly together, #499), customs-office
     pickups and factory restocks. They use the same minutes as the time estimate the guided setup shows
     (planner/compare.py), valued at the goal's ISK per hour, so the planner and the advice weigh effort the same way.
     What fits in a login you make anyway (restarts, logins, buying) is never charged.
@@ -265,6 +267,8 @@ def time_weights(s: "Settings") -> dict:
         "isk_per_system": per_min * compare.travel_minutes(1, 0) / every,
         "isk_per_jump": per_min * compare.travel_minutes(0, 1) / every,
         "isk_per_minute": per_min,
+        # characters flying together (#499) make one stop per system and one round trip to it, whoever's colonies
+        "together": compare.flies_together(s),
         # a customs-office pickup per colony and batch, and a restock per factory and visit: the solve divides
         # `isk_per_restock` by each factory's own rhythm; `isk_per_factory` is one restock per batch
         "isk_per_colony": per_min * compare.MIN_PER_PICKUP / every,

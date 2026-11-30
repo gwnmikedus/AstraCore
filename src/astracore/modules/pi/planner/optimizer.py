@@ -342,10 +342,10 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         trip_cost.append(legs[hub]["isk"] / days * n_trips)
         if hub in contract_legs:
             contract_n[hub] = n_trips
-    travel, visits = _travel(prob, w, dist, scope, y, by_planet, by_system, tight, n_chars, max_slots, per_planet)
+    travel, loads = _travel(prob, w, dist, scope, y, by_planet, by_system, tight, n_chars, max_slots, per_planet)
     # Hauling beyond the load each character's round carries anyway (compare.HAULER_LOAD_M3, #497)
     haul_extra = pulp.LpVariable("haul_extra", lowBound=0)
-    prob += haul_extra >= pulp.lpSum(m3) - w["free_m3_per_visit"] * pulp.lpSum(visits.values())
+    prob += haul_extra >= pulp.lpSum(m3) - w["free_m3_per_visit"] * loads
     # The round trip to a courier pickup a few gates from the drop-off (#475): products that go by courier out to it,
     # couriered inputs collected there, a whole number of round trips per batch in the self-haul ship's loads.
     stage = w.get("stage_trip") or {}
@@ -512,7 +512,7 @@ def _rounds_cost_more(pi: PIData, s: Settings, w: dict, cands: List[tuple], plan
 def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict, by_planet: dict,
             by_system: dict, tight: dict, n_chars: int, max_slots: int, per_planet: int):
     """The characters' visit rounds as ISK a day for the objective (compare.travel_minutes at the goal's value),
-    and the character stops per system (`visits`), each of which carries a hauler load.
+    and the hauler loads they carry each round (one per character stop, below).
 
     Every character flies a round from the drop-off through the systems of its colonies, once per batch.
     Stage 1 has no characters yet, so it counts them from below (as a fraction: whole counts made the solve slower
@@ -525,7 +525,17 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
     rhythm, a few rows per system).
     Stage 2 (`_tighten`) keeps each character in as few and as near systems as it can, and the plan's time
     estimate counts the real rounds. (Counting shared gates one by one made the solve about twice as slow
-    without better plans.)"""
+    without better plans.)
+
+    Characters that fly together (`w["together"]`, #499) make one stop per system with colonies, whoever's they
+    are, and one round trip to it from the drop-off; each of them still carries a load, so there are as many loads
+    as characters with a colony (no more than the plan has colonies)."""
+    if w.get("together"):
+        loads = pulp.LpVariable("loads", lowBound=0, upBound=max(1, n_chars))
+        prob += loads <= pulp.lpSum(v for vs in by_system.values() for v in vs)
+        return (w["isk_per_system"] * pulp.lpSum(y.values())
+                + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * y[sid] for sid in scope)
+                + _sooner(prob, w, dist, scope, tight, per_planet)), loads
     visits = {sid: pulp.LpVariable(f"v{sid}", lowBound=0, upBound=max(1, n_chars)) for sid in scope}
     for sid in scope:
         prob += visits[sid] >= y[sid]
@@ -534,6 +544,15 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
             for p in scope[sid]["planets"]:
                 if by_planet.get(p["planet_id"]):
                     prob += visits[sid] >= pulp.lpSum(by_planet[p["planet_id"]])
+    sooner = _sooner(prob, w, dist, scope, tight, per_planet)
+    return (w["isk_per_system"] * pulp.lpSum(visits.values())
+            + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + sooner,
+            pulp.lpSum(visits.values()))
+
+
+def _sooner(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], tight: dict, per_planet: int):
+    """The extra rounds to systems with a colony that must be collected or restocked before the batch (`_travel`),
+    as ISK a day: one character's round trip there, at its tightest colony's rhythm."""
     sooner = []
     for sid, rows in tight.items():
         if sid not in scope or w.get("isk_per_minute", 0) <= 0:
@@ -548,8 +567,7 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
             prob += pulp.lpSum(counts) <= (room or sum(c.upBound or 1 for c in counts)) * used
             prob += extra >= rate * used
         sooner.append(w["isk_per_minute"] * compare.travel_minutes(1, 2 * dist[sid]) * extra)
-    return (w["isk_per_system"] * pulp.lpSum(visits.values())
-            + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + pulp.lpSum(sooner)), visits
+    return pulp.lpSum(sooner)
 
 
 # ----------------------------------------------------------------------------- stage 2
@@ -682,20 +700,54 @@ class _Slots:
 class Rounds:
     """Minutes a week of a character's visit round through a set of systems, as the time estimate counts them
     (compare.travel_minutes, as often as compare.visit_every_days says for the character's colonies), and of a
-    transfer between characters. `fill(instance)`: days until that colony must be collected or restocked."""
+    transfer between characters. `fill(instance)`: days until that colony must be collected or restocked.
+    `together` (compare.flies_together, #499): the characters fly fleet rounds, so only all of them at once
+    (`total`) say how long the rounds take."""
 
     def __init__(self, d: routing.Distance, hub_id: int, s: Settings, fill=lambda inst: None):
         self.d, self.hub, self.s, self.fill = d, hub_id, s, fill
+        self.together = compare.flies_together(s)
         self.per_transfer = compare.MIN_PER_TRANSFER * 7 / max(1.0, float(s.ship_every_days))
-        self._memo: Dict[frozenset, float] = {}
+        self._jumps: Dict[frozenset, int] = {}
+
+    def jumps(self, systems: frozenset) -> int:
+        """Gate jumps of one round from the drop-off through these systems and back (routing.tour)."""
+        if systems not in self._jumps:
+            _, out, back = routing.tour(self.d, self.hub, systems)
+            self._jumps[systems] = out + back
+        return self._jumps[systems]
+
+    def fleet_jumps(self, systems: Dict[int, frozenset], group: List[int]) -> int:
+        """Gate jumps of a fleet round of these characters: their route through all their systems, or each
+        character's own route when that adds up to fewer (the nearest-neighbour tour isn't always shorter)."""
+        return min(self.jumps(frozenset().union(*(systems[c] for c in group))),
+                   sum(self.jumps(systems[c]) for c in group))
 
     def minutes(self, systems: frozenset, fills=()) -> float:
         if not systems:
             return 0.0
-        if systems not in self._memo:
-            _, out, back = routing.tour(self.d, self.hub, systems)
-            self._memo[systems] = compare.travel_minutes(len(systems), out + back)
-        return self._memo[systems] * 7 / compare.visit_every_days(self.s, fills)
+        return compare.travel_minutes(len(systems), self.jumps(systems)) * 7 / compare.visit_every_days(self.s, fills)
+
+    def total(self, rounds: Dict[int, Tuple[frozenset, list]]) -> float:
+        """Minutes a week of all the characters' rounds ({character: (systems, fills)}), as the time estimate counts
+        them (compare.rounds_per_week): each its own round, or fleet rounds (compare.fleet_layers) when together."""
+        mine = {c: v for c, v in rounds.items() if v[0]}
+        if not self.together or len(mine) < 2:
+            return sum(self.minutes(*v) for v in mine.values())
+        systems = {c: v[0] for c, v in mine.items()}
+        return sum(per_week * compare.travel_minutes(len(frozenset().union(*(systems[c] for c in group))),
+                                                     self.fleet_jumps(systems, group))
+                   for group, per_week in compare.fleet_layers({c: v[1] for c, v in mine.items()}, self.s))
+
+    def fleet_routes(self, systems: Dict[int, frozenset], fills: Dict[int, list]) -> List[dict]:
+        """The fleet's round for each leading group of compare.fleet_order, kept with the plan so the time estimate
+        can count characters flying together under any batch rhythm (compare.rounds_per_week)."""
+        mine = {c: v for c, v in systems.items() if v}
+        if len(mine) < 2:
+            return []
+        order = compare.fleet_order({c: fills.get(c) or [] for c in mine})
+        return [{"characters": order[:k], "round_trip_jumps": self.fleet_jumps(mine, order[:k])}
+                for k in range(2, len(order) + 1)]
 
 
 def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None) -> None:
@@ -722,6 +774,10 @@ def _tighten(sl: _Slots, rounds: Rounds, movable=lambda i: True, transfers=None)
 
     def gain(a: int, b: int, i: int, k: Optional[int]) -> float:
         """Minutes saved when colony i moves from a to b (and colony k, if any, from b to a)."""
+        if rounds.together:   # fleet rounds (#499): what a move saves depends on every character's round
+            before = {c: (systems(c), fills(c)) for c in sl.free}
+            after = {**before, a: (systems(a, i, k), fills(a, i, k)), b: (systems(b, k, i), fills(b, k, i))}
+            return rounds.total(before) - rounds.total(after)
         before = rounds.minutes(systems(a), fills(a)) + rounds.minutes(systems(b), fills(b))
         return (before - rounds.minutes(systems(a, i, k), fills(a, i, k))
                 - rounds.minutes(systems(b, k, i), fills(b, k, i)))
@@ -1344,6 +1400,14 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
             "route": route,
         })
 
+    # #499: the fleet's rounds, for characters that fly together (compare.rounds_per_week)
+    fleet_systems: Dict[int, set] = defaultdict(set)
+    fleet_fills: Dict[int, list] = defaultdict(list)
+    for x in colonies:
+        fleet_systems[x["character_id"]].add(x["system_id"])
+        fleet_fills[x["character_id"]].append((x.get("upkeep") or {}).get("fill_days"))
+    fleet_routes = rounds.fleet_routes({c: frozenset(v) for c, v in fleet_systems.items()}, fleet_fills)
+
     contract_day = sum(contracts.values())   # #474: per-contract courier prices the solve paid for, per day
     revenue = sum(r["isk_per_day"] for r in sold) - buy_day - contract_day
     tax_day = sum(x["tax_per_day"] for x in colonies)
@@ -1392,7 +1456,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     return {
         "hub": hub["name"], "hub_id": hub["system_id"], "systems_in_scope": len(scope),
         "solve_seconds": round(time.time() - t0, 2), "head_yield": head_yield,
-        "colonies": colonies, "characters": chars_out, "removals": removals,
+        "colonies": colonies, "characters": chars_out, "fleet_routes": fleet_routes, "removals": removals,
         "transfers": transfer_rows, "sold": sold, "bought": bought, "totals": totals, "warnings": warnings,
         "templates_needed": sorted({x["template_file"] for x in colonies}),
         "tier_need": tier_need(pi, s, templates, colonies, prices, buy, buy_cap=buy_cap, characters=eligible,

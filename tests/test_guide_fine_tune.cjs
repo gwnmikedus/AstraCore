@@ -56,7 +56,7 @@ test('seven questions in the order a pilot decides, then the plan, with no hidde
 test('each fine-tune setting belongs to exactly one step', () => {
   const {run} = fixture();
   const hosts = JSON.parse(run("JSON.stringify(Object.keys(EXTRAS).map(id => [id, hostOf(id).id]))"));
-  assert.deepEqual(hosts, [['share', 'area'], ['chain', 'buy'], ['batch', 'sell'], ['ship', 'sell'], ['anyway', 'sell']]);
+  assert.deepEqual(hosts, [['share', 'area'], ['fleet', 'area'], ['chain', 'buy'], ['batch', 'sell'], ['ship', 'sell'], ['anyway', 'sell']]);
   assert.equal(run("hostOf('tier').id"), 'tier');
   // Result warnings keep the setting's own name ("Change Teamwork") and open its step.
   assert.match(guide, /\.\.\.Object\.values\(EXTRAS\)\]\.map\(s => \[s\.id, s\.title\]\)/);
@@ -163,4 +163,20 @@ test('Selling\'s Fine-tune lists your own couriers and offers to add one (#428)'
   // Only Selling hosts it, and drawing it saves nothing.
   assert.doesNotMatch(run("fineTuneHTML(STEPS.find(s => s.id === 'area'))"), /Your own couriers/);
   assert.deepEqual(state(), before);
+});
+
+// #499: multiboxed characters fly their rounds together; with one character there's nobody to fly with.
+test('Travel range asks whether the characters fly together only when there are several', () => {
+  const {run} = fixture();
+  const area = "STEPS.find(s => s.id === 'area')";
+  assert.deepEqual(JSON.parse(run(`JSON.stringify(extrasOf(${area}).map(x => x.id))`)), ['share']);
+  run('PLANNABLE = 3');
+  assert.deepEqual(JSON.parse(run(`JSON.stringify(extrasOf(${area}).map(x => x.id))`)), ['share', 'fleet']);
+  assert.equal(run("labelOf(EXTRAS.fleet)"), 'One at a time');
+  const html = run(`fineTuneHTML(${area})`);
+  assert.match(html, /Flying: One at a time/);
+  assert.match(html, /<legend>Do your characters fly their PI rounds together\?<\/legend>/);
+  run("Object.assign(st, EXTRAS.fleet.options.find(o => o.id === true).patch)");
+  assert.equal(run('st.fly_together'), true);
+  assert.equal(run("labelOf(EXTRAS.fleet)"), 'Together (multiboxing)');
 });

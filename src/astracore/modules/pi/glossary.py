@@ -32,7 +32,8 @@ GLOSSARY: List[Dict[str, str]] = [
     {"id": "time-estimate", "term": "Your time per week",
      "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It comes in two parts. "
              "In your logins: extractor restarts, logins, buying inputs and sell-order upkeep, all from anywhere. "
-             "Trips: each character's round through its systems and the gate jumps on the way, customs-office "
+             "Trips: each character's round through its systems and the gate jumps on the way (one round for "
+             "characters that fly together), customs-office "
              "pickups, the trip to a courier pickup away from your drop-off, hauling beyond a load per round, "
              "factory restocks once per visit, transfers and contracts. Only trips take time from what you'd do "
              "otherwise, so only trips are weighed and compared with what you make an hour. It's not a stopwatch: use "
@@ -75,6 +76,12 @@ GLOSSARY: List[Dict[str, str]] = [
     {"id": "batch", "term": "Batch",
      "text": "Everything you sell in one go: the products collected since the last shipment, sent off together "
              "every week, two weeks or month. Bigger batches spread a courier's minimum fee; smaller ones pay out sooner."},
+    {"id": "flying-together", "term": "Flying together",
+     "text": "Characters on one account can't be online at the same time, so each flies its own round from the "
+             "drop-off through the systems of its colonies. Characters on separate accounts that you multibox can fly "
+             "one round together: a system they share is one stop, the gates on the way count once, and each still "
+             "carries its own hauler load. A character whose colonies need a visit sooner flies those extra rounds "
+             "on its own (set it under Travel range, Fine-tune)."},
     {"id": "transfer", "term": "Transfer",
      "text": "Moving products between your own characters, for example one character's P1 feeding another's factory. "
              "You move the items in EVE yourself, for example with an item exchange contract."},
@@ -148,7 +155,7 @@ def time_note() -> str:
             f"{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders. Trips, the only part the planner weighs: "
             f"for each batch (sooner when storage fills or a factory needs restocking) each character flies from the "
             f"drop-off through its colonies' systems, {_num(c.MIN_PER_SYSTEM_VISIT)} min per system (a system two "
-            f"characters visit counts twice), "
+            f"characters visit counts twice, once if they fly together), "
             f"{_num(c.MIN_PER_JUMP)} min per gate jump and {_num(c.MIN_PER_PICKUP)} min per colony pickup, plus "
             f"{_num(c.MIN_PER_RESTOCK)} min per factory restock, {_num(c.MIN_PER_TRANSFER)} min per transfer, "
             f"{_num(c.MIN_PER_BATCH)} min of contracts per batch and any trip to a courier pickup away from your "
@@ -172,6 +179,7 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
     return {
         "dropoff": _term_answer("drop-off", "What is a drop-off?"),
         "transfer": _term_answer("transfer", "What is a transfer between characters?"),
+        "fleet": _term_answer("flying-together", "How do rounds count when characters fly together?"),
         "batch": _term_answer("batch", "What is a batch?"),
         "isk": {"label": "Why this ISK figure?", "more": "isk-vs-time",
                 "text": "The plan weighs ISK against extra trips: hauling, extra systems and factory restocks are "

@@ -91,6 +91,10 @@
       <label class="strong-label"><span><input type="checkbox" role="switch" id="cross_character"> Characters supply each other</span></label>
       <div class="hint" id="cross-hint">Lets one character's miners feed another's factory (needs contracts).{% if not s.cross_character_set %} Until you set this, it turns on by itself for Up to P3 and P4 with several characters.{% endif %}</div>
     </div>
+    <div class="ctl">
+      <label class="strong-label"><span><input type="checkbox" role="switch" id="fly_together"> Characters fly their rounds together</span></label>
+      <div class="hint">On when you multibox characters on separate accounts: a system they share is one stop and shared gates count once. Off: each character flies its own round, as on one account.</div>
+    </div>
     <div class="hint space-after">Prices updated {{ prices_at|ago }} · <a href="#" id="refresh-prices">refresh now</a></div>
     <div class="ctl">
       <details class="never-list" id="never-list">

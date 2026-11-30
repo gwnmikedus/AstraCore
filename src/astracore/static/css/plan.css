@@ -43,7 +43,17 @@
 .page-guide #planres .flash > span { min-width: 0; flex: 1 1 18rem; }
 .page-guide #planres .note-links { white-space: normal; }
 .page-guide .todo code { overflow-wrap: anywhere; }   /* the templates folder path never widens a phone screen */
-.rich-toggle { display: block; width: auto; min-height: 28px; margin: 4px 0 0; padding: 2px 8px; font: 400 var(--fs-xs)/18px var(--font-sans); text-transform: none; letter-spacing: 0; }
+.rich-toggle { display: block; width: auto; min-height: 28px; margin: 4px 0 0; padding: 2px 8px; font: 400 var(--fs-xs)/18px var(--font-sans); text-transform: none; letter-spacing: 0;
+  white-space: normal; text-align: left; }
+.rich-toggle > span { white-space: nowrap; }   /* "Richness 1.29×" and "(estimate)" wrap between, never inside */
+/* Images default to max-width: 100%, which lets a table count them as 0 px wide when it sizes its columns: the
+   planet and structure icons and the small portraits then pushed their cell's content past its edge, into the next
+   column. At their fixed sizes they count, so every cell is wide enough for what it holds. */
+.who .cellimg > img, .pilot-face { max-width: none; flex: none; }
+/* A character named inside a line (feeds, transfers): the card's portrait, small, before the name. The two never
+   part at a line break (a character name is at most 37 characters). */
+.pilot { white-space: nowrap; }
+.pilot-face, .who img.pilot-face { width: 16px; height: 16px; vertical-align: -3px; margin-right: 3px; }
 
 /* ---- phones: the first question starts on the first screen ---------------------------------------------- */
 @media (max-width: 760px) {

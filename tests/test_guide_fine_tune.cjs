@@ -190,3 +190,14 @@ test('a pilot who rats or roams the travel range says so under Travel range, Fin
   assert.equal(run('st.rounds_anyway'), true);
   assert.equal(run("labelOf(EXTRAS.roam)"), 'Yes, I’m out there anyway');
 });
+
+test('Travel range says what each answer limits and where to set another distance (#360)', () => {
+  const {run} = fixture();
+  run("globalThis.ADVANCED_URL = '/pi/plan?view=advanced'");
+  const area = "STEPS.find(s => s.id === 'area')";
+  assert.match(run(`${area}.intro`), /Set <i>Max jumps<\/i> and <i>Max systems<\/i> on the <a href="\/pi\/plan\?view=advanced">Advanced page<\/a>/);
+  const blurbs = JSON.parse(run(`JSON.stringify(${area}.options.map(o => o.blurb))`));
+  assert.deepEqual(blurbs, ['All colonies in your home system.', 'Up to 3 systems, none more than 3 jumps from home.',
+                            'Any number of systems, all within 6 jumps of home.']);
+  assert.doesNotMatch(blurbs.join(' '), /No system limit/);
+});

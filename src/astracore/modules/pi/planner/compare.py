@@ -146,7 +146,8 @@ def effort_parts(totals: dict, settings: Any, characters: int, stage_jumps: int 
     restocks = totals.get("restocks_per_week")
     restocks = int(totals.get("factories") or 0) * 7 / every if restocks is None else float(restocks)
     extra_m3 = max(0.0, float(totals.get("m3_per_week") or 0) - loads * HAULER_LOAD_M3)
-    return {
+    live = 1.0 if colonies else 0.0   # a plan without colonies asks no time at all, not a batch a week
+    parts = {
         "restarts": float(totals.get("restarts_per_week") or 0) * MIN_PER_RESTART,
         "logins": cycles * chars * MIN_PER_LOGIN,
         "purchases": rounds * MIN_PER_PURCHASE if float(totals.get("buy_isk_per_day") or 0) > 0 else 0.0,
@@ -159,6 +160,7 @@ def effort_parts(totals: dict, settings: Any, characters: int, stage_jumps: int 
         "batches": rounds * MIN_PER_BATCH,
         "stage": rounds * 2 * max(0, int(stage_jumps or 0)) * MIN_PER_JUMP,
     }
+    return {k: v * live for k, v in parts.items()}
 
 
 def effort_minutes(totals: dict, settings: Any, characters: int, stage_jumps: int = 0) -> Optional[float]:

@@ -67,6 +67,13 @@ def test_time_splits_into_logins_and_trips():
     assert facts["minutes_on_trips"] > 0 and facts["minutes_in_logins"] > 0
 
 
+def test_a_plan_without_colonies_takes_no_time():
+    # an empty plan has no batch to ship: it must not show minutes of trips
+    parts = compare.effort_parts({"colonies": 0, "systems": 0, "m3_per_week": 0}, Settings(use_sell_orders=True), 2,
+                                 stage_jumps=3)
+    assert parts and set(parts.values()) == {0.0}
+
+
 def test_restocks_follow_the_visits_not_the_extractor_cycle():
     # a factory whose storage lasts 10 days is restocked once per weekly batch, even on 1-day extractor programs
     res = {"colonies": [{"character_id": 1, "system": "A", "kind": "factory", "upkeep": {"fill_days": 10}},

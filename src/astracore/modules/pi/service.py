@@ -648,7 +648,8 @@ def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
     counted = {**{t: v for t, v in used.items() if v < base.get(t, v)}, **over}
     sold = {x["type_id"] for x in kept["sold"]}
     earlier = {x["type_id"] for plan, _ in tried[:best] for x in plan["sold"]}
-    shown = {t: v for t, v in counted.items() if t in sold or (t in marks and t in earlier)}
+    shown = {t: v for t, v in counted.items()
+             if t not in unpaid and (t in sold or (t in marks and t in earlier))}   # unpaid: the batch says why
     if over:
         totals = kept["totals"]
         for x in kept["sold"]:

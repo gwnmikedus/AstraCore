@@ -45,7 +45,7 @@ function fixture() {
   const context = {$, answerDetailsOpen: new Set(), results: {area: {1: result}, sell: {1: result}},
     complete: {area: true, sell: true}, picks: {area: 1, sell: 1}, saving: false, st: {selected_constellations: [1]},
     routineOnly: () => false, recommend: () => 1, emptyPlan: () => false, needsOwnTrip: () => false, setNext() {}, nextReason: () => '',
-    value: () => 100, optOf: () => option, minutesPerWeek: () => 10,
+    value: () => 100, optOf: () => option, loginMinutes: () => null, tripMinutes: () => 10,
     isk: value => String(value), duration: value => String(value), count: value => String(value),
     m3: value => String(value), esc: value => String(value).replace(/"/g, '&quot;'), HELP: {}, GLOSSARY: '/pi/glossary',
     AC: {hourlyIsk: (week, min) => min > 0 && Number.isFinite(min) ? week / (min / 60) : null, icon: () => '', helpPartsFor: () => ({button: '', answer: ''})},
@@ -65,10 +65,10 @@ test('key figures stay visible while all remaining quantities and production rem
   // One period (#454): income per week, like the time and hauling next to it; ISK per hour of that time in details.
   assert.match(primary, /isk-v">700<\/span>.*ISK\/week/);
   assert.doesNotMatch(res.innerHTML, /ISK\/day|\/ day/);
-  assert.match(primary, /Time \/ week/);
+  assert.match(primary, /Trips \/ week/);
   assert.match(primary, /Haul \/ week/);
   assert.doesNotMatch(primary, /Restarts|Factory planets|Transfers|Batches held/);
-  assert.match(secondary, /ISK \/ hour<\/span><\/span><span class="metric-v">≈4200</);
+  assert.match(secondary, /ISK \/ hour of trips<\/span><\/span><span class="metric-v">≈4200</);
   for (const term of ['Restarts / week', 'Systems', 'Factory planets', 'Transfers', 'Batches held back', 'Fictional production'])
     assert.ok(secondary.includes(term), term);
   assert.equal(dom.details.open, false);

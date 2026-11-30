@@ -123,7 +123,7 @@ function page() {
     mix: 'Fictional mix', channels: [], sell_net_per_cycle: 1});
   const context = {$, answerDetailsOpen: new Set(), results: {sell: {}}, complete: {sell: false}, picks: {sell: 'courier'},
     saving: false, st: {}, routineOnly: () => false, recommend: () => 'courier', emptyPlan: () => false, setNext() {}, nextReason: () => '',
-    value: (s, r) => r && !r.error ? r.totals.isk_per_day : null, optOf: (s, id) => SELL_OPTIONS.find(o => o.id === id), minutesPerWeek: () => 60,
+    value: (s, r) => r && !r.error ? r.totals.isk_per_day : null, optOf: (s, id) => SELL_OPTIONS.find(o => o.id === id), loginMinutes: () => null, tripMinutes: () => 60,
     isk: v => `${v / 1e6}M`, duration: String, count: String, m3: String, num: String,
     esc: v => String(v).replace(/"/g, '&quot;'), HELP: {}, GLOSSARY: '/g', load: step => { context.loaded = step.id; },
     AC: {hourlyIsk: (week, min) => min > 0 && Number.isFinite(min) ? week / (min / 60) : null, icon: () => '', helpPartsFor: () => ({button: '', answer: ''})}, advice: () => '', compareHTML: () => '',

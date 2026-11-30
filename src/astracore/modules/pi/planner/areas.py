@@ -45,7 +45,8 @@ def candidates(area, settings, overrides):
 
 
 def utility(result, settings):
-    """Net income less the pilot's chosen value of the time spent on upkeep."""
+    """Net income less the trips it takes, at the goal's ISK per hour (#497: restarts and logins fit in any login,
+    so only trips are weighed, as in the solve)."""
     facts = compare.plan_facts(result, settings)
-    minutes = facts["minutes_per_week"] or 0
+    minutes = facts["minutes_on_trips"] or 0
     return result["totals"]["isk_per_day"] - minutes / 60 / 7 * hour_value(settings)

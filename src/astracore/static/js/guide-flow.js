@@ -124,7 +124,8 @@
     const stay = ok.find(o => o.id === 'stay');
     if (!stay) return null;
     const isk = o => +cards[o.id].totals.isk_per_day || 0;
-    const minutes = o => +((cards[o.id].facts || {}).minutes_per_week) || 0;
+    // trips only (#497): restarts and logins fit in any login and are never weighed
+    const minutes = o => { const f = cards[o.id].facts || {}; return +(f.minutes_on_trips ?? f.minutes_per_week) || 0; };
     const net = o => isk(o) - minutes(o) / 60 / 7 * hourIsk;
     const worth = o => !o.moves || isk(o) - isk(stay) >= MOVE_MARGIN * Math.max(isk(stay), 0);
     const better = ok.filter(o => o.id !== 'stay' && net(o) > net(stay));

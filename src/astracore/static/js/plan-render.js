@@ -263,7 +263,7 @@ function selfHaulCaveat(res) {
   const count = t.trips <= 1 ? '' : hubs.length > 1 ? ` (${t.trips} round trips: ${hubs.map(h => h.hub).join(' and ')})` : ` (${t.trips} freighter loads)`;
   return `Your own trip to the trade hub${far}: about ${m3(t.trip_m3)} per batch every ${num(t.every_days)} days` +
     `${count}, estimated at about ${hours} h a week of your time` +
-    `${t.isk_per_day ? ` (${isk(t.isk_per_day * 7)} ISK a week at your hour value)` : ''} and counted in the time estimate. ` +
+    `${t.isk_per_day ? ` (${isk(t.isk_per_day * 7)} ISK a week at your goal's rate for trips)` : ''} and counted in the time estimate. ` +
     'The planner weighs that trip when it chooses the plan, but the ISK figures do not subtract it; fuel and loss risk are yours.';
 }
 // Plans saved before #368 stored the caveat at the start of each demand row's advice.

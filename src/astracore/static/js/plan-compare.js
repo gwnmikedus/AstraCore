@@ -39,10 +39,12 @@
     const t = r.totals || {}, f = r.facts || {};
     const income = r.income ?? t.isk_per_day;
     const week = income == null ? null : income * 7;
-    const perHour = hourlyIsk(week, f.minutes_per_week);
+    // trips (#497): what the planner weighs; restarts and logins fit in logins you make anyway
+    const trips = f.minutes_on_trips ?? f.minutes_per_week;
+    const perHour = hourlyIsk(week, trips);
     const cells = [
       `${isk(week)} ISK/week${r.incomeNote ? `<small>${esc(r.incomeNote)}</small>` : ''}${t.needs_recalculation ? '<small>Character removed · recalculate income</small>' : ''}`,
-      f.minutes_per_week == null ? '–' : `≈ ${duration(f.minutes_per_week)} / week${perHour == null ? '' : `<small>≈ ${isk(perHour)} ISK an hour</small>`}`,
+      trips == null ? '–' : `≈ ${duration(trips)} of trips / week${perHour == null ? '' : `<small>≈ ${isk(perHour)} ISK an hour of trips</small>`}${f.minutes_in_logins > 0 ? `<small>+ ${duration(f.minutes_in_logins)} in your logins</small>` : ''}`,
       `${count(t.colonies)} of ${count(t.slots_total)} slots${t.factories ? `<small>${count(t.factories)} factory planet${t.factories === 1 ? '' : 's'}</small>` : ''}`,
       f.characters_total ? `${count(f.characters_used)} of ${count(f.characters_total)}` : count(f.characters_used),
       systemsCell(t, f),

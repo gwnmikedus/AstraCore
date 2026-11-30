@@ -209,14 +209,14 @@
       const approaches = {
         passive: {
           title: 'A small routine. Room for everything else.',
-          description: 'Start with independent miner colonies and longer extractor programs. Keep pickups close together and the number of moving parts low.',
+          description: 'Start with independent miner colonies close together: few systems to visit, little to haul, few moving parts.',
           product: 'Proteins', tier: 'Produce P1',
           planets: 'Restart extractors. Pick up products.',
           tradeoff: 'Less upkeep; lower hourly extraction.',
         },
         balanced: {
           title: 'A little more industry. When it earns its keep.',
-          description: 'Combine miner output in factory colonies where the extra income justifies restocking. Your real plan takes that work on only when it earns what your goal asks per extra hour.',
+          description: 'Combine miner output in factory colonies where the extra income justifies restocking. Your real plan takes those trips on only when they earn what your goal asks per extra hour of flying.',
           product: 'Mechanical Parts', tier: 'Produce P2',
           planets: 'Restart, collect, and supply your factories.',
           tradeoff: 'More inputs to move; more value per cubic metre.',

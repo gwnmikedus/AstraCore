@@ -143,3 +143,12 @@ def test_real_comparison_api_retains_selling_recovery_steps(browser, eve, monkey
     card = next(event['card'] for event in events if 'card' in event)
     assert card['error_steps'] == ['area', 'sell', 'goal']
     assert events[-1] == {'done': True}
+
+
+def test_what_you_make_an_hour_is_saved_from_the_plan_result(browser, eve):
+    # #497: the "Worth your time?" form on the plan result saves through the wizard's save route
+    c = browser()
+    pid = setup(c, eve)
+    headers = {'X-CSRF-Token': csrf(c)}
+    response = c.post('/pi/api/save', json={'compare_isk_hour': 250e6}, headers=headers)
+    assert response.status_code == 200 and store.load_settings(pid).compare_isk_hour == 250e6

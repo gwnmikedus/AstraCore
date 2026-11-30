@@ -104,13 +104,14 @@ def test_time_weights_follow_the_goal():
     assert hour_value({"effort": 100, "hour_isk": 200e6}) == 0 and hour_value({}) == HOUR_DEFAULTS["balanced"]
     # below the ~150M ISK/h where a courier route from deep null planned nothing at all
     assert max(HOUR_DEFAULTS.values()) < 150e6
-    # the same minutes as the time estimate: 20 min per 60,000 m3, 5 min per system a character visits and 1.5 min
-    # per gate jump of its round, once per batch (extractors restart from anywhere, so logins don't add rounds),
-    # 3 min per factory restock per extractor cycle
+    # the same minutes as the time estimate (#497): 20 min per 60,000 m3 beyond a 45,000 m3 load per character stop,
+    # 3 min per system a character visits and 1.5 min per gate jump of its round, 1 min per colony pickup, once per
+    # batch (extractors restart from anywhere, so logins don't add rounds), 3 min per factory restock per visit
     w = time_weights(Settings(effort=0, ship_every_days=7, cycle_days=3))
     per_min = HOUR_DEFAULTS["passive"] / 60
-    assert w["isk_per_m3"] == pytest.approx(per_min * 20 / 60000)
-    assert w["isk_per_system"] == pytest.approx(per_min * 5 / 7) and w["isk_per_factory"] == pytest.approx(per_min * 3 / 3)
+    assert w["isk_per_m3"] == pytest.approx(per_min * 20 / 60000) and w["free_m3_per_visit"] == pytest.approx(45000 / 7)
+    assert w["isk_per_system"] == pytest.approx(per_min * 3 / 7) and w["isk_per_factory"] == pytest.approx(per_min * 3 / 7)
+    assert w["isk_per_colony"] == pytest.approx(per_min / 7) and w["isk_per_restock"] == pytest.approx(per_min * 3)
     assert w["isk_per_jump"] == pytest.approx(per_min * 1.5 / 7) and w["isk_per_minute"] == pytest.approx(per_min)
     assert time_weights(Settings(effort=0, ship_every_days=7, cycle_days=1))["isk_per_system"] == w["isk_per_system"]
     assert most["isk_per_jump"] == 0
@@ -795,3 +796,16 @@ def test_plans_link_feeders_to_their_factories(pi):
     assert all("feeds" in c and "value_at_factory" in c for c in res["colonies"])
     fed = {(f["character"], f["product"]) for c in res["colonies"] for f in c["feeds"]}
     assert fed and fed <= {(f["character"], f["product"]) for f in factories}
+
+
+def test_your_own_hour_rate_is_compared_with_never_planned_with():
+    # #497: what you make an hour elsewhere only feeds the "Worth your time?" comparison. A ratting rate charged on
+    # every trip empties plans (#464), so it never changes the weights or the plan cache key, and stays live.
+    from astracore.modules.pi.settings import LIVE_FIELDS
+    mine = Settings(effort=50, compare_isk_hour=250e6)
+    assert time_weights(mine) == time_weights(Settings(effort=50))
+    assert mine.solve_json() == Settings(effort=50).solve_json()
+    assert "compare_isk_hour" in LIVE_FIELDS
+    s = Settings()
+    s.update({"compare_isk_hour": "-5"})
+    assert s.compare_isk_hour == 0

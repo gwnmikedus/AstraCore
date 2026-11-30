@@ -220,7 +220,6 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         u = use[j]
         if j in z:
             prob += z[j] <= n[j]
-            fac.append(n[j])
             # One restock per extractor cycle: the launchpad/storage space must hold a full cycle of
             # inputs (and of the products made meanwhile), so run the factory no faster than that.
             per_cycle = max(eco.m3(pi, st.inputs), eco.m3(pi, st.out)) * cycle
@@ -244,6 +243,8 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             # fewer rounds than a colony needs) keep that a handful of rows per system
             fill = (max(fill, cycle) if st.inputs else fill) // 0.5 * 0.5
         sooner = 1 / compare.visit_every_days(s, [fill]) - 1 / compare.visit_every_days(s)
+        if j in z:   # restocked once per visit, at its own rhythm (compare.restocks_per_week, #497)
+            fac.append(n[j] / compare.visit_every_days(s, [fill]))
         if sooner > 1e-9:
             tight[sys_of[j]].append((sooner, n[j]))
 
@@ -341,7 +342,10 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         trip_cost.append(legs[hub]["isk"] / days * n_trips)
         if hub in contract_legs:
             contract_n[hub] = n_trips
-    travel = _travel(prob, w, dist, scope, y, by_planet, by_system, tight, n_chars, max_slots, per_planet)
+    travel, visits = _travel(prob, w, dist, scope, y, by_planet, by_system, tight, n_chars, max_slots, per_planet)
+    # Hauling beyond the load each character's round carries anyway (compare.HAULER_LOAD_M3, #497)
+    haul_extra = pulp.LpVariable("haul_extra", lowBound=0)
+    prob += haul_extra >= pulp.lpSum(m3) - w["free_m3_per_visit"] * pulp.lpSum(visits.values())
     # The round trip to a courier pickup a few gates from the drop-off (#475): products that go by courier out to it,
     # couriered inputs collected there, a whole number of round trips per batch in the self-haul ship's loads.
     stage = w.get("stage_trip") or {}
@@ -359,10 +363,10 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             trip_cost.append(stage["isk"] / days * n_stage)
     keep = 1.0  # values are already net of taxes, courier and buyback cuts
     prob += (pulp.lpSum(worth) * keep
-             - spend - pulp.lpSum(trip_cost) - pulp.lpSum(tax) - w["isk_per_m3"] * pulp.lpSum(m3)
+             - spend - pulp.lpSum(trip_cost) - pulp.lpSum(tax) - w["isk_per_m3"] * haul_extra
              - travel
-             - w["isk_per_factory"] * pulp.lpSum(fac)
-             - 1.0 * pulp.lpSum(n.values()))  # tie-breaker: never place a colony that adds nothing
+             - w["isk_per_restock"] * pulp.lpSum(fac)
+             - (w["isk_per_colony"] + 1.0) * pulp.lpSum(n.values()))  # pickups; +1: never place a colony that adds nothing
     for vars_ in by_planet.values():
         prob += pulp.lpSum(vars_) <= per_planet
     # The factories of a system fit on its planets exactly when they fit in the room the miners leave:
@@ -495,17 +499,20 @@ def _rounds_cost_more(pi: PIData, s: Settings, w: dict, cands: List[tuple], plan
         if pid is None or k or pid in used or st.inputs:
             continue
         sid = planets[pid]["system_id"]
+        # its cargo rides along in the round's hauler load (compare.HAULER_LOAD_M3); its pickup counts with the stop
         value = (sum(prices.get(t, 0.0) * q for t, q in st.out.items())
-                 - eco.export_tax(pi, s, st.out, poco.get(sid)) - w["isk_per_m3"] * eco.m3(pi, st.out))
+                 - eco.export_tax(pi, s, st.out, poco.get(sid)))
         best[sid][pid] = max(value, best[sid].get(pid, value))
-    pods = {sid: sum(sorted((v for v in vals.values() if v > 0), reverse=True)[:room]) for sid, vals in best.items()}
-    return (any(v > 0 for v in pods.values())
-            and all(v <= w["isk_per_system"] + w["isk_per_jump"] * 2 * dist[sid] for sid, v in pods.items()))
+    pods = {sid: sorted((v for v in vals.values() if v > 0), reverse=True)[:room] for sid, vals in best.items()}
+    return (any(pods.values())
+            and all(sum(v) <= w["isk_per_system"] + w["isk_per_jump"] * 2 * dist[sid] + w["isk_per_colony"] * len(v)
+                    for sid, v in pods.items()))
 
 
 def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict, by_planet: dict,
             by_system: dict, tight: dict, n_chars: int, max_slots: int, per_planet: int):
-    """The characters' visit rounds as ISK a day for the objective (compare.travel_minutes at the goal's value).
+    """The characters' visit rounds as ISK a day for the objective (compare.travel_minutes at the goal's value),
+    and the character stops per system (`visits`), each of which carries a hauler load.
 
     Every character flies a round from the drop-off through the systems of its colonies, once per batch.
     Stage 1 has no characters yet, so it counts them from below (as a fraction: whole counts made the solve slower
@@ -542,7 +549,7 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
             prob += extra >= rate * used
         sooner.append(w["isk_per_minute"] * compare.travel_minutes(1, 2 * dist[sid]) * extra)
     return (w["isk_per_system"] * pulp.lpSum(visits.values())
-            + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + pulp.lpSum(sooner))
+            + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + pulp.lpSum(sooner)), visits
 
 
 # ----------------------------------------------------------------------------- stage 2

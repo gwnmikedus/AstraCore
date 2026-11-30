@@ -10,7 +10,7 @@ const guide = fs.readFileSync('src/astracore/static/js/guide.js', 'utf8');
 function fixture(hour = 90e6) {
   const ctx = {
     results: {}, value: (step, r) => r.totals.isk_per_day,
-    minutesPerWeek: (o, r) => r.minutes, iskPerHour: () => hour, iskRound: v => `${Math.round(v / 1e6)}M`, goalLabel: () => 'Set and forget',
+    loginMinutes: () => null, tripMinutes: (o, r) => r.minutes, iskPerHour: () => hour, iskRound: v => `${Math.round(v / 1e6)}M`, goalLabel: () => 'Set and forget',
     optOf: (step, id) => step.options.find(o => o.id === id),
     isk: v => `${v / 1e6}M`, esc: String, AC: {icon: () => ''}, cannotChangeHTML: () => '',
   };
@@ -45,7 +45,7 @@ test('a plan with colonies stays suggestible, also when it shows 0 ISK on a sell
 });
 
 test('an empty plan\'s card says why, naming the goal and what it asks per extra hour', () => {
-  assert.match(fixture().ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns enough for the work it adds .* at Set and forget, which asks 90M ISK per extra hour\. Maximum ISK at Goal takes any income\./);
+  assert.match(fixture().ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns enough for the trips it adds .* at Set and forget, which asks 90M ISK per extra hour of trips\. Maximum ISK at Goal takes any income\./);
   assert.match(fixture(0).ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns anything after its costs\./);
 });
 

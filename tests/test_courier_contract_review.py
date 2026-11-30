@@ -180,3 +180,35 @@ def test_a_product_riding_a_contract_the_plan_pays_costs_no_contract_more():
     a = demand.assess(PI, s, books, history, sp, rows, units)
     solved = {t: selling.channel_values(PI, s, books, t, HOME, local=False, origin=HOME)["jita_buy"] for t in units}
     assert WATER not in demand.realistic_values(a, solved)
+
+
+# Last pre-merge review: a held batch still has its leg's contract in the headline (the solve charges it), so its
+# own channel must not be charged the contract again; only a batch no courier pays for (`unpaid`) is left out.
+def _held_p4_case(batch_extra):
+    flat_quotes(925e6)
+    s = Settings(hub_system=HOME, use_amarr=False, use_buyback=False, use_sell_orders=False, use_local=False,
+                 use_coalition=False, ship_every_days=7)
+    books = {P4: {"jita_buy": 30e6, "jita_buy_depth": [[30e6, 1_000_000]]}}
+    history = {"jita": {P4: {"avg_volume": 30.0, "days": 30, "window": 30, "price_cv": 0.01}}}
+    units = {P4: 10.0}
+    sp = {"every_days": 7, "origin": HOME, "dropoff": HOME,
+          "batches": [{"channel": "jita_buy", "items": {PI.name(P4): 70}, **batch_extra}]}
+    paid = selling.contract_paid_legs(sp)
+    rows = selling.compare_table(PI, s, books, HOME, [P4], local=False, origin=HOME, history=history,
+                                 units_per_day=units, paid_legs=paid)
+    solved = selling.channel_values(PI, s, books, P4, HOME, local=False, origin=HOME)["jita_buy"]
+    return paid, demand.realistic_values(demand.assess(PI, s, books, history, sp, rows, units), {P4: solved})
+
+
+def test_a_held_batch_on_a_paid_leg_is_not_charged_its_contract_again():
+    paid, real = _held_p4_case({"hold": True})
+    assert paid == {"jita"}
+    assert P4 not in real                       # no cut: the headline already pays this leg's contract
+
+
+def test_an_unpaid_batch_does_not_make_its_leg_paid():
+    flat_quotes(925e6)
+    sp = {"origin": HOME, "batches": [{"channel": "jita_buy", "items": {"x": 1}, "hold": True, "unpaid": True}]}
+    assert selling.contract_paid_legs(sp) == set()
+    sp["batches"].append({"channel": "jita_sell", "items": {"y": 1}, "hold": True})
+    assert selling.contract_paid_legs(sp) == {"jita"}

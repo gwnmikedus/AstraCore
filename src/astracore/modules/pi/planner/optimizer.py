@@ -1476,9 +1476,13 @@ def alternatives(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], 
         out.append({"code": code, "name": name, "effort": effort, "error": res.get("error"),
                     "totals": res.get("totals", {}),
                     "mix": _mix(res.get("colonies", []))})
-    # Valuing time lower must never show less ISK. Stage 2 (fitting chains onto characters) and the
-    # solver's small optimality gap can make such a plan come out a little lower; in that case show
-    # the better plan for that option and point its card at that goal.
+    return mark_dominated(out)
+
+
+def mark_dominated(out: List[dict]) -> List[dict]:
+    """Goal cards (ALTERNATIVES order, in place): valuing time lower must never show less ISK. Stage 2 (fitting
+    chains onto characters) and the solver's small optimality gap can make such a plan come out a little lower; in
+    that case show the better plan for that option and point its card at that goal."""
     best = None
     for a in out:
         isk = a["totals"].get("isk_per_day")

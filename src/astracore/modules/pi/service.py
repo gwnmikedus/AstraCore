@@ -1392,6 +1392,20 @@ async def refresh_plan(profile_id: int, s: Settings, wanted, deadline: float, ga
     return None
 
 
+async def goal_cards(profile_id: int, s: Settings) -> List[dict]:
+    """The Advanced page's "Compare the three goals": `s` planned for each goal (optimizer.ALTERNATIVES) with `solve`,
+    the plan result's own pipeline (demand re-plan, couriers, isotopes) and cache, so a card shows exactly the plan
+    that clicking it loads."""
+    out = []
+    for code, name, effort in optimizer.ALTERNATIVES:
+        ss = copy.deepcopy(s)
+        ss.effort, ss.hour_isk = effort, -1.0
+        res = await solve(profile_id, ss)
+        out.append({"code": code, "name": name, "effort": effort, "error": res.get("error"),
+                    "totals": res.get("totals", {}), "mix": optimizer._mix(res.get("colonies", []))})
+    return optimizer.mark_dominated(out)
+
+
 def whatif_summary(res: dict, s: Optional[Settings] = None) -> dict:
     """One comparison row: totals plus effort (`minutes_per_week` for settings `s`) and uncertainty."""
     if "error" in res:

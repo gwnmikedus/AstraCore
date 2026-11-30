@@ -144,6 +144,23 @@ def test_realistic_values_price_flagged_batches_at_what_buyers_pay(pi):  # noqa:
     assert demand.realistic_values(held, {BIOCELLS: row["immediate"]["quoted_net"]}) == real
 
 
+def test_lowball_orders_are_no_room_for_an_alternative(pi):  # noqa: F811
+    """A market with 100 real buyers and a 1-ISK order for 10 million units can't take a 20,000-unit batch: the
+    lowball order is no buyer for the alternative either, so the short batch isn't valued at that market's price."""
+    s = Settings(use_buyback=False, use_local=False, use_amarr=True)
+    out = {}
+    for name, amarr in (("real", [[9500.0, 1_000_000]]), ("lowball", [[9500.0, 100], [1.0, 10_000_000]])):
+        d = assess(pi, s, books(jita_buy_depth=[[10000.0, 300]], amarr_buy_depth=amarr), history(), "7G-QIG",
+                   {BIOCELLS: 20_000})
+        row = d["rows"][0]
+        out[name] = (row, demand.realistic_values(d, {BIOCELLS: row["immediate"]["quoted_net"]}))
+    assert out["real"][0]["alternative"]["channel"] == "amarr_buy"
+    row, real = out["lowball"]
+    assert row["status"] == "short" and row["alternative"] is None
+    assert real[BIOCELLS] == pytest.approx(300 * row["immediate"]["avg_net"] / 20_000, rel=1e-3)   # nothing else
+    assert real[BIOCELLS] < out["real"][1][BIOCELLS]
+
+
 def test_a_held_slow_batch_is_flagged_and_valued_down(pi):  # noqa: F811
     """A batch held back (the courier fee eats it) that takes months to sell is flagged like any other, with an
     alternative, and re-planning values it at what it really fetches within the shipping cycle."""

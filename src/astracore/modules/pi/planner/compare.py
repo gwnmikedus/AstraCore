@@ -71,6 +71,12 @@ def flies_together(settings: Any) -> bool:
     return bool(_get(settings, "fly_together", False))
 
 
+def rounds_anyway(settings: Any) -> bool:
+    """Whether the pilot is out in the travel range anyway (ratting, roaming, patrolling): a stop at a colony's system
+    and the gates there are on their way, not a PI trip. The customs-office pickups, restocks and hauling still are."""
+    return bool(_get(settings, "rounds_anyway", False))
+
+
 def fleet_order(fills: Dict[Any, Iterable[Optional[float]]]) -> List[Any]:
     """Characters from the one whose colonies need a visit soonest (`fills`: each character's colonies' fill days,
     upkeep.fill_days) to the most relaxed, then by id. visit_every_days never orders them differently, whatever the
@@ -193,7 +199,7 @@ def effort_parts(totals: dict, settings: Any, characters: int, stage_jumps: int 
         "purchases": rounds * MIN_PER_PURCHASE if float(totals.get("buy_isk_per_day") or 0) > 0 else 0.0,
         "sell_orders": float(MIN_SELL_ORDERS_WEEK) if _get(settings, "use_sell_orders", False) else 0.0,
         "pickups": rounds * colonies * MIN_PER_PICKUP,
-        "travel": travel,
+        "travel": 0.0 if rounds_anyway(settings) else travel,
         "haul": extra_m3 / 60000 * MIN_PER_60K_M3,
         "restocks": restocks * MIN_PER_RESTOCK,
         "transfers": int(totals.get("transfers") or 0) * rounds * MIN_PER_TRANSFER,

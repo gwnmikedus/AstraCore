@@ -7,8 +7,8 @@ const vm = require('node:vm');
 const guide = readFileSync('src/astracore/static/js/guide.js', 'utf8');
 const code = guide.slice(guide.indexOf('function worthHTML(res)'), guide.indexOf('function showWorth(res)'));
 
-function worth(res, rate, goal = 'balanced') {
-  const context = {st: {compare_isk_hour: rate}, goalId: () => goal, esc: String, isk: v => `${Math.round(v / 1e6)}M`,
+function worth(res, rate, goal = 'balanced', extra = {}) {
+  const context = {st: {compare_isk_hour: rate, ...extra}, goalId: () => goal, esc: String, isk: v => `${Math.round(v / 1e6)}M`,
     iskRound: v => `${Math.round(v / 1e6)}M`, duration: m => `${m} min`,
     AC: {icon: () => '', hourlyIsk: (week, min) => min > 0 ? week / (min / 60) : null}};
   vm.createContext(context);
@@ -41,4 +41,11 @@ test('trips that earn more than your own rate are worth it outright', () => {
 test('no verdict without trips or income', () => {
   assert.equal(worth({totals: {isk_per_week: 0}, facts: {minutes_on_trips: 40}}, 40e6), '');
   assert.equal(worth({totals: {isk_per_week: 1e6}, facts: {}}, 40e6), '');
+});
+
+test('out in the travel range anyway: the flying is not in the trips, and it says so', () => {
+  const html = worth(PLAN, 0, 'balanced', {rounds_anyway: true});
+  assert.match(html, /of trips \(customs-office pickups, hauling and restocks\)/);
+  assert.match(html, /Flying through your travel range isn’t in it: you’re out there anyway\./);
+  assert.match(worth(PLAN, 0), /of trips \(stops, customs-office pickups/);
 });

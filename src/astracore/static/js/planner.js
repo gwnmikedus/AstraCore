@@ -35,6 +35,7 @@ function init() {
   $('max_systems').value = S.max_systems === 0 ? 11 : S.max_systems;
   $('cross_character').checked = !!S.cross_character;
   $('fly_together').checked = !!S.fly_together;
+  $('rounds_anyway').checked = !!S.rounds_anyway;
   $('buy_inputs').checked = !!S.buy_inputs;
   $('input_budget_b').value = (+S.input_budget_isk || 0) / 1e9;
   $('input_budget_b').disabled = !S.buy_inputs;
@@ -67,7 +68,7 @@ function state() {
   return {
     auto_area: $('auto_area').checked, effort: S.effort, max_tier: S.max_tier, max_systems: ms >= 11 ? 0 : ms,
     max_jumps: +$('max_jumps').value, cycle_days: +$('cycle_days').value, per_planet: +$('per_planet').value,
-    cross_character: $('cross_character').checked, cross_character_set: crossSet, fly_together: $('fly_together').checked,
+    cross_character: $('cross_character').checked, cross_character_set: crossSet, fly_together: $('fly_together').checked, rounds_anyway: $('rounds_anyway').checked,
     hub_system: $('hub_system').value,
     buy_inputs: $('buy_inputs').checked, input_budget_isk: Math.max(0, +$('input_budget_b').value || 0) * 1e9,
     product_blacklist: neverNames(), ship_every_days: +$('ship_every_days').value,
@@ -228,7 +229,7 @@ init();
 for (const k of ['max_systems', 'max_jumps', 'cycle_days', 'per_planet', 'ship_every_days']) $(k).addEventListener('input', () => schedule());
 document.querySelectorAll('#goal button').forEach(b => b.onclick = () => { setGoal(b.dataset.v); schedule(0); });
 $('auto_area').addEventListener('change', () => { $('hub_system').disabled = $('auto_area').checked; schedule(0); });
-for (const k of ['cross_character', 'fly_together', 'hub_system', ...CHANNELS]) $(k).addEventListener('change', () => schedule(0));
+for (const k of ['cross_character', 'fly_together', 'rounds_anyway', 'hub_system', ...CHANNELS]) $(k).addEventListener('change', () => schedule(0));
 $('cross_character').addEventListener('change', () => { crossSet = true; });
 $('buy_inputs').addEventListener('change', () => { $('input_budget_b').disabled = !$('buy_inputs').checked; schedule(0); });
 $('input_budget_b').addEventListener('change', () => schedule(0));

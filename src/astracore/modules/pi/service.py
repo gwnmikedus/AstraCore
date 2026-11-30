@@ -605,6 +605,17 @@ def _honest_isk(res: dict, used: Dict[int, float]) -> float:
         if x["type_id"] in over)
 
 
+def capped_channels(channels: Optional[Dict[int, Dict[str, float]]], values: Dict[int, float],
+                    base: Dict[int, float]) -> Optional[Dict[int, Dict[str, float]]]:
+    """selling.sell_channels for a re-plan (#485): the solve weighs a product sold on your own trip by its channel
+    values, not by `values`, so a product the demand check valued down gets no channel above that value either.
+    `base` = the quoted values (each product's best channel); unchanged when `values` is `base`."""
+    if not channels or values is base:
+        return channels
+    return {t: {c: min(v, values[t]) for c, v in ch.items()} if values.get(t, math.inf) < base.get(t, math.inf)
+            else ch for t, ch in channels.items()}
+
+
 def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
     """Plan around thin markets: while the chosen mix sells a product above what the demand check says its batch
     fetches, solve again with every product flagged so far valued at that (at most REPLAN_PASSES more solves, so a
@@ -883,7 +894,7 @@ def _run_plan(ctx) -> dict:
     def solve_with(values):
         r = optimizer.plan(ctx["pi"], s, ctx["area"], ctx["systems"], ctx["chars"], values,
                            ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"),
-                           ctx.get("sell_channels"))
+                           capped_channels(ctx.get("sell_channels"), values, base))
         if "error" not in r:
             _sell_side(ctx, r)
             _buy_side(ctx, r)

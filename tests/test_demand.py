@@ -212,6 +212,27 @@ def _counting(monkeypatch):
     return calls
 
 
+def test_a_replan_caps_the_channel_values_the_solve_weighs_too(pi, monkeypatch):  # noqa: F811
+    """#485: the solve weighs a product sold on your own trip by its channel values, so a re-plan that only lowered
+    `values` left a thin self-hauled product at its quote. The re-plan's solve gets no channel above the value."""
+    seen = []
+    real = optimizer.plan
+
+    def plan(*a, **kw):
+        seen.append(a[11])
+        return real(*a, **kw)
+    monkeypatch.setattr(optimizer, "plan", plan)
+    ctx = _ctx(pi, [[2000.0, 500]])
+    other = OTHER_P1[0]
+    ctx["sell_channels"] = {BIOFUELS: {"jita_self": 2100.0, "jita_buy": 1910.0}, other: {"jita_buy": 760.0}}
+    service.run_plan(ctx)
+    assert len(seen) == 2 and seen[0] is ctx["sell_channels"]            # the first solve: the quotes as they are
+    marked = seen[1][BIOFUELS]
+    assert max(marked.values()) < 1910.0 and marked["jita_self"] == marked["jita_buy"]
+    assert seen[1][other] == {"jita_buy": 760.0}                          # products not valued down stay
+    assert service.capped_channels(None, {BIOFUELS: 1.0}, {BIOFUELS: 2.0}) is None
+
+
 def test_plan_moves_off_a_market_that_cannot_take_the_batch(pi, monkeypatch):  # noqa: F811
     calls = _counting(monkeypatch)
     res = service.run_plan(_ctx(pi, [[2000.0, 500]]))       # 500 buyers for thousands of units a week

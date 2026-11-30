@@ -1,6 +1,8 @@
 """AstracorePI routing and the shared number formatter."""
 from __future__ import annotations
 
+import re
+
 from astracore import db
 from astracore.core import fmt
 from astracore.modules.pi import store
@@ -130,6 +132,9 @@ def test_operate_shows_the_upkeep_schedule(browser, eve, monkeypatch):
     assert "Precious Metals" in html and "doesn't send reminders" in html
     assert "50% of planned 480" in html and "not in the active plan" in html
     assert '<caption>Colony visits and upkeep</caption>' in html
+    # restarts work from anywhere: the rhythm tells them apart from the visits (collect, restock) they don't need
+    assert "Extractors restart from anywhere" in html and re.search(r"restart every \d+\.\d days", html)
+    assert re.search(r"restock every \d+\.\d days", html) and re.search(r"collect at least every \d+\.\d days", html)
     assert '<caption>Extractor restart times</caption>' in html
     assert "3.0 h · soon" in html
 

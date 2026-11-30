@@ -44,9 +44,15 @@ function fillYieldBand(base = {}) {
     const r = await AC.post(API + '/sensitivity', {base});
     if (!el.isConnected || r.superseded) return;
     const rows = (r.rows || []).filter(x => !x.error);
-    el.textContent = rows.length ? 'At ' + rows.map(x => `${x.factor}× the yield this plan makes ${isk(x.isk_per_day)}/day`).join(', at ') + '.'
+    el.textContent = rows.length ? 'At ' + rows.map(yieldBandPart).join(', at ') + '.'
       : 'The range is unavailable right now.';
   };
+}
+// One part of the range sentence. A re-plan that places nothing (colonies: 0) earns nothing because no colony
+// pays for the time it takes at that yield, never a bare "0/day".
+function yieldBandPart(x) {
+  return x.colonies === 0 ? `${x.factor}× the yield no colony earns the time its trips take, so the plan places none`
+    : `${x.factor}× the yield this plan makes ${isk(x.isk_per_day)}/day`;
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('button.send-route'); if (!b) return;
@@ -277,10 +283,11 @@ function assumptionsHTML(res) {
   return `<section class="warnbox plan-assumptions" id="plan-assumptions" aria-labelledby="plan-assumptions-title">
     <h6 id="plan-assumptions-title">${AC.icon('info')} Assumptions behind these numbers</h6><ul>${list.join('')}</ul></section>`;
 }
-// One "visit every … · buffer" line in each card's header when every colony of the plan shares it, instead of one
-// per row. Decided for the whole plan, so every character card has the same layout.
+// One "restart every … · collect / restock every …" line in each card's header when every colony of the plan shares
+// it, instead of one per row. Decided for the whole plan, so every character card has the same layout. Restarts
+// work from anywhere (the upkeep "?" says so); collecting and restocking need a visit.
 function sharedUpkeep(colonies) {
-  const key = c => c.upkeep && c.upkeep.visit_every_days ? `${c.kind === 'miner' ? 'visit' : 'restock'}|${c.upkeep.visit_every_days}|${c.upkeep.capacity_m3}` : '';
+  const key = c => c.upkeep && (c.upkeep.visit_every_days || c.upkeep.restart_every_days) ? upkeepLine(c) : '';
   const first = colonies.length ? key(colonies[0]) : '';
   return first && colonies.every(c => key(c) === first) ? colonies[0] : null;
 }
@@ -289,7 +296,12 @@ function extracts(c) {
   return !!(c.p0 && c.p0.length);
 }
 function upkeepLine(c) {
-  return `${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(c.upkeep.visit_every_days, 1)} days · ${m3(c.upkeep.capacity_m3)} buffer`;
+  const u = c.upkeep;
+  if (u.restart_every_days === undefined)   // saved before restarts were told apart (#481): its own line
+    return `${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(u.visit_every_days, 1)} days · ${m3(u.capacity_m3)} buffer`;
+  const visit = u.visit_every_days ? `${c.kind === 'miner' ? 'collect at least' : 'restock'} every ${num(u.visit_every_days, 1)} days: ${m3(u.capacity_m3)} storage` : '';
+  const restart = c.kind === 'miner' && u.restart_every_days ? `restart every ${num(u.restart_every_days, 1)} days` : '';
+  return [restart, visit].filter(Boolean).join(' · ');
 }
 // Why a factory runs below full speed. A storage-bound one (#406) says so and that its plants
 // finish each load early, so the plan's daily figure is an average, not the plants' speed.
@@ -375,7 +387,7 @@ function planHTML(res, opts = {}) {
         <td><div class="cellimg">${AC.structureImg(c.kind === 'miner' ? 'miner' : (c.tier === 4 ? 'factory_p4' : 'factory'), 24)}<div>${AC.externalLink(c.template_url, c.template, {cls: `kind-${c.kind}`})}
             ${c.p0.length ? `<br><span class="muted">extract ${c.p0.map(esc).join(', ')}</span>` : ''}
             ${paceHTML(c)}
-            ${!shared && c.upkeep && c.upkeep.visit_every_days ? `<br><span class="muted">${upkeepLine(c)}</span>` : ''}
+            ${!shared && c.upkeep && (c.upkeep.visit_every_days || c.upkeep.restart_every_days) ? `<br><span class="muted">${upkeepLine(c)}</span>` : ''}
             ${colonyNotesHTML(c)}</div></div></td>
         <td><span class="itemlist">${outs}</span> <span class="muted">P${c.tier}</span></td>
         ${needs ? `<td class="muted">${ins || '-'}</td>` : ''}

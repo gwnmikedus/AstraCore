@@ -18,10 +18,10 @@ GLOSSARY_URL = "/pi/glossary"
 GLOSSARY: List[Dict[str, str]] = [
     {"id": "isk-vs-time", "term": "ISK versus your time",
      "text": "PI earns while you're offline, and the work it does ask fits in time you often wouldn't rat or mine "
-             "anyway, so AstraCore doesn't price your time at your ratting rate. Your colonies always run: free slots "
-             "get used. What your goal sets is how much extra work has to earn before the planner takes it on: more "
-             "hauling, extra systems on your pickup round and factory restocks. Set and forget asks about 90M ISK for "
-             "each extra hour, Balanced about 45M, and Maximum ISK takes any extra ISK. The advice says what the extra "
+             "anyway, so AstraCore doesn't price your time at your ratting rate. What your goal sets is how much extra "
+             "work has to earn before the planner takes it on: more hauling, extra systems and the jumps to them, "
+             "and factory restocks, so a slot can stay free when nothing near enough pays for the trip. Set and "
+             "forget asks about 90M ISK for each extra hour, Balanced about 45M, and Maximum ISK takes any extra ISK. The advice says what the extra "
              "ISK pays per extra hour, so you can hold it against what you'd earn otherwise. This weighing never comes "
              "off the income shown. That's why a plan can leave a little ISK on the table: it's the one that saves you "
              "time. A wider "
@@ -30,8 +30,9 @@ GLOSSARY: List[Dict[str, str]] = [
              "about the same."},
     {"id": "time-estimate", "term": "Your time per week",
      "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It adds up extractor "
-             "restarts, logins, pickups, systems visited, the volume hauled, factory restocks, transfers and "
-             "contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
+             "restarts, logins, pickups, each character's round through its systems and the gate jumps on the "
+             "way, the trip to a courier pickup away from your drop-off, the volume hauled, factory restocks, "
+             "transfers and contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
     {"id": "p0-p4", "term": "P0 to P4",
      "text": "The tiers of PI products. P0 is the raw resource your extractors pull from a planet. A miner colony "
              "turns it into P1. Factory colonies combine P1 into P2, P2 into P3, and P3 (sometimes with P1) into P4. "
@@ -138,13 +139,16 @@ def time_note() -> str:
     """How the time estimate adds up: the minutes from planner/compare.py, so they can't drift apart."""
     c = compare
     return (f"A rough yardstick, the same for every answer: {_num(c.MIN_PER_RESTART)} min per extractor restart, "
-            f"{_num(c.MIN_PER_LOGIN)} min per character login, {_num(c.MIN_PER_PICKUP)} min per colony pickup and "
-            f"{_num(c.MIN_PER_SYSTEM_VISIT)} min per system on each pickup round, {_num(c.MIN_PER_60K_M3)} min per "
-            f"60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory restock, {_num(c.MIN_PER_TRANSFER)} min "
-            f"per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per batch and {_num(c.MIN_PER_PURCHASE)} min "
-            f"to buy and courier bought inputs per restock (+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell "
-            f"orders). When the courier picks up a few jumps away, each batch adds a round trip there at "
-            f"{_num(c.MIN_PER_JUMP)} min per jump.")
+            f"{_num(c.MIN_PER_LOGIN)} min per character login, {_num(c.MIN_PER_PICKUP)} min per colony pickup, "
+            f"{_num(c.MIN_PER_60K_M3)} min per 60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory "
+            f"restock, {_num(c.MIN_PER_TRANSFER)} min per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per "
+            f"batch and {_num(c.MIN_PER_PURCHASE)} min to buy and courier bought inputs per restock "
+            f"(+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders). Restarts work from anywhere, but "
+            f"goods only move through a customs office with the character there: for each batch, or sooner when a "
+            f"colony's storage fills or a factory needs restocking, each character flies a round from the drop-off "
+            f"through the systems of its colonies, {_num(c.MIN_PER_SYSTEM_VISIT)} min per system it stops in (a "
+            f"system two characters visit counts twice) and {_num(c.MIN_PER_JUMP)} min per gate jump. When the "
+            f"courier picks up away from your drop-off, each batch adds the trip there too.")
 
 
 def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = False) -> Dict[str, Dict[str, str]]:
@@ -190,10 +194,11 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
                   "text": f"Your colonies extracting the same resource on one planet share its deposits: the second "
                           f"one is counted at {second}% of the first, the third at {third}%. Put their extractor "
                           f"heads on different hotspots."},
-        "upkeep": {"label": "What do restock and buffer mean?", "more": "restock",
-                   "text": "A factory runs on inputs you bring it: each restock drops off enough for the days its "
-                           "buffer (launchpads and storage) can hold. Miners fill the same space with products, "
-                           "so collect before it's full."},
+        "upkeep": {"label": "What do restart, collect and restock mean?", "more": "restock",
+                   "text": "Extractors restart from anywhere, no need to fly there. A miner fills its storage "
+                           "(launchpads and storage facilities) with products: collect them at the customs office "
+                           "before it's full. A factory runs on inputs you bring it: each restock drops off enough "
+                           "for the days its storage can hold, and like collecting it needs you in the system."},
         "courier": {"label": "Courier or haul it yourself?", "more": "self-haul",
                 "text": "The plan ships through a courier: a contract from its pickup to Jita, Amarr "
                         "or a coalition market, priced per m³ plus collateral with a minimum fee. Your own trip saves the "

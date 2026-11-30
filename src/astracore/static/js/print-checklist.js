@@ -24,8 +24,11 @@
         <table><thead><tr><th class="tick" aria-label="Done"></th><th>Planet</th><th>Template</th><th>Makes</th><th>Upkeep</th><th>Action</th></tr></thead><tbody>`;
       for (const c of mine) {
         const makes = Object.keys(c.out_per_day || {}).map(esc).join(', ');
-        const every = c.upkeep && c.upkeep.visit_every_days
-          ? `${c.kind === 'miner' ? 'Visit' : 'Restock'} every ${num(c.upkeep.visit_every_days, c.upkeep.visit_every_days % 1 ? 1 : 0)} d` : '';
+        const u = c.upkeep || {}, days = d => num(d, d % 1 ? 1 : 0);
+        const every = c.kind !== 'miner' ? (u.visit_every_days ? `Restock every ${days(u.visit_every_days)} d` : '')
+          : u.restart_every_days === undefined ? (u.visit_every_days ? `Visit every ${days(u.visit_every_days)} d` : '')
+          : [u.restart_every_days ? `Restart every ${days(u.restart_every_days)} d` : '',
+             u.visit_every_days ? `collect within ${days(u.visit_every_days)} d` : ''].filter(Boolean).join(', ');
         h += `<tr><td class="tick"><span class="tickbox" aria-hidden="true"></span></td>
           <td class="planet">${esc(c.planet)}<small>${esc(c.planet_type || '')}${c.security != null ? ` · sec ${esc(String(c.security))}` : ''}</small></td>
           <td>${esc(c.template || '')}<small>Template by DalShooth</small>

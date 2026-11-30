@@ -34,9 +34,9 @@ const SELL = {
 const autoTeamwork = st => !st.cross_character && !st.cross_character_set && +st.max_tier >= 3 && PLANNABLE > 1;
 const STEPS = [
   {id: 'goal', title: 'Goal', q: 'What do you want from PI?', isGoal: true,
-   intro: 'PI costs time: every planet needs a visit to restart extractors, and everything you make has to be hauled to where it sells. ' +
-          'Your goal sets how much extra work has to earn before the planner takes it on: more hauling, extra systems and factory restocks. ' +
-          'Set and forget asks the most of it, Balanced less, and Maximum ISK takes any extra ISK. Your colonies themselves always run: free slots get used, because they earn while you’re offline.',
+   intro: 'PI costs time: extractors need restarting (from anywhere), and every system with your colonies needs a trip to collect and restock, with everything hauled to where it sells. ' +
+          'Your goal sets how much extra work has to earn before the planner takes it on: more hauling, extra systems and the jumps to them, and factory restocks. ' +
+          'Set and forget asks the most of it, Balanced less, and Maximum ISK takes any extra ISK, so with the first two a slot can stay free when nothing near enough pays for the trip.',
    options: [
      {id: 'passive', icon: 'moon', label: 'Set and forget', patch: {effort: 0}, blurb: 'Simple colonies, longer programs, and fewer pickup stops. Keep maintenance predictable.'},
      {id: 'balanced', icon: 'scale', label: 'Balanced', patch: {effort: 50}, blurb: 'Extra work only where it clearly pays off.'},

@@ -104,12 +104,16 @@ def test_time_weights_follow_the_goal():
     assert hour_value({"effort": 100, "hour_isk": 200e6}) == 0 and hour_value({}) == HOUR_DEFAULTS["balanced"]
     # below the ~150M ISK/h where a courier route from deep null planned nothing at all
     assert max(HOUR_DEFAULTS.values()) < 150e6
-    # the same minutes as the time estimate: 20 min per 60,000 m3, 5 min per system per pickup round,
+    # the same minutes as the time estimate: 20 min per 60,000 m3, 5 min per system a character visits and 1.5 min
+    # per gate jump of its round, once per batch (extractors restart from anywhere, so logins don't add rounds),
     # 3 min per factory restock per extractor cycle
     w = time_weights(Settings(effort=0, ship_every_days=7, cycle_days=3))
     per_min = HOUR_DEFAULTS["passive"] / 60
     assert w["isk_per_m3"] == pytest.approx(per_min * 20 / 60000)
     assert w["isk_per_system"] == pytest.approx(per_min * 5 / 7) and w["isk_per_factory"] == pytest.approx(per_min * 3 / 3)
+    assert w["isk_per_jump"] == pytest.approx(per_min * 1.5 / 7) and w["isk_per_minute"] == pytest.approx(per_min)
+    assert time_weights(Settings(effort=0, ship_every_days=7, cycle_days=1))["isk_per_system"] == w["isk_per_system"]
+    assert most["isk_per_jump"] == 0
     assert hour_value(Settings(effort=30)) == HOUR_DEFAULTS["balanced"]
 
 
@@ -482,9 +486,11 @@ def test_plan_buffer_checks_inputs_and_outputs_against_storage(pi):
 
     miner = {"kind": "miner", "layout": {"launchpads": 1}, "out_per_day": {"Biofuels": 7680}}
     m = upkeep.plan_buffer(pi, miner, 3)
-    assert m["issues"] == [] and m["visit_every_days"] == 3 and m["reason"] == "extractor restart"
+    # restarts work from anywhere: a miner needs a visit only to collect before its launchpad fills
+    assert m["issues"] == [] and m["restart_every_days"] == 3 and m["reason"] == "collection"
+    assert m["visit_every_days"] == pytest.approx(10_000 / (7680 * 0.38), abs=0.05)
     m7 = upkeep.plan_buffer(pi, miner, 7)                        # a 7-day program outlasts the launchpad
-    assert m7["reason"] == "collection" and m7["visit_every_days"] < 7 and "before the 7-day" in m7["issues"][0]
+    assert m7["visit_every_days"] < 7 and "before the 7-day" in m7["issues"][0]
     bare = upkeep.plan_buffer(pi, {**miner, "layout": {}}, 3)
     assert "No launchpad or storage facility" in bare["issues"][0]
 
@@ -582,7 +588,8 @@ def test_upkeep_schedule_derives_visits_from_each_colony(pi):
     assert m["output"]["actual"] == pytest.approx(min(960.0, 960.0 * p0_day / 144_000), abs=0.1)
     assert m["output"]["planned"] is None                     # not in the active plan
     assert m["stale"] and 20000 * 0.38 < m["used_m3"] <= 10_500   # projected from the 4-day-old snapshot
-    assert m["visit_every_days"] == 3.0                       # the extractor program, not the launchpad
+    # extractors restart from anywhere: the visit is to collect before the launchpad fills, not the program
+    assert m["program_days"] == 3.0 and m["visit_every_days"] > 3
 
     t = sch["tracks"]
     assert t["restart"]["next_hours"] == pytest.approx(48, abs=0.1) and t["restart"]["every_days"] == 3.0

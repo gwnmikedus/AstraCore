@@ -113,12 +113,14 @@ def ccu_check_in_game(levels: Dict[str, set]) -> Optional[dict]:
 
 def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
                  planets: Optional[int] = None, colonies: Optional[int] = None,
-                 characters: Optional[int] = None) -> dict:
+                 characters: Optional[int] = None, rounds_every: Optional[float] = None) -> dict:
     """Slots the plan leaves empty. `planets` = planets in the systems the limits allow (the largest
     `max_systems` in reach), `colonies` = colonies placed, `characters` = characters planned for: the solve puts
     at most min(`per_planet`, characters) colonies on a planet (one per character). When the colonies fill every
     planet that often, the limit is room, not pay, and the note says so. Otherwise nothing else in reach pays for
-    the work at the pilot's goal (the Goal step is the control for that since the hour value was retired)."""
+    the work at the pilot's goal (the Goal step is the control for that since the hour value was retired).
+    `rounds_every` (days): what leaves them empty is flying the rounds that often (optimizer._rounds_cost_more),
+    so the shipping interval is the answer to change. Room wins over it: with no planet left, travel isn't why."""
     are = "is" if free == 1 else "are"
     limits = f"max systems {max_systems or '∞'}, max jumps {max_jumps}, colonies per planet {per_planet}"
     cap = max(1, min(int(per_planet), int(characters))) if characters else per_planet
@@ -132,8 +134,8 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
                 f"({plural(planets, 'planet')}, {each} per planet with {plural(cap, 'character')}). "
                 f"Allow more systems to use them.",
                 guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and "
-                       f"each of your {plural(cap, 'character')} can have one colony per planet, so only {room} fit. "
-                       f"Allow more systems to use them.",
+                       + (f"each of your {plural(cap, 'character')} can have" if cap > 1 else "your character can have")
+                       + f" one colony per planet, so only {room} fit. Allow more systems to use them.",
                 steps=("area",))
         each = "one of your colonies" if per_planet == 1 else f"{per_planet} of your colonies"
         return note(
@@ -145,6 +147,13 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
                    f"allow {each} per planet, so only {room} fit. Allow more "
                    f"systems or more of your colonies per planet to use them.",
             steps=("area", "share"))
+    if rounds_every:
+        every = "every day" if rounds_every <= 1 else f"every {plural(float(rounds_every), 'day')}"
+        return note(
+            "unused_slots",
+            f"{plural(free, 'slot')} {are} unused: flying to the colonies {every} to collect for each batch costs "
+            f"more of your time than they would earn at your goal. Ship less often, or choose a goal that values "
+            f"your time lower.", steps=("batch", "goal"))
     return note(
         "unused_slots",
         f"{plural(free, 'slot')} {are} unused: the selected area or limits ({limits}) don't offer anything worth "
@@ -152,6 +161,13 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
         guided=f"{plural(free, 'slot')} {are} unused: nothing else in your area pays enough for the work at your "
                f"goal. Allow more systems or more of your colonies per planet, or pick a goal that takes on more work.",
         steps=("area", "share", "goal"))
+
+
+def solver_timed_out() -> dict:
+    """The solve hit its safety time limit (optimizer.SOLVER_SAFETY_SECONDS) before its usual number of search steps:
+    the plan is the best found so far, so on a busy server the same answers can give a slightly different plan."""
+    return note("solver_time", "The planner ran out of time; this is the best plan it found. Planning again when the "
+                "server is less busy can give a slightly better one.", level="info")
 
 
 def storage(tight: Sequence[Tuple[str, str]], cycle_days: float) -> dict:

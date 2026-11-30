@@ -611,12 +611,33 @@ def _overcounted(res: dict, used: Dict[int, float]) -> Dict[int, float]:
     return demand.realistic_values(res["demand"], used)
 
 
+def _counted_cut(x: dict, real: float) -> float:
+    """ISK/day a sold row (`res["sold"]`) counts above `real` net per unit: what the row itself counts per unit,
+    not the value it was solved with, so a row counted lower than that (a split value) is never cut twice."""
+    units = float(x.get("units_per_day") or 0)
+    return max(0.0, float(x.get("isk_per_day") or 0) - units * real) if units > 0 else 0.0
+
+
+def colonies_cut(colonies: List[dict], item: str, cut: float) -> None:
+    """Take `cut` ISK/day off the colonies that make `item`, pro rata to their output (in place), so the colony rows
+    (`net_per_day`, `value_per_day`) still add up to the headline once a product counts lower (#407)."""
+    makers = [(c, float((c.get("out_per_day") or {}).get(item) or 0)) for c in colonies]
+    makers = [(c, q) for c, q in makers if q > 0]
+    total = sum(q for _, q in makers)
+    if cut <= 0 or total <= 0:
+        return
+    for c, q in makers:
+        share = cut * q / total
+        for key in ("net_per_day", "value_per_day"):
+            if key in c:
+                c[key] = round(c[key] - share)
+
+
 def _honest_isk(res: dict, used: Dict[int, float]) -> float:
     """The plan's ISK/day with every product counted at no more than its batches really fetch (`_overcounted`)."""
     over = _overcounted(res, used)
-    return float(res["totals"]["isk_per_day"]) + sum(
-        x["units_per_day"] * (over[x["type_id"]] - used.get(x["type_id"], 0.0)) for x in res["sold"]
-        if x["type_id"] in over)
+    return float(res["totals"]["isk_per_day"]) - sum(
+        _counted_cut(x, over[x["type_id"]]) for x in res["sold"] if x["type_id"] in over)
 
 
 def capped_channels(channels: Optional[Dict[int, Dict[str, float]]], values: Dict[int, float],
@@ -656,7 +677,11 @@ def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
     kept, used = tried[best]
     # a batch no courier pays for (#476) comes off the headline in its own step, with its own note
     unpaid = {r["type_id"] for r in kept["demand"]["rows"] if r.get("unpaid")}
-    over = {t: v for t, v in _overcounted(kept, used).items() if t not in unpaid}
+    over = _overcounted(kept, used)
+    # a product valued down on an earlier, different batch counts at what this plan's own batch fetches, even
+    # a little less (under REPLAN_MIN_DROP): its value comes from the batch the pilot ships
+    over.update({t: v for t, v in demand.realistic_values(kept["demand"], used, min_drop=0.0).items() if t in marks})
+    over = {t: v for t, v in over.items() if t not in unpaid}
     if not over and best == 0:
         return kept
     # what each product counts at: the values it was solved with, lowered where its batch fetches less still
@@ -669,9 +694,10 @@ def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
         totals = kept["totals"]
         for x in kept["sold"]:
             if x["type_id"] in over:
-                cut = x["units_per_day"] * (used.get(x["type_id"], 0.0) - over[x["type_id"]])
+                cut = _counted_cut(x, over[x["type_id"]])
                 x["isk_per_day"] = round(x["isk_per_day"] - cut)
                 totals["isk_per_day"] = round(totals["isk_per_day"] - cut)
+                colonies_cut(kept.get("colonies") or [], x["item"], cut)
         totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
     kept["solve_seconds"] = round(sum(plan["solve_seconds"] for plan, _ in tried), 2)
     rows = [r for plan, _ in tried for r in plan["demand"]["rows"]]   # each product's latest reason wins
@@ -686,18 +712,27 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+# A product the re-solve leaves out while buyers still pay at least this share of its quote: the plan dropped it
+# because it no longer pays at that price (mining or buying its inputs earns more), not because nobody buys it.
+REPRICED_OUT_SHARE = 0.5
+REPRICED_OUT_REASON = "no longer pays at what buyers really pay"
+
+
 def _describe_replan(pi, first: dict, again: dict, base: Dict[int, float], real: Dict[int, float]) -> None:
     """What the re-plan around thin markets changed, in `again["demand"]`: products it still sells at
     a lower value (`replanned`) and products it no longer sells (`dropped`), each with a plain reason
-    from the first plan's demand check."""
+    from the first plan's demand check. A product left out although its buyers still pay most of its quote
+    (REPRICED_OUT_SHARE) says it no longer pays at that price instead (REPRICED_OUT_REASON)."""
     kept = {x["type_id"] for x in again["sold"]}
     why = {r["type_id"]: r.get("reason") or "" for r in first["demand"]["rows"] if r.get("reason")}
     order = sorted(real, key=pi.name)
     again["demand"]["replanned"] = [
         {"type_id": t, "item": pi.name(t), "quoted": round(base.get(t, 0.0), 2), "realistic": round(real[t], 2),
          "reason": why.get(t, "")} for t in order if t in kept]
-    again["demand"]["dropped"] = [{"type_id": t, "item": pi.name(t), "reason": why.get(t, "")}
-                                  for t in order if t not in kept]
+    again["demand"]["dropped"] = [
+        {"type_id": t, "item": pi.name(t),
+         "reason": REPRICED_OUT_REASON if real[t] >= REPRICED_OUT_SHARE * base.get(t, 0.0) > 0 else why.get(t, "")}
+        for t in order if t not in kept]
 
 
 def count_realistic(sp: dict, channels: List[dict], real: Dict[int, float]) -> None:
@@ -732,6 +767,8 @@ def _replan_why(reason: str, cycle_days: float, n: int) -> str:
     if reason == SLOW_SELL_REASON:
         days = f"{cycle_days:g}-day " if cycle_days else ""
         return f"at full price {'it' if n == 1 else 'they'} wouldn't sell within your {days}shipping cycle"
+    if reason == REPRICED_OUT_REASON:
+        return f"{'it no longer pays' if n == 1 else 'they no longer pay'} at what buyers really pay"
     return reason
 
 

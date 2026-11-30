@@ -77,14 +77,19 @@ def fill(levels: List[List[float]], qty: float) -> dict:
             "avg_price": gross / filled if filled else 0.0}
 
 
+def sane_depth(depth: List[List[float]]) -> List[List[float]]:
+    """The buy-order levels that are buyers for a batch: none below JUNK_PRICE_SHARE of the best visible one."""
+    return [lv for lv in depth or [] if lv[0] >= JUNK_PRICE_SHARE * depth[0][0]]
+
+
 def _alternative(row: dict, channels: Dict[str, float], books: dict, history: dict) -> Optional[dict]:
-    """Best other channel that can take the whole batch."""
+    """Best other channel that can take the whole batch (lowball buy orders are no room: `sane_depth`)."""
     for c in sorted(channels, key=channels.get, reverse=True):
         if c == row["channel"]:
             continue
         m, side = market_of(c), side_of(c)
         if side == "buy":
-            if sum(u for _, u in books.get(f"{m}_buy_depth") or []) < row["qty"]:
+            if sum(u for _, u in sane_depth(books.get(f"{m}_buy_depth"))) < row["qty"]:
                 continue
         elif side == "sell":
             vol = (history.get(m) or {}).get("avg_volume") or 0
@@ -114,7 +119,8 @@ def buy_limits(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[st
     return out
 
 
-def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, float]:
+def realistic_values(assessment: dict, values: Dict[int, float],
+                     min_drop: float = REPLAN_MIN_DROP) -> Dict[int, float]:
     """Net ISK per unit that each flagged product's batch really fetches, for re-planning.
 
     Re-valued, with the remainder at the alternative channel that can take the whole batch (0 if
@@ -126,7 +132,7 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
     Held batches are valued like any other: the plan counts them, and they ship with a later batch. A batch no
     courier pays to ship at all (`unpaid`) fetches nothing, whatever its buyers.
     `values` = what the plan was valued at; only products that would be worth noticeably less
-    than that are returned."""
+    than that (by `min_drop`) are returned."""
     out: Dict[int, float] = {}
     cycle = float(assessment.get("cycle_days") or 0)
     for r in assessment.get("rows", []):
@@ -159,7 +165,7 @@ def realistic_values(assessment: dict, values: Dict[int, float]) -> Dict[int, fl
             continue
         real = max(alt, real, 0.0)
         quoted = values.get(r["type_id"], 0.0)
-        if real < quoted * (1 - REPLAN_MIN_DROP):
+        if real < quoted * (1 - min_drop):
             out[r["type_id"]] = min(out.get(r["type_id"], quoted), real)
     return out
 
@@ -223,7 +229,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             elif side == "buy":
                 top = b.get(f"{m}_buy", 0.0)
                 cost = max(0.0, top * (1 - tax) - value)       # per-unit hauling the planner deducted
-                sane = [lv for lv in depth if lv[0] >= JUNK_PRICE_SHARE * depth[0][0]]
+                sane = sane_depth(depth)
                 f = fill(sane, qty)
                 avg_net = f["avg_price"] * (1 - tax) - cost if f["filled"] else 0.0
                 row["immediate"] = {"filled": round(f["filled"]), "short": round(f["short"]),

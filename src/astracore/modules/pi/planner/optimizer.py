@@ -26,6 +26,8 @@ Two stages so the live sliders stay fast:
 from __future__ import annotations
 
 import copy
+import os
+import tempfile
 import time
 from collections import defaultdict
 from typing import Dict, List, Optional, Tuple
@@ -403,10 +405,11 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     # the machine is. The plan is found early; the rest of a long search only proves it within SOLVER_GAP.
     # The time limit is a safety net that a normal solve never reaches; when it does, the plan says so (`timed_out`).
     limit = max(SOLVER_SAFETY_SECONDS, int(s.solver_time_limit))
-    started = time.time()
-    status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=SOLVER_GAP,
-                                          timeLimit=limit))
-    timed_out = time.time() - started >= 0.98 * limit
+    with tempfile.TemporaryDirectory() as tmp:
+        log = os.path.join(tmp, "cbc.log")
+        status = prob.solve(pulp.PULP_CBC_CMD(msg=False, maxNodes=SOLVER_MAX_NODES, threads=1, gapRel=SOLVER_GAP,
+                                              timeLimit=limit, logPath=log))
+        timed_out = cbc_timed_out(log)
     if prob.objective is None or pulp.value(prob.objective) is None:
         return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}", {}, {}, {"timed_out": timed_out}
     instances = []
@@ -438,6 +441,17 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
                                      max_slots, total_slots)
     return (instances, planets, scope, dict(sources), None, realized, contracts,
             {"rounds_bound": rounds_bound, "timed_out": timed_out})
+
+
+def cbc_timed_out(log_path: str) -> bool:
+    """Whether CBC itself stopped on its time limit, from its log ("Result - Stopped on time limit"). Not from the
+    wall clock: writing the model and starting CBC count there, so a solve that ended on its node limit or proved
+    optimal could look timed out on a busy server."""
+    try:
+        with open(log_path, errors="replace") as f:
+            return any(line.startswith("Result - Stopped on time") for line in f)
+    except OSError:
+        return False
 
 
 def _rounds_cost_more(pi: PIData, s: Settings, w: dict, cands: List[tuple], planets: Dict[int, dict],

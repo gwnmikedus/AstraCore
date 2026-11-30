@@ -234,18 +234,34 @@ def test_unused_slots_notice_names_the_rhythm_or_the_area():
 
 def test_a_solve_that_hits_the_time_limit_says_so_once(pi, monkeypatch):
     assert not any(w["code"] == "solver_time" for w in _home_plan(pi, effort=100)["warnings"])
+    monkeypatch.setattr(optimizer, "cbc_timed_out", lambda log: True)    # CBC's log says it stopped on time
+    res = _home_plan(pi, effort=100)
+    assert res["colonies"]                                                # still the best plan found
+    notes = [w for w in res["warnings"] if w["code"] == "solver_time"]
+    assert len(notes) == 1 and "ran out of time" in notes[0]["text"] and notes[0]["level"] == "info"
 
-    class SlowClock:   # every reading 100 s later than the last: the solve "took" longer than its safety limit
+
+def test_a_slow_machine_alone_is_not_a_time_out(pi, monkeypatch):
+    # Writing the model and starting CBC take wall-clock time too: only CBC's own result says it ran out of time.
+    class SlowClock:   # every reading 100 s later than the last
         now = 0.0
 
         def time(self):
             SlowClock.now += 100.0
             return SlowClock.now
     monkeypatch.setattr(optimizer, "time", SlowClock())
-    res = _home_plan(pi, effort=100)
-    assert res["colonies"]                                         # still the best plan found
-    notes = [w for w in res["warnings"] if w["code"] == "solver_time"]
-    assert len(notes) == 1 and "ran out of time" in notes[0]["text"] and notes[0]["level"] == "info"
+    assert not any(w["code"] == "solver_time" for w in _home_plan(pi, effort=100)["warnings"])
+
+
+def test_the_time_out_is_read_from_cbcs_log(tmp_path):
+    log = tmp_path / "cbc.log"
+    log.write_text("Cbc0010I After 1000 nodes\nResult - Stopped on time limit\n\nObjective value: 1.0\n")
+    assert optimizer.cbc_timed_out(str(log))
+    log.write_text("Result - Stopped on node limit\n")
+    assert not optimizer.cbc_timed_out(str(log))
+    log.write_text("Result - Optimal solution found\n")
+    assert not optimizer.cbc_timed_out(str(log))
+    assert not optimizer.cbc_timed_out(str(tmp_path / "missing.log"))
 
 
 def test_one_character_reads_as_one():

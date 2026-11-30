@@ -553,7 +553,8 @@ def _sell_side(ctx, res: dict) -> None:
                                        origin_jumps=ctx["origin_jumps"], history=history,
                                        market_access=ctx.get("market_access"), inbound_hubs=inbound)
     res["channels"] = selling.compare_table(ctx["pi"], ctx["s"], ctx["books"], ctx["dropoff"],
-                                            list(units), ctx["local"], ctx["origin"], history, units)
+                                            list(units), ctx["local"], ctx["origin"], history, units,
+                                            selling.contract_paid_legs(res["selling"]))
     available = {k for row in res["channels"] for k in row["channels"]}
     res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
     res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})

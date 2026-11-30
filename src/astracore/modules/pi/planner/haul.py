@@ -399,7 +399,7 @@ def priced_text(t: dict) -> str:
         return (f"{lead} You fly there anyway, so the trip's {charged} not charged; "
                 f"the cargo still has to fit.{fuel} Loss risk is yours.")
     time = (f" Estimated at about {_minutes(float(t.get('minutes_per_week') or 0))} a week of your time"
-            + (f" ({fmt.isk(t['isk_per_day'] * 7)} ISK a week at your hour value)" if t.get("isk_per_day") else "")
+            + (f" ({fmt.isk(t['isk_per_day'] * 7)} ISK a week at your goal's rate for trips)" if t.get("isk_per_day") else "")
             + ", counted in the time estimate.")
     if t.get("ship") == "jump":
         if t.get("fuel_priced", True):

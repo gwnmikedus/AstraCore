@@ -181,7 +181,7 @@ def test_buying_rounds_add_to_the_time_estimate():
     s = Settings(cycle_days=1)
     plain = compare.effort_minutes(totals, s, 1)
     buying = compare.effort_minutes({**totals, 'buy_isk_per_day': 1e6}, s, 1)
-    assert buying - plain == 7 * compare.MIN_PER_PURCHASE
+    assert buying - plain == compare.MIN_PER_PURCHASE      # once per weekly batch, not per daily extractor cycle
 
 
 def test_factory_rows_say_which_inputs_are_bought():

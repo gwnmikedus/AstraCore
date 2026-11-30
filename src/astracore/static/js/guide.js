@@ -33,14 +33,16 @@ const SELL = {
 // settings.auto_teamwork: for "Up to P3/P4" characters supply each other until the pilot chooses Teamwork.
 const autoTeamwork = st => !st.cross_character && !st.cross_character_set && +st.max_tier >= 3 && PLANNABLE > 1;
 const STEPS = [
-  {id: 'goal', title: 'Goal', q: 'What do you want from PI?', isGoal: true,
-   intro: 'PI costs time: extractors need restarting (from anywhere), and every system with your colonies needs a trip to collect and restock, with everything hauled to where it sells. ' +
-          'Your goal sets how much extra work has to earn before the planner takes it on: more hauling, extra systems and the jumps to them, and factory restocks. ' +
-          'Set and forget asks the most of it, Balanced less, and Maximum ISK takes any extra ISK, so with the first two a slot can stay free when nothing near enough pays for the trip.',
+  // #497: PI takes two kinds of time. Restarts and logins fit in any login, from anywhere, and are never weighed;
+  // trips (stops, customs-office pickups, hauling, restocks) are, at what the goal asks per hour of them.
+  {id: 'goal', title: 'Goal', q: 'How many trips will you fly for PI?', isGoal: true,
+   intro: 'PI takes two kinds of time. Restarting extractors works from anywhere, in logins you make anyway. Trips are what you fly only for PI: to the systems of your colonies, pulling goods out of customs offices, hauling and restocking factories. ' +
+          'Your goal sets what an extra trip has to earn before the planner takes it on. The plan then shows its trips and what they earn an hour, so you can hold them against what you make elsewhere.',
    options: [
-     {id: 'passive', icon: 'moon', label: 'Set and forget', patch: {effort: 0}, blurb: 'Simple colonies, longer programs, and fewer pickup stops. Keep maintenance predictable.'},
-     {id: 'balanced', icon: 'scale', label: 'Balanced', patch: {effort: 50}, blurb: 'Extra work only where it clearly pays off.'},
-     {id: 'max', icon: 'coins', label: 'Maximum ISK', patch: {effort: 100}, blurb: 'Every million counts. You don’t mind hauling and flying to more systems.'}],
+     // the rates come from settings.HOUR_DEFAULTS, read when the card is drawn
+     {id: 'passive', icon: 'moon', label: 'Set and forget', patch: {effort: 0}, get blurb() { return `Fewest trips: an extra system, load or restock only when it earns about ${iskRound(HOUR_DEFAULT.passive)} ISK an hour of flying.`; }},
+     {id: 'balanced', icon: 'scale', label: 'Balanced', patch: {effort: 50}, get blurb() { return `An extra trip when it earns about ${iskRound(HOUR_DEFAULT.balanced)} ISK an hour of flying.`; }},
+     {id: 'max', icon: 'coins', label: 'Maximum ISK', patch: {effort: 100}, blurb: 'Every trip that adds ISK, within your travel range: more systems and more hauling.'}],
    match: st => st.effort <= 25 ? 'passive' : st.effort <= 75 ? 'balanced' : 'max'},
   {id: 'cycle', title: 'Logins', q: 'How often can you log in to restart extractors?',
    intro: 'Extractors slow down the longer a program runs (EVE’s official extraction formula): a 1-day program gives about 1.5× the hourly output of a 3-day one, a weekly one about 0.6×. Each restart is a quick login, but on every miner planet.',
@@ -170,7 +172,7 @@ let compareOpen = false;   // the side-by-side table stays open across answers o
 const answerDetailsOpen = new Set();
 let saving = false;
 const STEP_CONTEXT = {
-  goal: 'Choose the balance between income and upkeep. You can change this later.',
+  goal: 'Choose how much flying PI may ask. You can change this later.',
   cycle: 'Pick a restart schedule you can keep. The planner compares the income and effort.',
   home: 'Choose the system where you live, collect products and have corp support.',
   area: 'Every distance is measured from your home. The planner keeps that home as your drop-off.',
@@ -196,22 +198,24 @@ const optOf = (step, id) => (step.options || []).find(o => o.id === id);
 // A fallback describes the current plan, not a narrower permission for the following questions.
 const answerOf = (step, id) => optOf(step, id);
 
-// Estimated minutes of your time per week for an answer (worked out with the plan, see
-// planner/compare.py). Rough, but the same yardstick for every question, so ISK can be weighed against time.
-// How it adds up is behind the "?" on "Time / week" (HELP.time, from glossary.time_note()).
-function minutesPerWeek(o, r) {
-  const m = r && !r.error && r.facts ? r.facts.minutes_per_week : null;
+// Estimated minutes of trips per week for an answer (worked out with the plan, see planner/compare.py, #497): the
+// time the planner weighs, so the same yardstick as the plan. Restarts and logins fit in any login (loginMinutes).
+// How it adds up is behind the "?" on "Trips / week" (HELP.time, from glossary.time_note()).
+function tripMinutes(o, r) {
+  const f = r && !r.error ? r.facts : null;
+  const m = f ? (f.minutes_on_trips ?? f.minutes_per_week) : null;
   return m == null ? Infinity : m;
 }
+const loginMinutes = r => (r && !r.error && r.facts ? r.facts.minutes_in_logins : null);
 const HOUR_DEFAULT = PLAN_DATA.hour_defaults;   // settings.HOUR_DEFAULTS: the planner uses the same values
 const goalId = () => STEPS[0].match(st);
-// ISK an hour of extra work has to earn for your goal (#464): fixed per goal, the same weight the planner uses.
+// ISK an hour of extra trips has to earn for your goal (#464, #497): fixed per goal, the same weight the planner uses.
 const iskPerHour = () => HOUR_DEFAULT[goalId()];
 const goalLabel = () => (optOf(STEPS[0], goalId()) || {}).label || 'Balanced';
 
-const net = (step, o, r) => value(step, r) - minutesPerWeek(o, r) / 7 / 60 * iskPerHour();   // ISK/day minus time cost
+const net = (step, o, r) => value(step, r) - tripMinutes(o, r) / 7 / 60 * iskPerHour();   // ISK/day minus trip cost
 const byEffort = (step, res) => step.options.filter(o => res[o.id] && !res[o.id].error)
-  .sort((a, b) => minutesPerWeek(a, res[a.id]) - minutesPerWeek(b, res[b.id]));
+  .sort((a, b) => tripMinutes(a, res[a.id]) - tripMinutes(b, res[b.id]));
 const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(st)); return o ? o.label : (step.custom ? step.custom(st).label : 'custom'); };
 
 // Buying: ISK tied up isn't a daily cost, so the suggestion is the smallest stake that earns at least
@@ -225,7 +229,8 @@ const emptyPlan = r => !!(r && !r.error && r.totals && r.totals.colonies != null
 const recommendationOptions = (step, res) => byEffort(step, res).filter(o => !res[o.id].self_haul && !ownTripAnswer(o) &&
   !res[o.id].home_sale_unverified && !emptyPlan(res[o.id]));
 function recommend(step) {
-  const res = results[step.id]; if (!res || step.isGoal) return null;
+  // How often you log in is yours to say (#497): restarts aren't weighed, so no answer is suggested there.
+  const res = results[step.id]; if (!res || step.isGoal || step.logins) return null;
   const ok = recommendationOptions(step, res);   // unknown journey costs cannot justify an effort recommendation
   if (!ok.length) return null;
   if (step.id === 'buy') {
@@ -243,8 +248,8 @@ function diffs(step, a, b) {          // what answer b means compared with answe
   const out = {isk: 0, parts: []};
   const va = value(step, ra), vb = value(step, rb), dv = vb - va;
   if (!AC.aboutSame(va, vb)) out.isk = dv;
-  const dm = minutesPerWeek(b, rb) - minutesPerWeek(a, ra);
-  if (Math.abs(dm) >= 5) out.parts.push(`${duration(Math.abs(dm))} ${dm > 0 ? 'more' : 'less'} of your time a week`);
+  const dm = tripMinutes(b, rb) - tripMinutes(a, ra);
+  if (Math.abs(dm) >= 5) out.parts.push(`${duration(Math.abs(dm))} ${dm > 0 ? 'more' : 'less'} of trips a week`);
   const ta = ra.totals, tb = rb.totals;
   const dh = tb.m3_per_week - ta.m3_per_week;
   if (Math.abs(dh) >= 0.05 * Math.max(ta.m3_per_week, tb.m3_per_week, 1)) out.parts.push(`${m3(Math.abs(dh))} ${dh > 0 ? 'more' : 'less'} to haul a week`);
@@ -890,7 +895,7 @@ function whereAdviceHTML(data, cards) {
     text = `Moving to ${esc(rec.system)} earns about ${signedIsk(rec.delta.isk)} for ${minutesDiff(rec.delta.minutes)}, mainly because ${because}.`;
   }
   return `<div class="advice where-advice" id="where-advice"><h6>${AC.icon('map-pin')} Recommendation</h6><p>${text}</p>
-    <p class="muted">Compared by ISK a week, with extra effort weighed as your goal asks (${goalLabel()}: ${iskPerHour() ? `${iskRound(iskPerHour())} ISK per extra hour` : 'only ISK counts'}). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
+    <p class="muted">Compared by ISK a week, with extra trips weighed as your goal asks (${goalLabel()}: ${iskPerHour() ? `${iskRound(iskPerHour())} ISK per extra hour of trips` : 'only ISK counts'}). A move is only suggested when it earns at least ${Math.round(FLOW.MOVE_MARGIN * 100)}% more ISK than staying: a rule of thumb, not a calculation. The cost of moving is not counted: hauling your assets, a new jump clone and the trips to get there are up to you to weigh. You decide: nothing changes until you pick an option.</p></div>`;
 }
 
 function basesTableHTML(data, cards, done) {
@@ -910,12 +915,12 @@ function basesTableHTML(data, cards, done) {
     if (!card) figures = `<p class="muted where-wait">${done ? 'Not planned' : 'Planning…'}</p>`;
     else if (card.error) figures = `<p class="muted where-wait">${esc(card.error)}</p>`;
     else {
-      const f = card.facts || {}, mins = f.minutes_per_week;
+      const f = card.facts || {}, mins = f.minutes_on_trips ?? f.minutes_per_week;
       const stage = f.stage_text ? ` <small>incl. the trips to the courier pickup (${esc(f.stage_text)})</small>`
         : f.stage_jumps ? ` <small>incl. the staging trip to the courier (${jumpsText(f.stage_jumps)})</small>` : '';
       figures = `<dl class="where-figures">
         <div><dt>Income</dt><dd>${isk(card.totals.isk_per_day * 7)} a week${card.stale ? ' <small>older prices, updating</small>' : ''}${best != null && card.totals.isk_per_day === best ? ' <span class="badge">Most ISK</span>' : ''}${vsStay(card.totals.isk_per_day - stay?.totals.isk_per_day, signedIsk)}</dd></div>
-        <div><dt>Your time</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_per_week || 0), minutesDiff)}</dd></div>
+        <div><dt>Trips</dt><dd>${hoursText(mins)} a week${stage}${vsStay((mins || 0) - (stay?.facts?.minutes_on_trips ?? stay?.facts?.minutes_per_week ?? 0), minutesDiff)}</dd></div>
         <div><dt>Haul</dt><dd>${m3(card.totals.m3_per_week)} a week</dd></div>
         <div><dt>How sure</dt><dd>${esc(f.uncertainty?.label || '–')}</dd></div>
       </dl>`;
@@ -1339,7 +1344,7 @@ function cardFigures(step, o, r, res, rec) {
   // Short labels; whether the trip is in the time is said once, in the card's note below the figures.
   // One period for every figure on the card (#454): income per week, like your time, hauling, restarts and logins.
   const primary = [
-    ['clock', r.self_haul && !r.self_haul_trip ? 'Upkeep / week' : 'Time / week', '≈' + shortDuration(minutesPerWeek(o, r)), timeHelp.button],
+    ['clock', r.self_haul && !r.self_haul_trip ? 'Upkeep trips / week' : 'Trips / week', '≈' + shortDuration(tripMinutes(o, r)), timeHelp.button],
   ];
   const rows = [
     ['truck', 'Haul / week', m3(t.m3_per_week)],
@@ -1355,9 +1360,11 @@ function cardFigures(step, o, r, res, rec) {
     ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
   else if (r.courier_haul) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(courierRow(r.courier_haul),
     ...[stageRow(r.stage_trip)].filter(Boolean));
-  // ISK for each hour of your time, the yardstick of ratting and the hour value above. Not when the time leaves out the trip.
-  const perHour = r.self_haul && !r.self_haul_trip ? null : AC.hourlyIsk(v * 7, minutesPerWeek(o, r));
-  if (perHour != null) rows.unshift(['timer', 'ISK / hour', '≈' + isk(perHour)]);
+  // ISK for each hour of trips, the yardstick of ratting and of the goal (#497). Not when the time leaves out the trip.
+  const perHour = r.self_haul && !r.self_haul_trip ? null : AC.hourlyIsk(v * 7, tripMinutes(o, r));
+  const logins = loginMinutes(r);
+  if (logins != null) rows.unshift(['key-round', 'In your logins / week', '≈' + shortDuration(logins)]);
+  if (perHour != null) rows.unshift(['timer', 'ISK / hour of trips', '≈' + isk(perHour)]);
   if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
   if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
@@ -1541,7 +1548,7 @@ function noTripNoteHTML(o, r) {
 // An answer whose plan places no colony at all: at this hour value nothing on its route earns the time it takes.
 function emptyPlanNoteHTML() {
   const text = iskPerHour() > 0
-    ? `Plans nothing: no colony on this route earns enough for the work it adds (visits, restocks, hauling) at ${goalLabel()}, which asks ${iskRound(iskPerHour())} ISK per extra hour. Maximum ISK at Goal takes any income.`
+    ? `Plans nothing: no colony on this route earns enough for the trips it adds (visits, pickups, restocks, hauling) at ${goalLabel()}, which asks ${iskRound(iskPerHour())} ISK per extra hour of trips. Maximum ISK at Goal takes any income.`
     : 'Plans nothing: no colony on this route earns anything after its costs.';
   return `<p class="help-line not-suggested" data-reasons="empty_plan">${AC.icon('info')} ${esc(text)}</p>`;
 }
@@ -1581,8 +1588,8 @@ function advice(step, rec, pick) {
   const r = optOf(step, rec);
   // What the extra ISK pays per extra hour of work, against what your goal asks for it (#464): a figure a pilot can
   // hold against their own ratting rate.
-  const goalAsks = iskPerHour() ? `${goalLabel()} asks ${iskRound(iskPerHour())} ISK per extra hour` : 'Maximum ISK counts income only';
-  const rate = (isk7, minutes) => minutes >= 5 ? ` (about ${iskRound(isk7 / (minutes / 60))} ISK per extra hour)` : '';
+  const goalAsks = iskPerHour() ? `${goalLabel()} asks ${iskRound(iskPerHour())} ISK per extra hour of trips` : 'Maximum ISK counts income only';
+  const rate = (isk7, minutes) => minutes >= 5 ? ` (about ${iskRound(isk7 / (minutes / 60))} ISK per extra hour of trips)` : '';
   const p = [];
   if (pick != null && pick !== rec && res[pick] && !res[pick].error) {
     const d = diffs(step, optOf(step, pick), r);
@@ -1592,7 +1599,7 @@ function advice(step, rec, pick) {
     const easier = ok.slice(0, ok.indexOf(r)).reverse().find(o => diffs(step, o, r).matters);
     const best = ok.reduce((a, o) => value(step, res[o.id]) > value(step, res[a.id]) ? o : a, ok[0]);
     if (easier) {
-      const d = diffs(step, easier, r), dm = minutesPerWeek(r, res[rec]) - minutesPerWeek(easier, res[easier.id]);
+      const d = diffs(step, easier, r), dm = tripMinutes(r, res[rec]) - tripMinutes(easier, res[easier.id]);
       p.push(`Compared to <b>${esc(easier.label)}</b>, <b>${esc(r.label)}</b> means ${sentence(d)}${rate(d.isk * 7, dm)}. ${goalAsks}, so that's worth it.`);
     }
     const skipped = byEffort(step, res).filter(o => !ok.includes(o) && !emptyPlan(res[o.id]) && net(step, o, res[o.id]) > net(step, r, res[rec]) + 1)
@@ -1602,7 +1609,7 @@ function advice(step, rec, pick) {
       const d = diffs(step, r, best);
       if (d.matters) p.push(step.id === 'buy'
         ? `<b>${esc(best.label)}</b> would earn more (${sentence(d)}), but that's within ${Math.round((1 - BUY_ENOUGH) * 100)}% for a smaller stake. Pick it if you're happy to tie up the ISK.`
-        : `<b>${esc(best.label)}</b> would earn more (${sentence(d)}${rate(d.isk * 7, minutesPerWeek(best, res[best.id]) - minutesPerWeek(r, res[rec]))}), but ${goalAsks}, so the extra effort isn't worth it.`);
+        : `<b>${esc(best.label)}</b> would earn more (${sentence(d)}${rate(d.isk * 7, tripMinutes(best, res[best.id]) - tripMinutes(r, res[rec]))}), but ${goalAsks}, so the extra effort isn't worth it.`);
     }
     if (!p.length) return '';
   }
@@ -1783,6 +1790,7 @@ async function showPlan() {
     <p class="muted chips-note">Change any answer in the steps above: the others stay as they are.</p>
     <div id="planbar" role="status" aria-live="polite"></div>
     <div id="plan-compare"></div>
+    <div id="plan-worth"></div>
     <div class="todo" id="build-instructions" hidden><h6 class="no-margin">What to do now</h6><ol>
       <li><a href="#" id="tpl-link">Download the templates</a> and copy them into <code>Documents/EVE/PlanetaryInteractionTemplates</code>.</li>
       <li>For each character below, place a command center on the listed planet and load the template shown.</li>
@@ -1826,11 +1834,51 @@ async function showPlan() {
   $('planres').innerHTML = planHTML(res, {steps: stepNames(), collapseCharacters: true});
   linkSteps($('planres'));
   $('plan-compare').innerHTML = activeComparison(res);
+  showWorth(res);
   $('build-instructions').hidden = false;
   fillYieldBand();
   $('tpl-link').href = EXPORT + '/templates.zip' + EXPORT_Q;
   planBar(res.result_id);
   loadWhereRun();
+}
+
+// Is the plan worth your time (#497)? Its trips, and what they earn an hour, against what you make an hour
+// elsewhere if you say so (compare_isk_hour). Only compared: the planner never weighs time at that rate, since a
+// ratting rate charged on every trip leaves a plan empty (#464). Restarts and logins fit in logins you make anyway.
+function worthHTML(res) {
+  const f = res.facts || {}, t = res.totals || {};
+  const week = t.isk_per_week ?? (t.isk_per_day == null ? null : t.isk_per_day * 7);
+  const trips = f.minutes_on_trips, logins = f.minutes_in_logins;
+  if (trips == null || !(week > 0)) return '';
+  const perTrip = AC.hourlyIsk(week, trips), mine = +st.compare_isk_hour || 0;
+  const unpriced = res.self_haul && !res.self_haul_trip ? ' Your own trip to the hub is not in it.' : '';
+  let verdict = '';
+  if (mine && perTrip != null) verdict = perTrip >= mine
+    ? `<p><b>Worth it.</b> Its trips earn more than the ${iskRound(mine)} ISK an hour you make elsewhere, even when they take that time.</p>`
+    : `<p><b>Worth it in spare time, not instead of that.</b> Its trips earn less than the ${iskRound(mine)} ISK an hour you make elsewhere: fly them when you wouldn't earn that anyway (between fleets, while docked up, before logging off). ${goalId() === 'passive' ? '' : 'Set and forget at Goal asks the fewest trips.'}</p>`;
+  return `<div class="advice worth"><h6>${AC.icon('timer')} Worth your time?</h6>
+    <p>About ${isk(week)} ISK a week for ${duration(trips)} of trips (stops, customs-office pickups, hauling and restocks)${perTrip == null ? '' : `: about <b>${iskRound(perTrip)} ISK an hour of trips</b>`}.${logins ? ` Plus ${duration(logins)} of restarts and logins, from anywhere, in logins you make anyway.` : ''}${unpriced}</p>
+    ${verdict}
+    <form class="worth-form" id="worth-form"><label>What you make an hour elsewhere, all your accounts together (M ISK)
+      <input name="rate" inputmode="decimal" autocomplete="off" placeholder="e.g. 60" value="${mine ? esc(String(Math.round(mine / 1e6))) : ''}"></label>
+      <button type="submit" class="outline">${mine ? 'Update' : 'Compare'}</button></form>
+    <p class="muted"><small>Only for this comparison: the planner never weighs your trips at this rate.</small></p></div>`;
+}
+function showWorth(res) {
+  const box = $('plan-worth'); if (!box) return;
+  box.innerHTML = worthHTML(res);
+  const form = $('worth-form'); if (!form) return;
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const raw = String(form.rate.value || '').trim().replace(',', '.');
+    const value = raw === '' ? 0 : Math.max(0, +raw) * 1e6;
+    if (!Number.isFinite(value)) return;
+    const result = await AC.post(API + '/save', {compare_isk_hour: value});
+    if (!result.ok) { saveStatus('Not saved'); return; }
+    st.compare_isk_hour = saved.compare_isk_hour = value;
+    showWorth(res);
+    $('worth-form')?.rate?.focus();
+  };
 }
 
 // Ticking "Never produce" or saying what a scan showed on the result: saved, then the plan is worked out again.

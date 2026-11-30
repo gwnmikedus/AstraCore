@@ -19,6 +19,8 @@ BUYS = [{'id': 'own', 'patch': {'buy_inputs': False, 'input_budget_isk': 0}},
         {'id': 'b1', 'patch': {'buy_inputs': True, 'input_budget_isk': 1e9}},
         {'id': 'b5', 'patch': {'buy_inputs': True, 'input_budget_isk': 5e9}},
         {'id': 'free', 'patch': {'buy_inputs': True, 'input_budget_isk': 0}}]
+GOALS = [{'id': 'passive', 'patch': {'effort': 0}}, {'id': 'balanced', 'patch': {'effort': 50}},
+         {'id': 'max', 'patch': {'effort': 100}}]
 
 
 ON_P1 = {'max_tier': 1}   # the pilot's current answer in the endpoint tests: Up to P4 is a preview
@@ -78,6 +80,16 @@ def test_area_and_budget_answers_are_corrected_too():
     assert [(c['id'], c['same_as']) for c in fixed] == [('near', 'compact'), ('wide', 'compact')]
     fixed = service.same_plan_cards(BUYS, [card('own', 10e6), card('b1', 30e6), card('b5', 29e6), card('free', 40e6)])
     assert [(c['id'], c['same_as']) for c in fixed] == [('b5', 'b1')]
+
+
+def test_a_higher_goal_never_shows_less_isk():
+    # Maximum ISK weighs no trip, so the Balanced plan is one it allows: its card never shows less than that
+    passive, balanced, mx = (o['patch'] for o in GOALS)
+    assert service.answer_contains(mx, balanced) and service.answer_contains(balanced, passive)
+    assert not service.answer_contains(passive, mx)
+    fixed = service.same_plan_cards(GOALS, [card('passive', 17.5e6), card('balanced', 17.7e6), card('max', 14.9e6)])
+    assert [(c['id'], c['same_as']) for c in fixed] == [('max', 'balanced')]
+    assert service.same_plan_cards(GOALS, [card('passive', 10e6), card('balanced', 12e6), card('max', 15e6)]) == []
 
 
 def test_a_wider_card_never_borrows_a_doubtful_plan():

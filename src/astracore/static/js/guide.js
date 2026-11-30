@@ -1567,6 +1567,7 @@ function teamworkNoteHTML(r) {
 // A contained plan can be the best current result while the wider requested answer stays allowed.
 function sameAsHTML(step, r) {
   const same = optOf(step, r.same_as);
+  if (same && step.isGoal) return `<div class="same-plan">Same plan as ${esc(same.label)}: it earns more here, so more trips add nothing that pays.</div>`;
   return same ? `<div class="same-plan">Same plan as ${esc(same.label)}, which earns more here. Your ${esc(optOf(step, r.id)?.label || 'selected limits')} choice stays allowed.</div>` : '';
 }
 // Products step: a card whose plan stops below the tier it allows says so, and why ("Same plan as Up to P2").

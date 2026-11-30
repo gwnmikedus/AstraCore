@@ -63,3 +63,10 @@ test('the card distinguishes the current plan from the requested limit', () => {
 test('the card shows the note instead of the tier explanation once the correction arrives', () => {
   assert.match(guide, /r\.same_as != null \? sameAsHTML\(step, r\) : step\.id === 'tier' \? samePlanHTML\(step, o, r, res\)/);
 });
+
+test('a goal card that borrows a lower goal\'s plan says more trips add nothing', () => {
+  const {context} = fixture();
+  const goal = {id: 'goal', isGoal: true, options: [{id: 'balanced', label: 'Balanced'}, {id: 'max', label: 'Maximum ISK'}]};
+  const html = context.sameAsHTML(goal, {id: 'max', same_as: 'balanced'});
+  assert.match(html, /Same plan as Balanced: it earns more here, so more trips add nothing that pays\./);
+});

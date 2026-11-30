@@ -43,6 +43,8 @@ from ..static_data.sde_loader import PIData
 from . import economics as eco
 from . import compare, dropouts, notices, operate, routing, selling, setups, skills, upkeep
 
+NO_WHOLE_PLAN = ("The planner couldn't find a whole plan for these answers within its search. Try again, or make "
+                 "the plan simpler: fewer products, a lower tier or a smaller area.")
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
 BUFFER_HEADROOM = 0.99  # factories are planned to fill at most 99% of their space in one cycle
@@ -412,6 +414,8 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         timed_out = cbc_timed_out(log)
     if prob.objective is None or pulp.value(prob.objective) is None:
         return None, planets, scope, {}, f"Solver: {pulp.LpStatus[status]}", {}, {}, {"timed_out": timed_out}
+    if not whole_solution(prob):
+        return None, planets, scope, {}, NO_WHOLE_PLAN, {}, {}, {"timed_out": timed_out}
     instances = []
     for j, (pid, st, share) in enumerate(cands):
         k = int(round(n[j].value() or 0))
@@ -451,6 +455,17 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
                                      max_slots, total_slots)
     return (instances, planets, scope, dict(sources), None, realized, contracts,
             {"rounds_bound": rounds_bound, "timed_out": timed_out})
+
+
+def whole_solution(prob) -> bool:
+    """Whether the solve ended with a whole-number plan. CBC can stop on its node limit before it finds one; pulp
+    still says "Optimal" and hands back the relaxed answer: fractions of colonies and of courier contracts (which
+    round to none and leave their fees unpaid), its objective at CBC's 1e50 "no solution" mark."""
+    value = pulp.value(prob.objective)
+    if value is None or abs(value) >= 1e40:
+        return False
+    return all(v.varValue is None or abs(v.varValue - round(v.varValue)) <= 1e-6
+               for v in prob.variables() if v.cat == pulp.LpInteger)
 
 
 def cbc_timed_out(log_path: str) -> bool:

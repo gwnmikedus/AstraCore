@@ -232,6 +232,24 @@ def test_unused_slots_notice_names_the_rhythm_or_the_area():
     assert full["steps"] == ["area", "share"] and "room for only 10 colonies" in full["text"]
 
 
+def test_a_relaxed_answer_is_never_used_as_a_plan(pi, monkeypatch):
+    import pulp
+    prob = pulp.LpProblem("p", pulp.LpMaximize)
+    whole, part = pulp.LpVariable("n", 0, 4, cat="Integer"), pulp.LpVariable("z", 0, 4)
+    prob += whole + part
+    whole.varValue, part.varValue = 2.0, 0.5
+    assert optimizer.whole_solution(prob)                       # a continuous variable may be a fraction
+    whole.varValue = 0.332                                       # a node-limited stop before any whole answer
+    assert not optimizer.whole_solution(prob)
+    whole.varValue = 2.0
+    prob += -1e50 * part                                         # CBC's "no solution" objective
+    assert not optimizer.whole_solution(prob)
+    # in the plan: no whole answer is an honest error, never a fractional plan
+    monkeypatch.setattr(optimizer, "whole_solution", lambda prob: False)
+    res = _home_plan(pi, effort=100)
+    assert res["error"] == optimizer.NO_WHOLE_PLAN and "colonies" not in res
+
+
 def test_a_solve_that_hits_the_time_limit_says_so_once(pi, monkeypatch):
     assert not any(w["code"] == "solver_time" for w in _home_plan(pi, effort=100)["warnings"])
     monkeypatch.setattr(optimizer, "cbc_timed_out", lambda log: True)    # CBC's log says it stopped on time

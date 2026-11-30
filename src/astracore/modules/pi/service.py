@@ -524,6 +524,7 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     sell_channels = selling.sell_channels(pi, sell_s, books, dropoff, local, origin, hist["markets"])
     values = selling.best_values(pi, sell_s, books, dropoff, channels=sell_channels)
     buy = selling.buy_costs(pi, sell_s, books, dropoff, local, origin)
+    solve_s.keep = selling.keep_values(pi, sell_s, books, dropoff, local, origin, values)   # #509
     buy_cap = demand.buy_limits(pi, sell_s, books, hist["markets"], local, optimizer.capital_days(s)) if buy else {}
     return dict(profile_id=profile_id, s=sell_s, solve_s=solve_s, chars=chars, pi=pi, tpl=tpl, area=area,
                 systems=systems, books=books, books_at=books_at, routes_at=routes_at,
@@ -865,7 +866,7 @@ def unpaid_off(res: dict) -> None:
 def income_check(res: dict) -> Optional[dict]:
     """How the plan's ISK/day (`totals.isk_per_day`, the headline) and what its batches pay out per day
     (`selling.net_per_day`, the Selling and Batches cards) add up, so the result can show both:
-    paid = plan + customs + inputs + fuel - held + other. The plan figure is after customs, bought inputs and
+    paid = plan + customs + inputs + fuel - held - kept + other. The plan figure is after customs, bought inputs and
     the isotopes of trips that only bring inputs (#448),
     which you pay apart from the batches; batches held back count in the plan but pay out with a later
     batch; `other` is courier minimum fees, the channel each batch really uses and rounding.
@@ -882,8 +883,10 @@ def income_check(res: dict) -> Optional[dict]:
            "fuel": round(sp.get("fuel_apart_per_day") or 0),   # isotopes for input-only trips (#448)
            "unpaid": round(totals.get("unpaid_isk_per_day") or 0),   # no courier pays: already off the plan
            "contracts_in": round(totals.get("contract_in_isk_per_day") or 0)}   # #474: input couriers per contract
+    if totals.get("kept_isk_per_day"):   # #509: products you use yourself count in the plan, never paid by a batch
+        out["kept"] = round(totals["kept_isk_per_day"])
     out["other"] = out["paid"] - (out["plan"] + out["customs"] + out["inputs"] + out["fuel"] + out["contracts_in"]
-                                  - out["held"])
+                                  - out["held"] - out.get("kept", 0))
     return out
 
 
@@ -923,6 +926,8 @@ def _price_from(ctx: dict, origin: Optional[str], jumps: int) -> None:
     ctx["solve_s"] = copy.deepcopy(ctx["solve_s"])
     ctx["solve_s"].stage_jumps = stage_jumps(ctx["dropoff"], origin, jumps)
     ctx["solve_s"].contract_legs = selling.contract_legs(s, ctx["dropoff"], origin)
+    ctx["solve_s"].keep = selling.keep_values(ctx["pi"], s, ctx["books"], ctx["dropoff"], ctx["local"], origin,
+                                              ctx["values"])   # #509
 
 
 def _courier_costs(ctx: dict, res: dict, origin: str, jumps: int) -> float:

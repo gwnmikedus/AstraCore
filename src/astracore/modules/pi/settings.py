@@ -7,8 +7,9 @@ whatever a profile has stored. A profile's own buyback (issue #430) is stored pe
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field, fields
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 # Instance-wide values: only the admin profile may change them (kept in the `admin_settings` kv).
 ADMIN_FIELDS = ("solver_time_limit",)
@@ -37,6 +38,7 @@ TEXT_MAX = 200          # any other text field
 LEGACY_BUY_STEP = 4     # Buying position before Home was added; only for pre-Buying saved setups
 LIST_MAX = 200          # entries in a list setting (constellations, excluded products, answered questions)
 LIST_ITEM_MAX = 100     # characters per text entry
+KEEP_MAX = 10           # products you use yourself (#509)
 
 
 @dataclass
@@ -62,6 +64,7 @@ class Settings:
     fly_together: bool = False     # the characters fly their visit rounds together (multiboxed accounts, #499)
     rounds_anyway: bool = False    # you're out in your travel range anyway (ratting, roaming): its flying isn't a PI trip
     product_blacklist: List[str] = field(default_factory=list)
+    keep_products: List[str] = field(default_factory=list)   # "Coolant 3000": products you use yourself, units a week (#509)
 
     # --- Turning products into ISK (live) ------------------------------------------
     use_buyback: bool = True         # sell to the buyback, when one is configured (below)
@@ -189,6 +192,8 @@ class Settings:
             val = list(val)[:LIST_MAX]
             if name == "selected_constellations":
                 val = [int(x) for x in val]
+            elif name == "keep_products":
+                val = [str(x)[:LIST_ITEM_MAX] for x in val[:KEEP_MAX]]
             elif name == "buyback_refused":
                 from .static_data.buyback import refused_tiers
                 val = list(refused_tiers(val))
@@ -217,6 +222,23 @@ HOUR_DEFAULTS = {"passive": 90e6, "balanced": 45e6, "max": 0.0}
 
 
 AUTO_TEAMWORK_TIER = 3   # from this tier up a factory chain rarely fits one character's slots
+
+
+def keep_amounts(s) -> List[Tuple[str, float]]:
+    """"Products you use yourself" (#509) as (name as typed, units a week): each entry is a product name and a number,
+    "Coolant 3000" or "3k Coolant". An entry without a positive number is left out."""
+    out = []
+    for entry in (s.get("keep_products") if isinstance(s, dict) else getattr(s, "keep_products", None)) or []:
+        words, amount, name = str(entry).split(), None, []
+        for w in words:
+            m = re.fullmatch(r"(\d+(?:[.,]\d+)?)([kK]?)", w.replace("_", ""))
+            if m and amount is None:
+                amount = float(m.group(1).replace(",", ".")) * (1000 if m.group(2) else 1)
+            else:
+                name.append(w)
+        if amount and amount > 0 and name:
+            out.append((" ".join(name), amount))
+    return out
 
 
 def auto_teamwork(s: "Settings", characters: int) -> bool:

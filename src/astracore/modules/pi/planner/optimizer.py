@@ -275,6 +275,16 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         prob += v == pulp.lpSum(produced.get(t, [])) + (bought[t] if t in bought else 0) \
             - pulp.lpSum(consumed.get(t, []))
         sold[t] = v
+    # #509: products you use yourself. Up to what you use (units a day), what's left of one is kept, at what buying it
+    # would cost you (selling.keep_values); only the rest (`market`) goes to the selling channels. Never bought to keep:
+    # bought inputs stay within what the factories use.
+    kept_vars, market = {}, dict(sold)
+    for t, (cap, value) in (getattr(s, "keep", None) or {}).items():
+        if t in sold and cap > 0:
+            k = pulp.LpVariable(f"k{t}", lowBound=0, upBound=cap)
+            prob += k <= sold[t]
+            kept_vars[t] = (k, value)
+            market[t] = sold[t] - k
     spend = pulp.lpSum(buy[t][ch] * v for (t, ch), v in via.items())
     if bought and s.input_budget_isk > 0:
         prob += spend * capital_days(s) <= float(s.input_budget_isk)
@@ -307,7 +317,8 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
 
     worth, hub_out, hub_in, hub_coll = [], defaultdict(list), defaultdict(list), defaultdict(list)
     splits = {}   # product -> ([(value, part)], rest value, rest), for products a contract leg could carry
-    for t, v in sold.items():
+    worth += [value * k for k, value in kept_vars.values()]
+    for t, v in market.items():
         ch = (sell_channels or {}).get(t) or {}
         on_leg: Dict[str, float] = {}
         for c, val in ch.items():
@@ -357,7 +368,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         def by_courier(ch: Dict[str, float]) -> bool:
             best = max(ch, key=ch.get) if ch else ""
             return selling.courier_channel(best)
-        stage_out = [pi.volume(t) * v for t, v in sold.items() if by_courier((sell_channels or {}).get(t) or {})]
+        stage_out = [pi.volume(t) * v for t, v in market.items() if by_courier((sell_channels or {}).get(t) or {})]
         stage_in = [pi.volume(t) * v for (t, ch), v in via.items()
                     if market_of(ch) in ("jita", "amarr") and not ch.endswith("_self")]
         if stage_out or stage_in:
@@ -443,7 +454,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     # and the contracts it pays for per day, by direction
     realized = {}
     for t, (split, rest_value, rest) in splits.items():
-        q = sold[t].value() or 0.0
+        q = pulp.value(market[t]) or 0.0
         if q > 1e-6:
             realized[t] = (sum(val * (p.value() or 0.0) for val, p in split) + rest_value * (rest.value() or 0.0)) / q
     # The solve priced each contract at up to 1 bn collateral (carrier.contract_charge), an approximation for
@@ -462,7 +473,8 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     rounds_bound = _rounds_cost_more(pi, s, w, cands, planets, dist, instances, prices, poco,
                                      max_slots, total_slots)
     return (instances, planets, scope, dict(sources), None, realized, contracts,
-            {"rounds_bound": rounds_bound, "timed_out": timed_out})
+            {"rounds_bound": rounds_bound, "timed_out": timed_out,
+             "kept": {t: (k.value() or 0.0, value) for t, (k, value) in kept_vars.items() if (k.value() or 0.0) > 1e-6}})
 
 
 def whole_solution(prob) -> bool:
@@ -1277,6 +1289,12 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         warnings.append(notices.note(
             "unknown_product", f"Never produce: {notices.names(unknown)} isn't a PI product name, so nothing was "
             "left out for it. Check the spelling (for example Coolant, Mechanical Parts).", level="info"))
+    odd = selling.keep_unknown(pi, s)
+    if odd:
+        warnings.append(notices.note(
+            "unknown_keep", f"Products you use yourself: {notices.names(odd)} {'is not a PI product name' if len(odd) == 1 else 'are not PI product names'}, so "
+            f"{'it is' if len(odd) == 1 else 'they are'} not kept. "
+            "Check the spelling (for example Coolant, Mechanical Parts).", steps=["sell"], level="info"))
     far = len(systems) - len(scope)
     if far > 0:
         warnings.append(notices.note(
@@ -1404,10 +1422,20 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
             bought_units[t] += q
     for t, q in bought_units.items():
         produced[t] += q
-    sold = sorted(({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "units_per_day": round(produced[t] - consumed[t], 1),
-                    "isk_per_day": round(prices.get(t, 0.0) * keep * (produced[t] - consumed[t])),
-                    "m3_per_week": round((produced[t] - consumed[t]) * pi.volume(t) * 7, 1)}
-                   for t in produced if produced[t] - consumed[t] > 0.5), key=lambda r: -r["isk_per_day"])
+    net = {t: produced[t] - consumed[t] for t in produced}
+    # #509: what you use yourself stays home, at what buying it would cost you; only the rest is sold
+    kept = []
+    for t, (units, value) in sorted((flags.get("kept") or {}).items()):
+        q = min(units, max(0.0, net.get(t, 0.0)))
+        if q > 0.05:
+            net[t] -= q
+            kept.append({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "units_per_day": round(q, 1),
+                         "units_per_week": round(q * 7), "isk_per_unit": round(value, 2),
+                         "isk_per_day": round(value * q), "m3_per_week": round(q * pi.volume(t) * 7, 1)})
+    sold = sorted(({"type_id": t, "item": pi.name(t), "tier": pi.tier(t), "units_per_day": round(net[t], 1),
+                    "isk_per_day": round(prices.get(t, 0.0) * keep * net[t]),
+                    "m3_per_week": round(net[t] * pi.volume(t) * 7, 1)}
+                   for t in produced if net[t] > 0.5), key=lambda r: -r["isk_per_day"])
     # Stage 2 may use less than stage 1 bought (a factory runs slower): scale each market's share alike.
     bought, buy_day, unit_cost = [], 0.0, {}
     for t, q in bought_units.items():
@@ -1450,7 +1478,8 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
     fleet_routes = rounds.fleet_routes({c: frozenset(v) for c, v in fleet_systems.items()}, fleet_fills)
 
     contract_day = sum(contracts.values())   # #474: per-contract courier prices the solve paid for, per day
-    revenue = sum(r["isk_per_day"] for r in sold) - buy_day - contract_day
+    kept_day = sum(r["isk_per_day"] for r in kept)
+    revenue = sum(r["isk_per_day"] for r in sold) + kept_day - buy_day - contract_day
     tax_day = sum(x["tax_per_day"] for x in colonies)
     used_sys = sorted({x["system_id"] for x in colonies})
     miners = sum(1 for x in colonies if x["kind"] == "miner")
@@ -1471,6 +1500,24 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         "buy_isk_per_day": round(buy_day),
         "capital_isk": round(buy_day * capital_days(s)),
     }
+    if kept:
+        totals["kept_isk_per_day"] = round(kept_day)
+    missing = sorted({pi.name(t) for t in (getattr(s, "keep", None) or {})} - {r["item"] for r in kept})
+    if missing:
+        high = [n for n in missing if pi.tier(pi.by_name[n.lower()]) > s.max_tier]
+        rest = [n for n in missing if n not in high]
+        if high:
+            warnings.append(notices.note(
+                "keep_tier", f"You use {notices.names(high)} yourself, but {'it is' if len(high) == 1 else 'they are'} above the tier this "
+                f"plan may make. "
+                f"Allow Up to P{max(pi.tier(pi.by_name[n.lower()]) for n in high)} at Products to make {'it' if len(high) == 1 else 'them'}.",
+                steps=["tier"], level="info"))
+        if rest:
+            warnings.append(notices.note(
+                "keep_none", f"You use {notices.names(rest)} yourself, but this plan doesn't make {'it' if len(rest) == 1 else 'them'}: "
+                "the inputs don't fit your slots and planets here, or other products pay more even at what buying "
+                f"{'it' if len(rest) == 1 else 'them'} would cost you.",
+                steps=["sell"], level="info"))   # #509: in the headline, at what buying it would cost you
     if contract_day:
         totals["contract_out_isk_per_day"] = round(contracts.get("out", 0.0))
         totals["contract_in_isk_per_day"] = round(contracts.get("in", 0.0))
@@ -1498,7 +1545,7 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         "hub": hub["name"], "hub_id": hub["system_id"], "systems_in_scope": len(scope),
         "solve_seconds": round(time.time() - t0, 2), "head_yield": head_yield,
         "colonies": colonies, "characters": chars_out, "fleet_routes": fleet_routes, "removals": removals,
-        "transfers": transfer_rows, "sold": sold, "bought": bought, "totals": totals, "warnings": warnings,
+        "transfers": transfer_rows, "sold": sold, "kept": kept, "bought": bought, "totals": totals, "warnings": warnings,
         "templates_needed": sorted({x["template_file"] for x in colonies}),
         "tier_need": tier_need(pi, s, templates, colonies, prices, buy, buy_cap=buy_cap, characters=eligible,
                                planet_types={p["type"] for p in planets.values()

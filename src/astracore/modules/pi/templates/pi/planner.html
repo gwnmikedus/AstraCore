@@ -108,6 +108,11 @@
         {% endfor %}
       </details>
     </div>
+    <div class="ctl">
+      <label for="keep_products">Products you use yourself</label>
+      <input id="keep_products" autocomplete="off" spellcheck="false" maxlength="600" placeholder="e.g. Coolant 3000, Mechanical Parts 1500">
+      <div class="hint">Units a week, for your own industry: up to that amount a product counts at what buying it would cost you, and stays out of your selling batches.</div>
+    </div>
     <div class="hint">
       {% if calibrated %}<span class="ok">Extractor yield (miners only), calibrated: {{ head_yield|num }} P0/h per head</span>{% else %}Extractor yield estimate (miners only): {{ head_yield|num }} P0/h per head{% endif %}
       (<a href="{{ expert_url }}">Expert</a>)

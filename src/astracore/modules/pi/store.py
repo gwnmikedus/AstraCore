@@ -333,6 +333,7 @@ def strip_character(profile_id: int, character_id: int) -> None:
                 # Removing feeders can break another character's factories; subtraction is not a new solve.
                 res["totals"].update(isk_per_day=None, isk_per_week=None, needs_recalculation=True)
                 res["sold"] = []
+                res["kept"] = []
                 res["selling"] = {}
             res.setdefault("warnings", []).append(notices.note(
                 "character_removed", f"{notices.names(sorted(gone))} {'was' if len(gone) == 1 else 'were'} "

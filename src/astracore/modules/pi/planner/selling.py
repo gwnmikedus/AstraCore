@@ -18,13 +18,14 @@ fee is handled per shipment in `sell_plan`; per-unit values use the variable par
 """
 from __future__ import annotations
 
+import copy
 import math
 from collections import defaultdict
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from astracore.core import fmt
 
-from ..settings import Settings, hour_value
+from ..settings import Settings, hour_value, keep_amounts
 from ..static_data import buyback as buyback_mod
 from ..static_data import carrier, destinations, markets
 from ..static_data.sde_loader import PIData
@@ -453,6 +454,37 @@ def buy_channels(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int, 
         for suffix, price in prices("home").items():
             out[f"local{suffix}"] = price
     return {k: v for k, v in out.items() if v > 0}
+
+
+def keep_values(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str, local: bool = True,
+                origin: Optional[str] = None, values: Optional[Dict[int, float]] = None
+                ) -> Dict[int, Tuple[float, float]]:
+    """"Products you use yourself" (#509): {type_id: (units a day you keep at most, ISK per kept unit)}. A kept unit is
+    worth what buying it would cost you, delivered at the drop-off: the cheapest way in from Jita, Amarr or home
+    (buy_channels, as you'd buy it whichever way you sell), buy orders included when you list orders. With no way to
+    buy it here, it is worth what it sells for (`values`): keeping it then earns nothing extra."""
+    if not keep_amounts(s):
+        return {}
+    buyer = copy.deepcopy(s)
+    buyer.use_jita = buyer.use_amarr = True
+    routes = carrier.routes_cached()
+    out: Dict[int, Tuple[float, float]] = {}
+    for name, per_week in keep_amounts(s):
+        t = pi.by_name.get(name.strip().lower())
+        if t is None or pi.tier(t) < 1:
+            continue
+        ways = buy_channels(pi, buyer, books, t, dropoff, routes, local, origin)
+        value = min(ways.values()) if ways else float((values or {}).get(t) or 0.0)
+        if value > 0:
+            units, _ = out.get(t, (0.0, value))
+            out[t] = (units + per_week / 7, value)
+    return out
+
+
+def keep_unknown(pi: PIData, s: Settings) -> List[str]:
+    """Names in "Products you use yourself" that aren't a PI product (P1 and up), as typed."""
+    return [n for n, _ in keep_amounts(s)
+            if pi.by_name.get(n.strip().lower()) is None or pi.tier(pi.by_name[n.strip().lower()]) < 1]
 
 
 def buy_costs(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,

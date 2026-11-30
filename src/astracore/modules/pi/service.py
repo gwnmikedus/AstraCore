@@ -702,18 +702,27 @@ def _plural(n: int, one: str, many: str) -> str:
     return f"{n} {one if n == 1 else many}"
 
 
+# A product the re-solve leaves out while buyers still pay at least this share of its quote: the plan dropped it
+# because it no longer pays at that price (mining or buying its inputs earns more), not because nobody buys it.
+REPRICED_OUT_SHARE = 0.5
+REPRICED_OUT_REASON = "no longer pays at what buyers really pay"
+
+
 def _describe_replan(pi, first: dict, again: dict, base: Dict[int, float], real: Dict[int, float]) -> None:
     """What the re-plan around thin markets changed, in `again["demand"]`: products it still sells at
     a lower value (`replanned`) and products it no longer sells (`dropped`), each with a plain reason
-    from the first plan's demand check."""
+    from the first plan's demand check. A product left out although its buyers still pay most of its quote
+    (REPRICED_OUT_SHARE) says it no longer pays at that price instead (REPRICED_OUT_REASON)."""
     kept = {x["type_id"] for x in again["sold"]}
     why = {r["type_id"]: r.get("reason") or "" for r in first["demand"]["rows"] if r.get("reason")}
     order = sorted(real, key=pi.name)
     again["demand"]["replanned"] = [
         {"type_id": t, "item": pi.name(t), "quoted": round(base.get(t, 0.0), 2), "realistic": round(real[t], 2),
          "reason": why.get(t, "")} for t in order if t in kept]
-    again["demand"]["dropped"] = [{"type_id": t, "item": pi.name(t), "reason": why.get(t, "")}
-                                  for t in order if t not in kept]
+    again["demand"]["dropped"] = [
+        {"type_id": t, "item": pi.name(t),
+         "reason": REPRICED_OUT_REASON if real[t] >= REPRICED_OUT_SHARE * base.get(t, 0.0) > 0 else why.get(t, "")}
+        for t in order if t not in kept]
 
 
 def count_realistic(sp: dict, channels: List[dict], real: Dict[int, float]) -> None:
@@ -748,6 +757,8 @@ def _replan_why(reason: str, cycle_days: float, n: int) -> str:
     if reason == SLOW_SELL_REASON:
         days = f"{cycle_days:g}-day " if cycle_days else ""
         return f"at full price {'it' if n == 1 else 'they'} wouldn't sell within your {days}shipping cycle"
+    if reason == REPRICED_OUT_REASON:
+        return f"{'it no longer pays' if n == 1 else 'they no longer pay'} at what buyers really pay"
     return reason
 
 

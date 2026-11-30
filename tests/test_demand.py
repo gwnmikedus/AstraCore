@@ -409,6 +409,36 @@ def test_the_cut_starts_from_what_a_row_counts_not_from_the_solved_value():
     assert service._honest_isk(plan, dict(quoted)) == 40_000
 
 
+def test_a_split_valued_product_is_cut_from_what_it_counts_and_stays_profitable():
+    """#476 counts a product a per-contract courier could carry at the solve's split value: 1.91M a unit here,
+    though it was solved with 2.865M. Its home book really fetches 1.5M. The cut takes 0.41M a unit off what the row
+    counts (about +24.4M/day left), not 1.365M off the solved value (about -525M/day), also when the re-solve fails."""
+    units, solved, counted, fetched = 576.0, 2_865_000.0, 1_910_000.0, 1_500_000.0
+    total = 260_578_743
+
+    def plan(counted_values):
+        res = {"sold": [{"type_id": 1, "item": "Fictional Gel", "units_per_day": units,
+                         "isk_per_day": round(units * counted)}],
+               "totals": {"isk_per_day": total, "isk_per_week": total * 7},
+               "demand": {"rows": [{"type_id": 1, "item": "Fictional Gel", "status": "short", "side": "buy",
+                                    "reason": "buyers at home can't take a full batch", "book_missing": False,
+                                    "volume_share": None, "alternative": None,
+                                    "immediate": {"filled": 1.0, "short": 0.0, "avg_net": fetched}}],
+                          "replanned": [], "dropped": [], "cycle_days": 7.0},
+               "selling": {"every_days": 7, "batches": []}, "channels": [], "warnings": [], "solve_seconds": 1.0,
+               "colonies": [{"out_per_day": {"Fictional Gel": units}, "net_per_day": total, "value_per_day": total}]}
+        if counted_values:
+            res["counted_values"] = {1: counted}                     # what #476 adds; read or not, the same
+        return res
+    honest = total - units * (counted - fetched)
+    assert honest == pytest.approx(24_418_743, abs=1)
+    for counted_values in (False, True):
+        assert service._honest_isk(plan(counted_values), {1: solved}) == pytest.approx(honest, abs=1)
+        kept = service.demand_replan(_Names(), lambda v: {"error": "re-solve failed"}, plan(counted_values), {1: solved})
+        assert kept["totals"]["isk_per_day"] == pytest.approx(honest, abs=1) and kept["totals"]["isk_per_day"] > 0
+        assert kept["colonies"][0]["net_per_day"] == pytest.approx(honest, abs=1)
+
+
 def test_a_small_cut_is_counted_without_another_solve():
     """Gel fetches 1.5% less than quoted: that moves the plan's ISK/day by about 1.4%, under REPLAN_MATERIAL, so it
     is counted at what it fetches without solving again."""
@@ -445,6 +475,25 @@ def test_a_product_valued_down_earlier_counts_at_what_its_final_batch_fetches():
     assert gel["isk_per_day"] == 39_800 and res["totals"]["isk_per_day"] == 39_800 + 30_000
     assert res["demand"]["replanned"][0]["realistic"] == pytest.approx(398.0)
     assert res["colonies"][0]["net_per_day"] == 39_800                       # the colony row follows
+
+
+def test_a_product_left_out_after_a_small_price_cut_says_it_no_longer_pays():
+    """Buyers still pay 95% of the quote, and the re-solve leaves the product out: it no longer pays at that price
+    (mining or buying its inputs earns more). The demand reason only explains a product nobody really buys."""
+    first = {"demand": {"rows": [
+        {"type_id": 1, "reason": "buyers in Jita 4-4 can't take a full batch"},
+        {"type_id": 2, "reason": "buyers in Jita 4-4 can't take a full batch"}]}}
+    again = {"sold": [{"type_id": 4}], "demand": {"replanned": [], "dropped": [], "cycle_days": 7.0}}
+    service._describe_replan(_Names(), first, again, {1: 1000.0, 2: 1100.0}, {1: 950.0})
+    assert again["demand"]["dropped"] == [{"type_id": 1, "item": "Fictional Gel",
+                                           "reason": service.REPRICED_OUT_REASON}]
+    assert service.replan_summary(again["demand"]) == (
+        "We left out Fictional Gel: it no longer pays at what buyers really pay. Details under Market demand.")
+    service._describe_replan(_Names(), first, again, {1: 1000.0, 2: 1100.0}, {1: 950.0, 2: 940.0})
+    assert service.replan_summary(again["demand"]).startswith(
+        "We left out Fictional Foam and Fictional Gel: they no longer pay at what buyers really pay.")
+    service._describe_replan(_Names(), first, again, {1: 1000.0}, {1: 120.0})   # nobody really buys it
+    assert again["demand"]["dropped"][0]["reason"] == "buyers in Jita 4-4 can't take a full batch"
 
 
 def test_a_plan_without_flagged_products_solves_once():

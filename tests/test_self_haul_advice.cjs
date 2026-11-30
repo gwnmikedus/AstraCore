@@ -8,7 +8,7 @@ const guide = fs.readFileSync('src/astracore/static/js/guide.js', 'utf8');
 function fixture() {
   const ctx = {
     results: {}, value: (step, result) => result.income,
-    minutesPerWeek: (option, result) => result.minutes,
+    loginMinutes: () => null, tripMinutes: (option, result) => result.minutes,
     iskPerHour: () => 45e6, iskRound: v => `${Math.round(v / 1e6)}M`, goalLabel: () => 'Balanced', optOf: (step, id) => step.options.find(o => o.id === id),
     esc: String, AC: {icon: () => ''},
     cannotChangeHTML: () => '',   // Products and Buying only (tests/test_market_access.cjs)

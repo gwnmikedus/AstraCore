@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from astracore import db
 from astracore.core import fmt
 from astracore.core.web import templates
@@ -41,12 +43,45 @@ def test_duration_is_readable_and_never_shows_60_minutes():
 
 
 def test_effort_counts_restarts_logins_rounds_hauling_and_contracts():
-    totals = {"colonies": 6, "systems": 3, "factories": 1, "restarts_per_week": 10, "m3_per_week": 60000, "transfers": 2}
+    totals = {"colonies": 6, "systems": 3, "factories": 1, "restarts_per_week": 10, "m3_per_week": 195000,
+              "transfers": 2}
     s = Settings(cycle_days=7, ship_every_days=7, use_sell_orders=True)
-    # 10*1.5 restarts + 1*3 logins + 1*(6 + 3*5) round + 20 hauling + 3 restock + 2*2 transfers + 5 batch + 20 orders
-    assert compare.effort_minutes(totals, s, characters=3) == 15 + 3 + 21 + 20 + 3 + 4 + 5 + 20
-    assert compare.effort_minutes(totals, {"cycle_days": 7, "ship_every_days": 7}, 3) == 15 + 3 + 21 + 20 + 3 + 4 + 5
+    # 10*1 restarts + 1*3 logins + 1*(6 + 3*3) round + 20 for the 60,000 m3 beyond 3 rounds' 45,000 m3 loads
+    # + 3 restock + 2*2 transfers + 5 batch + 20 orders
+    assert compare.effort_minutes(totals, s, characters=3) == 10 + 3 + 15 + 20 + 3 + 4 + 5 + 20
+    assert compare.effort_minutes(totals, {"cycle_days": 7, "ship_every_days": 7}, 3) == 10 + 3 + 15 + 20 + 3 + 4 + 5
+    assert compare.effort_minutes({**totals, "m3_per_week": 135000}, s, characters=3) == 10 + 3 + 15 + 3 + 4 + 5 + 20
     assert compare.effort_minutes({}, s, 3) is None
+
+
+def test_time_splits_into_logins_and_trips():
+    # #497: restarts, logins, buying and sell-order upkeep fit in a login; everything needing a place is a trip
+    totals = {"colonies": 6, "systems": 3, "factories": 1, "restarts_per_week": 10, "m3_per_week": 0,
+              "transfers": 2, "buy_isk_per_day": 1e6}
+    s = Settings(cycle_days=7, ship_every_days=7, use_sell_orders=True)
+    parts = compare.effort_parts(totals, s, 3)
+    assert compare.login_minutes(parts) == 10 + 3 + 5 + 20
+    assert sum(parts.values()) - compare.login_minutes(parts) == 6 + 3 * 3 + 3 + 4 + 5
+    facts = compare.plan_facts(_fake_plan(), s)
+    assert facts["minutes_in_logins"] + facts["minutes_on_trips"] == pytest.approx(facts["minutes_per_week"])
+    assert facts["minutes_on_trips"] > 0 and facts["minutes_in_logins"] > 0
+
+
+def test_a_plan_without_colonies_takes_no_time():
+    # an empty plan has no batch to ship: it must not show minutes of trips
+    parts = compare.effort_parts({"colonies": 0, "systems": 0, "m3_per_week": 0}, Settings(use_sell_orders=True), 2,
+                                 stage_jumps=3)
+    assert parts and set(parts.values()) == {0.0}
+
+
+def test_restocks_follow_the_visits_not_the_extractor_cycle():
+    # a factory whose storage lasts 10 days is restocked once per weekly batch, even on 1-day extractor programs
+    res = {"colonies": [{"character_id": 1, "system": "A", "kind": "factory", "upkeep": {"fill_days": 10}},
+                        {"character_id": 1, "system": "A", "kind": "factory", "upkeep": {"fill_days": 2}},
+                        {"character_id": 1, "system": "A", "kind": "miner", "upkeep": {"fill_days": 30}}]}
+    s = Settings(cycle_days=1, ship_every_days=7)
+    assert compare.restocks_per_week(res, s) == pytest.approx(1 + 3.5)
+    assert compare.character_rounds_per_week(res, s) == pytest.approx(3.5)   # the 2-day factory sets its round
 
 
 def test_uncertainty_names_its_reasons():
@@ -101,7 +136,9 @@ def test_saved_plans_list_facts_even_for_old_plans():
         stops, jumps = compare.rounds_per_week(_fake_plan(), saved)     # each character's own systems, per batch
         assert stops == 6 * 7 / 14 and jumps == 0
         assert new["minutes_per_week"] == compare.effort_minutes(
-            {**_fake_plan()["totals"], "round_stops_per_week": stops, "round_jumps_per_week": jumps}, saved, 3)
+            {**_fake_plan()["totals"], "round_stops_per_week": stops, "round_jumps_per_week": jumps,
+             "round_loads_per_week": compare.character_rounds_per_week(_fake_plan(), saved),
+             "restocks_per_week": compare.restocks_per_week(_fake_plan(), saved)}, saved, 3)
     finally:
         db.delete_profile(pid)
 
@@ -196,7 +233,7 @@ def test_saved_plan_table_has_units_labels_and_one_activate_form_per_inactive_pl
     assert html.count('aria-current="true"') == 1
     assert html.count('/activate"') == 2 and html.count('/delete"') == 2 and 'value="csrf-test"' in html
     # Income and your time share one period (a week), plus ISK for each hour of that time.
-    assert "ISK/day" not in html and "ISK an hour</small>" in html
+    assert "ISK/day" not in html and "ISK an hour of trips</small>" in html
     for unit in ("323.4M ISK/week", "120,000 m³ / week", "12 / week", "6 of 8 slots",
                  "2 transfers between characters", "/ week"):
         assert unit in html, unit

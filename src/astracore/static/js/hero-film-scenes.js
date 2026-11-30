@@ -324,7 +324,7 @@ kit.scene('pilots', {
 // ---- scene-goal.js
 {
 const { seg, eo, ei, eio, lerp } = kit;
-const GOAL_OPTS = [['Set and forget', 'Simple colonies, longer programs, and fewer pickup stops. Keep maintenance predictable.'], ['Balanced', 'Extra work only where it clearly pays off.'], ['Maximum ISK', 'Every million counts. You don’t mind hauling and flying to more systems.']];
+const GOAL_OPTS = [['Set and forget', 'Fewest trips: an extra system, load or restock only when it pays well.'], ['Balanced', 'An extra trip when it earns its time.'], ['Maximum ISK', 'Every trip that adds ISK: more systems and more hauling.']];
 kit.scene('goal', {
   init(kit) {
     const cards = GOAL_OPTS.map((o, i) => '<div class="goal-card" data-css="flex:1;min-width:0;padding:34px 32px;box-sizing:border-box;height:250px;background:var(--ground);box-shadow:inset 0 0 0 1px #2a2e33;clip-path:polygon(0 0, calc(100% - 16px) 0, 100% 16px, 100% 100%, 0 100%)">' +

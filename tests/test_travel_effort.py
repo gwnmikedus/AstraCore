@@ -56,14 +56,15 @@ def test_time_estimate_counts_every_character_stop_and_jump_each_round():
               "restarts_per_week": 0, "m3_per_week": 0, "transfers": 0}
     s = Settings(cycle_days=1, ship_every_days=3.5)
     no_travel = compare.effort_minutes({**totals, "system_visits": 0, "route_jumps": 0}, s, 2)
-    # two batches a week: 4 stops x 5 min + 10 jumps x 1.5 min, each time; daily logins add no round
-    assert compare.effort_minutes(totals, s, 2) - no_travel == pytest.approx(2 * (4 * 5 + 10 * 1.5))
+    stop = compare.MIN_PER_SYSTEM_VISIT
+    # two batches a week: 4 stops + 10 jumps x 1.5 min, each time; daily logins add no round
+    assert compare.effort_minutes(totals, s, 2) - no_travel == pytest.approx(2 * (4 * stop + 10 * 1.5))
     # weekly figures (rounds_per_week) win over the per-round totals
     weekly = {**totals, "round_stops_per_week": 3, "round_jumps_per_week": 2}
-    assert compare.effort_minutes(weekly, s, 2) - no_travel == pytest.approx(3 * 5 + 2 * 1.5)
+    assert compare.effort_minutes(weekly, s, 2) - no_travel == pytest.approx(3 * stop + 2 * 1.5)
     # a plan saved before visits were counted: its systems, no jumps
     old = {k: v for k, v in totals.items() if k not in ("system_visits", "route_jumps")}
-    assert compare.effort_minutes(old, s, 2) - no_travel == pytest.approx(2 * 2 * 5)
+    assert compare.effort_minutes(old, s, 2) - no_travel == pytest.approx(2 * 2 * stop)
 
 
 def test_a_character_whose_storage_fills_first_flies_its_round_more_often():
@@ -299,7 +300,7 @@ def test_the_solve_charges_early_rounds_once_per_rhythm_like_the_estimate():
     y = {sid: pulp.LpVariable("y", cat="Binary")}
     prob += y[sid] == 1                                          # the system is used
     rate = 1 / compare.visit_every_days(s, [fill]) - 1 / compare.visit_every_days(s)
-    travel = optimizer._travel(prob, w, {sid: dist}, {sid: {"planets": []}}, y, {}, {sid: [n]},
+    travel, _ = optimizer._travel(prob, w, {sid: dist}, {sid: {"planets": []}}, y, {}, {sid: [n]},
                                {sid: [(rate, n)]}, n_chars=1, max_slots=10, per_planet=1)
     prob += travel
     prob.solve(pulp.PULP_CBC_CMD(msg=False))

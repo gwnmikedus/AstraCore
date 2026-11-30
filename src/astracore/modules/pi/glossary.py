@@ -17,22 +17,26 @@ GLOSSARY_URL = "/pi/glossary"
 # (id, term, text): the order they appear on the glossary page.
 GLOSSARY: List[Dict[str, str]] = [
     {"id": "isk-vs-time", "term": "ISK versus your time",
-     "text": "PI earns while you're offline, and the work it does ask fits in time you often wouldn't rat or mine "
-             "anyway, so AstraCore doesn't price your time at your ratting rate. What your goal sets is how much extra "
-             "work has to earn before the planner takes it on: more hauling, extra systems and the jumps to them, "
-             "and factory restocks, so a slot can stay free when nothing near enough pays for the trip. Set and "
-             "forget asks about 90M ISK for each extra hour, Balanced about 45M, and Maximum ISK takes any extra ISK. The advice says what the extra "
-             "ISK pays per extra hour, so you can hold it against what you'd earn otherwise. This weighing never comes "
-             "off the income shown. That's why a plan can leave a little ISK on the table: it's the one that saves you "
-             "time. A wider "
+     "text": "PI earns while you're offline. Of the time it asks, restarts and logins work from anywhere, in logins "
+             "you make anyway, so they're never weighed. Trips are: the stops at your colonies' systems, customs-office "
+             "pickups, hauling beyond a load per round, and factory restocks. What your goal sets is how much an extra "
+             "trip has to earn before the planner takes it on, so a slot can stay free when nothing near enough pays "
+             "for the trip. Set and forget asks about 90M ISK for each extra hour of trips, Balanced about 45M, and "
+             "Maximum ISK takes any extra ISK. AstraCore doesn't weigh trips at your ratting rate: a high rate charged "
+             "on every trip leaves no plan at all. Instead the plan says what its trips earn an hour, and you can hold "
+             "that against what you make elsewhere. This weighing never comes off the income shown. That's why a plan "
+             "can leave a little ISK on the table: it's the one that saves you trips. A wider "
              "area or more processing never shows less ISK than a narrower answer it includes: when its own plan "
              "comes out lower, it shows that answer's plan. Differences under about 1% or 3.5M ISK a week count as "
              "about the same."},
     {"id": "time-estimate", "term": "Your time per week",
-     "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It adds up extractor "
-             "restarts, logins, pickups, each character's round through its systems and the gate jumps on the "
-             "way, the trip to a courier pickup away from your drop-off, the volume hauled, factory restocks, "
-             "transfers and contracts. It's not a stopwatch: use it to compare, not to schedule your evening."},
+     "text": "A rough yardstick, the same for every plan, so answers can be compared fairly. It comes in two parts. "
+             "In your logins: extractor restarts, logins, buying inputs and sell-order upkeep, all from anywhere. "
+             "Trips: each character's round through its systems and the gate jumps on the way, customs-office "
+             "pickups, the trip to a courier pickup away from your drop-off, hauling beyond a load per round, "
+             "factory restocks once per visit, transfers and contracts. Only trips take time from what you'd do "
+             "otherwise, so only trips are weighed and compared with what you make an hour. It's not a stopwatch: use "
+             "it to compare, not to schedule your evening."},
     {"id": "p0-p4", "term": "P0 to P4",
      "text": "The tiers of PI products. P0 is the raw resource your extractors pull from a planet. A miner colony "
              "turns it into P1. Factory colonies combine P1 into P2, P2 into P3, and P3 (sometimes with P1) into P4. "
@@ -136,19 +140,20 @@ def _term_answer(term_id: str, label: str) -> Dict[str, str]:
 
 
 def time_note() -> str:
-    """How the time estimate adds up: the minutes from planner/compare.py, so they can't drift apart."""
+    """How the time estimate adds up: the minutes from planner/compare.py, so they can't drift apart. Two parts
+    (#497): what fits in a login, and trips (the only part the planner weighs)."""
     c = compare
-    return (f"A rough yardstick, the same for every answer: {_num(c.MIN_PER_RESTART)} min per extractor restart, "
-            f"{_num(c.MIN_PER_LOGIN)} min per character login, {_num(c.MIN_PER_PICKUP)} min per colony pickup, "
-            f"{_num(c.MIN_PER_60K_M3)} min per 60,000 m³ hauled, {_num(c.MIN_PER_RESTOCK)} min per factory "
-            f"restock, {_num(c.MIN_PER_TRANSFER)} min per transfer, {_num(c.MIN_PER_BATCH)} min of contracts per "
-            f"batch and {_num(c.MIN_PER_PURCHASE)} min to buy and courier bought inputs per restock "
-            f"(+{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders). Restarts work from anywhere, but "
-            f"goods only move through a customs office with the character there: for each batch, or sooner when a "
-            f"colony's storage fills or a factory needs restocking, each character flies a round from the drop-off "
-            f"through the systems of its colonies, {_num(c.MIN_PER_SYSTEM_VISIT)} min per system it stops in (a "
-            f"system two characters visit counts twice) and {_num(c.MIN_PER_JUMP)} min per gate jump. When the "
-            f"courier picks up away from your drop-off, each batch adds the trip there too.")
+    return (f"In your logins, from anywhere: {_num(c.MIN_PER_RESTART)} min per extractor restart, "
+            f"{_num(c.MIN_PER_LOGIN)} min per login, {_num(c.MIN_PER_PURCHASE)} min to buy inputs per batch and "
+            f"{_num(c.MIN_SELL_ORDERS_WEEK)} min a week for sell orders. Trips, the only part the planner weighs: "
+            f"for each batch (sooner when storage fills or a factory needs restocking) each character flies from the "
+            f"drop-off through its colonies' systems, {_num(c.MIN_PER_SYSTEM_VISIT)} min per system (a system two "
+            f"characters visit counts twice), "
+            f"{_num(c.MIN_PER_JUMP)} min per gate jump and {_num(c.MIN_PER_PICKUP)} min per colony pickup, plus "
+            f"{_num(c.MIN_PER_RESTOCK)} min per factory restock, {_num(c.MIN_PER_TRANSFER)} min per transfer, "
+            f"{_num(c.MIN_PER_BATCH)} min of contracts per batch and any trip to a courier pickup away from your "
+            f"drop-off. Each round carries a hauler load ({c.HAULER_LOAD_M3:,.0f} m³) and more counts "
+            f"{_num(c.MIN_PER_60K_M3)} min per 60,000 m³.")
 
 
 def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = False) -> Dict[str, Dict[str, str]]:
@@ -169,8 +174,8 @@ def answers(settings: Any = None, head_yield: float = 0.0, calibrated: bool = Fa
         "transfer": _term_answer("transfer", "What is a transfer between characters?"),
         "batch": _term_answer("batch", "What is a batch?"),
         "isk": {"label": "Why this ISK figure?", "more": "isk-vs-time",
-                "text": "The plan weighs ISK against extra work: hauling, extra systems and factory restocks are "
-                        "only taken on when they earn what your goal asks per extra hour, so a plan can leave a bit of "
+                "text": "The plan weighs ISK against extra trips: hauling, extra systems and factory restocks are "
+                        "only taken on when they earn what your goal asks per extra hour of trips, so a plan can leave a bit of "
                         "ISK on the table to save time. A wider or deeper answer never shows less than a narrower one it "
                         "includes: then it shows that answer's plan. Differences under about 1% or 3.5M ISK a week are "
                         "about the same."},

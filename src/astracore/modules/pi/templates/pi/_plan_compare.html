@@ -28,8 +28,10 @@
       </form>
       {% endif %}</th>
     <td data-label="Income">{{ t.isk_per_week|isk }} ISK/week{% if t.needs_recalculation %}<small>Character removed · recalculate income</small>{% endif %}</td>
-    <td data-label="Your time">{% if f.minutes_per_week is number %}≈ {{ f.minutes_per_week|duration }} / week
-      {%- if f.minutes_per_week > 0 and t.isk_per_week is number %}<small>≈ {{ (t.isk_per_week / (f.minutes_per_week / 60))|isk }} ISK an hour</small>{% endif %}
+    {%- set trips = f.minutes_on_trips if f.minutes_on_trips is number else f.minutes_per_week %}
+    <td data-label="Your time">{% if trips is number %}≈ {{ trips|duration }} of trips / week
+      {%- if trips > 0 and t.isk_per_week is number %}<small>≈ {{ (t.isk_per_week / (trips / 60))|isk }} ISK an hour of trips</small>{% endif %}
+      {%- if f.minutes_in_logins is number and f.minutes_in_logins > 0 %}<small>+ {{ f.minutes_in_logins|duration }} in your logins</small>{% endif %}
       {%- else %}–{% endif %}</td>
     <td data-label="Colonies">{{ t.colonies|count }} of {{ t.slots_total|count }} slots{% if t.factories %}<small>{{ t.factories|count }} factory planet{{ 's' if t.factories != 1 }}</small>{% endif %}</td>
     <td data-label="Characters">{% if f.characters_total %}{{ f.characters_used|count }} of {{ f.characters_total|count }}{% else %}{{ f.characters_used|count }}{% endif %}</td>

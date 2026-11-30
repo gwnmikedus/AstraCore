@@ -22,7 +22,7 @@ const labels = {
 };
 const HOUR_DEFAULT = PLAN_DATA.hour_defaults;   // settings.HOUR_DEFAULTS
 const goalOf = e => e <= 25 ? 'passive' : e <= 75 ? 'balanced' : 'max';
-// ISK an hour of extra work has to earn for the goal (#464): fixed per goal, no own value of time.
+// ISK an hour of extra trips has to earn for the goal (#464, #497): fixed per goal, no own value of time.
 const hourValue = () => HOUR_DEFAULT[goalOf(S.effort)];
 function setGoal(v) {
   S.effort = +v;
@@ -171,8 +171,9 @@ function render(res, st) {
   updateSellingCoverage(res.selling_coverage);
   const w = res.weights || {};
   $('h-effort').textContent = w.isk_per_m3 !== undefined
-    ? (w.isk_per_m3 > 0 ? `Extra work has to earn ${AC.iskRound(hourValue())} ISK an hour: each m³ hauled is weighed at ${num(w.isk_per_m3)} ISK, each system a character visits ` +
-       `${isk(w.isk_per_system)}/day, each gate jump of its round ${isk(w.isk_per_jump || 0)}/day and each factory to restock ${isk(w.isk_per_factory)}/day.` : 'Only income counts: extra work is taken on for any extra ISK.') : '';
+    ? (w.isk_per_m3 > 0 ? `Extra trips have to earn ${AC.iskRound(hourValue())} ISK an hour: each system a character visits is weighed at ` +
+       `${isk(w.isk_per_system)}/day, each gate jump of its round ${isk(w.isk_per_jump || 0)}/day, each colony pickup ${isk(w.isk_per_colony || 0)}/day, each factory restock ${isk(w.isk_per_factory)}/day at the batch rhythm, ` +
+       `and each m³ beyond a hauler load per round ${num(w.isk_per_m3)} ISK. Restarts and logins aren't weighed.` : 'Only income counts: extra trips are taken on for any extra ISK.') : '';
   EXPORT_Q = res.result_id ? '?result=' + encodeURIComponent(res.result_id) : '';
   $('result').innerHTML = planHTML(res);
   if (!res.result_id) {

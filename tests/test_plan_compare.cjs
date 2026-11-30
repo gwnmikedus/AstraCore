@@ -52,10 +52,10 @@ test('a comparison table shows income, effort and uncertainty with units for mul
   const html = AC.compareTableHTML({caption: 'Area: what each answer means', rows: [WIDE, COMPACT], first: 'Answer'});
   // Income and your time share one period (a week); ISK for each hour of that time sits under the time.
   assert.ok(!html.includes('ISK/day'));
-  for (const text of ['323.4M ISK/week', '≈ 2 h 00 min / week', '≈ 162.2M ISK an hour', '6 of 8 slots', '1 factory planet',
+  for (const text of ['323.4M ISK/week', '≈ 2 h 00 min of trips / week', '≈ 162.2M ISK an hour of trips', '6 of 8 slots', '1 factory planet',
                       '3 of 4', '12 / week', '120,000 m³ / week', '2 transfers between characters',
                       'EDGE, FAR, HUB, NEXT +1 more', 'drop-off HUB', 'Higher', 'Sell orders',
-                      '210.0M ISK/week<small>paid out</small>', '≈ 45 min / week', '≈ 280.0M ISK an hour', '9.4 m³ / week', '1 of 4'])
+                      '210.0M ISK/week<small>paid out</small>', '≈ 45 min of trips / week', '≈ 280.0M ISK an hour of trips', '9.4 m³ / week', '1 of 4'])
     assert.ok(html.includes(text), text);
   assert.ok(!html.includes('<script>') && html.includes('Wide &lt;script&gt;'));
   assert.equal((html.match(/aria-current="true"/g) || []).length, 1);

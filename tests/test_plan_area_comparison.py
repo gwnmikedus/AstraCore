@@ -86,10 +86,13 @@ def test_time_preference_selects_the_plan_fitting_the_goal(pi, monkeypatch):
         **base, 's': Settings(selected_constellations=[candidate['hub']['constellation_id']]),
         'hub': candidate['hub']['name']})
 
+    # the busy area's extra 10M ISK a day takes 10 system stops and 40 gate jumps a week: trips, which the goal
+    # weighs (#497); restarts alone fit in logins and wouldn't tip it
     def plan(candidate_ctx):
         busy = candidate_ctx['hub'] == 'HUB'
         return {'hub': candidate_ctx['hub'], 'totals': {'isk_per_day': 100e6 if busy else 90e6,
-                'colonies': 10 if busy else 1, 'restarts_per_week': 100 if busy else 1},
+                'colonies': 10 if busy else 1, 'restarts_per_week': 100 if busy else 1,
+                'system_visits': 10 if busy else 1, 'route_jumps': 40 if busy else 0},
                 'characters': [{'used': True}], 'colonies': [], 'selling': {}}
 
     monkeypatch.setattr(service, '_run_plan', plan)

@@ -26,7 +26,7 @@ BUYBACK_FIELDS = ("buyback_id", "buyback_name", "buyback_location", "buyback_pct
 # you sell to and its terms are a fact about your alliance today, like taxes: live too (whether to use it is an answer).
 LIVE_FIELDS = ADMIN_FIELDS + UI_FIELDS + BUYBACK_FIELDS + ("poco_tax_pct", "taxes_from_skills", "sales_tax_pct",
                                                            "broker_fee_pct", "stack_yield_pct", "head_yield_per_hour",
-                                                           "auto_calibrate", "own_couriers")
+                                                           "auto_calibrate", "own_couriers", "compare_isk_hour")
 # Edited only through their own form (store.save_own_courier), never by a settings body or form.
 OWN_FIELDS = ("own_couriers",)
 # Server-side limits for free text a profile can store (issue #92): generous for real use, small enough
@@ -81,6 +81,9 @@ class Settings:
 
     # --- Wizard state (was browser localStorage) ----------------------------------
     hour_isk: float = -1.0          # retired (#464): always -1, the goal sets how extra effort is weighed
+    # What you make an hour elsewhere (ratting, missions...), all your accounts together; 0 = not given. Only to
+    # compare a plan's trips with (#497): never what the planner weighs time at, so a ratting rate can't empty a plan.
+    compare_isk_hour: float = 0.0
     guide_step: int = 0             # where the plan wizard was left
     answered: List[str] = field(default_factory=list)   # wizard questions the user has answered
 
@@ -141,6 +144,7 @@ class Settings:
         for name in UI_FIELDS:
             data.pop(name, None)
         data.pop("hour_isk", None)   # retired (#464): never part of what a plan depends on
+        data.pop("compare_isk_hour", None)   # only compared with, never planned with (#497)
         return json.dumps(data, sort_keys=True)
 
     def update(self, data: dict) -> None:
@@ -165,6 +169,7 @@ class Settings:
     LIMITS = {
         "effort": (0, 100), "max_tier": (1, 4), "max_systems": (0, 50), "max_jumps": (0, 20),
         "cycle_days": (1, 30), "per_planet": (1, 3), "ship_every_days": (1, 90), "hour_isk": (-1, 1e12),
+        "compare_isk_hour": (0, 1e11),
         "buyback_pct": (0, 100), "buyback_pct_p1": (0, 100), "poco_tax_pct": (0, 100), "sales_tax_pct": (0, 100),
         "broker_fee_pct": (0, 100), "stack_yield_pct": (0, 100), "head_yield_per_hour": (1, 100000),
         "solver_time_limit": (1, 600), "input_budget_isk": (0, 1e13),
@@ -237,10 +242,11 @@ def hour_value(s) -> float:
 
 
 def time_weights(s: "Settings") -> dict:
-    """Penalty weights (ISK per day) for the extra work a plan asks: hauling, each character's visit round (a stop
-    per system it visits and its gate jumps from the drop-off) and factory restocks. They use the same minutes as
-    the time estimate the guided setup shows (planner/compare.py), valued at what an hour of the pilot's time is
-    worth, so the planner and the advice weigh effort the same way. A colony itself isn't charged, the trips to it are.
+    """Penalty weights (ISK per day) for the trips a plan asks (#497): hauling beyond a load per round, each
+    character's visit round (a stop per system it visits and its gate jumps from the drop-off), customs-office
+    pickups and factory restocks. They use the same minutes as the time estimate the guided setup shows
+    (planner/compare.py), valued at the goal's ISK per hour, so the planner and the advice weigh effort the same way.
+    What fits in a login you make anyway (restarts, logins, buying) is never charged.
     `self_haul_trips` (per hub key) is your own round trip to Jita / Amarr from the drop-off `s.hub_system`
     (planner/haul.py, #386): the solve charges it per trip (#448), never below a floor hour value, in the chosen
     ship (#427): a jump freighter adds its isotopes, a trip you fly anyway charges no time. `self_haul_isk_per_m3`
@@ -248,14 +254,22 @@ def time_weights(s: "Settings") -> dict:
     from .planner import compare, haul
     per_min = hour_value(s) / 60
     stage = int(getattr(s, "stage_jumps", 0) or 0)
+    every = compare.visit_every_days(s)
     return {
+        # hauling beyond the load each character's round carries anyway (compare.HAULER_LOAD_M3, #497):
+        # `free_m3_per_visit` is that load per day for each character stop
         "isk_per_m3": per_min * compare.MIN_PER_60K_M3 / 60000,
+        "free_m3_per_visit": compare.HAULER_LOAD_M3 / every,
         # each system a character visits, and each gate jump of its round, once per batch (compare.visit_every_days);
         # a colony that must be collected or restocked sooner adds rounds at `isk_per_minute` (optimizer._travel)
-        "isk_per_system": per_min * compare.travel_minutes(1, 0) / compare.visit_every_days(s),
-        "isk_per_jump": per_min * compare.travel_minutes(0, 1) / compare.visit_every_days(s),
+        "isk_per_system": per_min * compare.travel_minutes(1, 0) / every,
+        "isk_per_jump": per_min * compare.travel_minutes(0, 1) / every,
         "isk_per_minute": per_min,
-        "isk_per_factory": per_min * compare.MIN_PER_RESTOCK / max(1.0, float(s.cycle_days)),
+        # a customs-office pickup per colony and batch, and a restock per factory and visit: the solve divides
+        # `isk_per_restock` by each factory's own rhythm; `isk_per_factory` is one restock per batch
+        "isk_per_colony": per_min * compare.MIN_PER_PICKUP / every,
+        "isk_per_restock": per_min * compare.MIN_PER_RESTOCK,
+        "isk_per_factory": per_min * compare.MIN_PER_RESTOCK / every,
         "self_haul_isk_per_m3": haul.isk_per_m3(s, s.hub_system) if s.use_self_haul else {},
         "self_haul_trips": ({k: {"isk": v, "load": haul.capacity_m3(s)}
                              for k, v in haul.trip_isk(s, s.hub_system).items()} if s.use_self_haul else {}),

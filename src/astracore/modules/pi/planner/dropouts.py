@@ -28,7 +28,7 @@ from ..static_data import pi_rules as R
 from ..static_data.sde_loader import PIData
 from . import economics as eco
 from . import prices as price_books
-from . import selling, setups, upkeep
+from . import compare, selling, setups, upkeep
 
 HEADROOM = 0.99          # the same space headroom the optimizer plans with (optimizer.BUFFER_HEADROOM)
 FULL = 0.99              # a factory at or above this share of nameplate runs at full speed
@@ -193,7 +193,10 @@ def candidate(pi: PIData, s: Settings, product: int, templates: List[dict], max_
     flow = (sum(prices.get(t, 0) * q for t, q in made.items()) - sum(unit(t) * q for t, q in ins.items())
             - eco.export_tax(pi, s, made) - eco.import_tax(pi, s, ins)
             - w["isk_per_m3"] * (eco.m3(pi, made) + eco.m3(pi, ins)))   # scales with speed
-    net = flow - w["isk_per_factory"]   # restocking takes the same time at any speed
+    # restocking takes the same time at any speed, once per visit at the factory's own rhythm (as the solve charges it)
+    fill = upkeep.setup_fill_days(pi, st, util) if util > 0 else None
+    every = compare.visit_every_days(s, [max(fill, float(s.cycle_days)) if fill is not None else None])
+    net = flow - w["isk_per_restock"] / every
     out["per_day"] = round(net) if priced else None
     margin = None
     if priced and net <= 0:

@@ -88,9 +88,10 @@ const STEPS = [
      {id: 4, icon: 'rocket', label: 'Up to P4', patch: {max_tier: 4}, blurb: 'Allows any factory. The planner only uses one if the ISK justifies it.'}],
    match: st => +st.max_tier},
   {id: 'buy', title: 'Buying', extras: ['chain'], q: 'May your factories run on inputs you buy?', metric: 'buy',
-   intro: 'Most pilots who make P3 or P4 don’t mine every input: they buy P1, P2 or P3 in Jita, Amarr or at home (' + esc(HOME_MARKET) + ') and run a few factory planets on it. ' +
-          'The planner counts the price, the courier to your drop-off and customs, never buys more than 10% of what a market trades a day, and keeps the ISK tied up in inputs within your budget. ' +
-          'Bought inputs are paid back when you sell, so they cost ISK up front, not per day.',
+   // The home market (settings: the site's home regions) is named only where the drop-off is in it (SELL_COVERAGE.local).
+   get intro() { return `Most pilots who make P3 or P4 don’t mine every input: they buy P1, P2 or P3 in ${SELL_COVERAGE.local && HOME_MARKET ? `Jita, Amarr or at home (${esc(HOME_MARKET)})` : 'Jita or Amarr'} and run a few factory planets on it. ` +
+          `The planner counts the price, ${SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier ? 'any trip' : 'the courier'} to your drop-off and customs, never buys more than 10% of what a market trades a day, and keeps the ISK tied up in inputs within your budget. ` +
+          'Bought inputs are paid back when you sell, so they cost ISK up front, not per day.'; },
    options: [
      {id: 'own', icon: 'pickaxe', label: 'Only my own production', patch: {buy_inputs: false, input_budget_isk: 0}, blurb: 'Factories run only on what your miners make. No ISK tied up.'},
      {id: 'b1', icon: 'wallet', label: 'Buy, up to 1B ISK tied up', patch: {buy_inputs: true, input_budget_isk: 1e9}, blurb: 'A small stake: enough for a factory planet or two.'},
@@ -231,7 +232,11 @@ const goalLabel = () => (optOf(STEPS[0], goalId()) || {}).label || 'Balanced';
 const net = (step, o, r) => value(step, r) - tripMinutes(o, r) / 7 / 60 * iskPerHour();   // ISK/day minus trip cost
 const byEffort = (step, res) => step.options.filter(o => res[o.id] && !res[o.id].error)
   .sort((a, b) => tripMinutes(a, res[a.id]) - tripMinutes(b, res[b.id]));
-const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(st)); return o ? o.label : (step.custom ? step.custom(st).label : 'custom'); };
+const labelOf = step => {
+  const o = answerOf(step, picks[step.id] ?? step.match(st));
+  if (o && step.id === 'sell' && SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier) return atHubOption(o).label;   // home in a hub
+  return o ? o.label : (step.custom ? step.custom(st).label : 'custom');
+};
 
 // Buying: ISK tied up isn't a daily cost, so the suggestion is the smallest stake that earns at least
 // BUY_ENOUGH of the best answer, not simply the biggest budget.
@@ -649,7 +654,7 @@ function sellAnswerLabel() {
   const step = STEPS.find(s => s.id === 'sell');
   const id = step.match(st) === 'self_own' ? 'self' : step.match(st);
   const o = (step.allOptions || step.options).find(x => x.id === id);
-  return o ? (id === 'courier' && SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier ? 'Sell at the trade hub' : o.label) : '';
+  return o ? (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier ? atHubOption(o).label : o.label) : '';
 }
 function cardSelling() {
   const sellAnswered = answered.has('sell');
@@ -698,8 +703,7 @@ function stepOptions(step) {
       (o.id === 'nohaul' ? SELL_COVERAGE.local : o.id === 'buyback' ? SELL_COVERAGE.buyback : SELL_COVERAGE.courier || SELL_COVERAGE.trade_hub));
     const bb = FLOW.buybackOption(SELL_COVERAGE.buyback);   // named after the pilot's buyback (#430)
     if (bb) options = options.map(o => o.id === 'buyback' ? {...o, ...bb} : o);
-    if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier)
-      options = options.map(o => o.id === 'courier' ? {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'} : o);
+    if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier) options = options.map(o => atHubOption(o));
     const stage = stageText(SELL_COVERAGE.stage);
     if (stage)
       options = options.map(o => o.id === 'courier' || o.id === 'orders' ? {...o, blurb: `${stage} to Jita / Amarr. ${o.blurb} Your trip to the pickup counts in your time.`} : o);
@@ -709,6 +713,18 @@ function stepOptions(step) {
   if (step.custom && m != null && !options.some(o => o.id === m))
     options.push({...step.custom(st), isCustom: true});
   return options;
+}
+// Home in Jita or Amarr with no courier from there: the answers sell where you are, and your own trip only goes to the
+// other hub. No answer names a courier that wouldn't carry anything.
+function atHubOption(o) {
+  const here = st.home_system || st.hub_system || 'the trade hub';
+  const other = here === 'Jita' ? 'Amarr' : here === 'Amarr' ? 'Jita' : 'the other trade hub';
+  if (o.id === 'courier') return {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'};
+  if (o.id === 'orders') return {...o, icon: 'trending-up', label: 'List sell orders at the trade hub',
+    blurb: `Better prices than buy orders in ${here}, but you list orders and update them when undercut.`};
+  if (o.id === 'self') return {...o, label: `Sell here, or haul to ${other} myself`,
+    blurb: `Sell to buy orders in ${here}, or take what pays better in ${other} there yourself. The trip is estimated for your ship (under Fine-tune); loss risk is not priced.`};
+  return o;
 }
 // No courier picks up at the drop-off but one does a few jumps away (selling.coverage()["stage"]).
 function stageText(stage) {
@@ -881,15 +897,17 @@ function homeReachHTML(data) {
   const marketText = market.local
     ? `${esc(market.label)} regional buy orders. An estimate: confirm a buyer’s location and order range.`
     : `Not in ${esc(market.label || 'the home market')}. Local sales are not priced from here.`;
+  const atHub = !!r.trade_hub.at_hub;
   const courierText = c
     ? `${esc(c.system)}${c.jumps ? `, ${jumpsText(c.jumps)} from home` : ' (your home)'} · ${esc(c.provider)} to ${c.hubs.map(esc).join(' and ')}`
+    : atHub ? `Not needed: you sell in ${esc(r.trade_hub.name)}. ${r.trade_hub.name === 'Jita' ? 'Amarr' : 'Jita'} only if you haul yourself.`
     : 'None found near this home. Selling at Jita or Amarr means hauling yourself.';
   const hubText = r.trade_hub.at_hub ? `You are at ${esc(r.trade_hub.name)}.`
     : r.trade_hub.by_courier ? `Jita / Amarr buy orders, by courier from ${esc(c.system)}.`
     : 'Jita / Amarr only if you haul yourself.';
   return `<h3>From ${esc(data.home_system)}</h3>
     <dl class="home-reach-list">
-      <div><dt>Home market</dt><dd>${marketText}</dd></div>
+      ${atHub && !market.local ? '' : `<div><dt>Home market</dt><dd>${marketText}</dd></div>`}
       <div><dt>Courier pickup</dt><dd>${courierText}</dd></div>
       <div><dt>Trade hub</dt><dd>${hubText}</dd></div>
     </dl>

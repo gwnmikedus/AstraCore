@@ -713,7 +713,7 @@ function stepOptions(step) {
 // Home in Jita or Amarr with no courier from there: the answers sell where you are, and your own trip only goes to the
 // other hub. No answer names a courier that wouldn't carry anything.
 function atHubOption(o) {
-  const here = st.home_system || st.hub_system || 'the trade hub';
+  const here = st.hub_system || st.home_system || 'the trade hub';   // the drop-off decides where you sell
   const other = here === 'Jita' ? 'Amarr' : here === 'Amarr' ? 'Jita' : 'the other trade hub';
   if (o.id === 'courier') return {...o, label: 'Sell at the trade hub', blurb: 'Your drop-off is already at a trade hub. Sell to buy orders there.'};
   if (o.id === 'orders') return {...o, icon: 'trending-up', label: 'List sell orders at the trade hub',

@@ -1367,7 +1367,7 @@ function paint(step) {
         <div class="bar"><i></i></div>
         ${metricsHTML(primary)}`,
       more: `${metricsHTML(rows)}
-        <div class="mix">${esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
+        <div class="mix">${step.id === 'tier' ? '' : esc(r.mix)}${step.id === 'sell' && r.channels.length ? '<br>' + r.channels.map(esc).join(' · ') : ''}</div>`,
       notes: iskHelp.answer + timeHelp.answer + notes.filter(n => !shared.ids.has(n)).join(''),
     };
     paintAnswerFigures(el, detailsKey, o, parts);
@@ -1404,6 +1404,10 @@ function cardFigures(step, o, r, res, rec) {
   if (step.logins) primary.push(['key-round', 'Logins / week', count(7 / o.patch.cycle_days)]);
   else if (step.metric === 'sell') primary.push(['coins', 'Per batch', isk(r.sell_net_per_cycle)]);
   else if (step.metric === 'buy') primary.push(['wallet', 'ISK tied up', t.capital_isk ? isk(t.capital_isk) : 'none']);
+  // Products: what each answer's plan makes and buys is what sets the cards apart (an "Up to P3" plan can be P2
+  // factories on bought P1), so both are on the card's face, not under More figures.
+  else if (step.id === 'tier') primary.push(['factory', 'Makes', r.mix ? esc(r.mix) : 'nothing'],
+    ['wallet', 'Inputs bought / week', t.buy_isk_per_day ? isk(t.buy_isk_per_day * 7) : 'none']);
   else primary.push(rows.shift());
   if (r.self_haul_trip) (step.id === 'sell' || step.id === 'buy' ? primary : rows).push(tripRow(r.self_haul_trip),
     ...[hubRow(r.self_haul_trip), fuelRow(r.self_haul_trip)].filter(Boolean));
@@ -1415,7 +1419,7 @@ function cardFigures(step, o, r, res, rec) {
   if (logins != null) rows.unshift(['key-round', 'In your logins / week', '≈' + shortDuration(logins)]);
   if (perHour != null) rows.unshift(['timer', 'ISK / hour of trips', '≈' + isk(perHour)]);
   if (t.transfers) rows.push(['handshake', 'Transfers', t.transfers]);
-  if (t.buy_isk_per_day) rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
+  if (t.buy_isk_per_day && step.id !== 'tier') rows.push(['wallet', 'Inputs bought / week', isk(t.buy_isk_per_day * 7)]);
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
   if (r.unpaid_batches) rows.push(['circle-x', 'No courier pays', r.unpaid_batches]);   // #473: not counted as income
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),

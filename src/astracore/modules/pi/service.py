@@ -10,7 +10,7 @@ import logging
 import math
 import time
 from collections import defaultdict
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from astracore import db
 from astracore.core import fmt, releases
@@ -919,6 +919,14 @@ def _area_context(ctx, candidate):
     return out
 
 
+def courier_batch(res: dict) -> Tuple[float, float]:
+    """(m³, collateral at the Jita buy price) of the batch a plan ships by courier: its courier batches that ship
+    (not held, not unpaid). (0, 0) when nothing goes by courier."""
+    batches = [b for b in (res.get("selling") or {}).get("batches") or []
+               if selling.courier_channel(b.get("channel") or "") and not b.get("hold") and not b.get("unpaid")]
+    return (sum(float(b.get("m3") or 0) for b in batches), sum(float(b.get("jita_value") or 0) for b in batches))
+
+
 def stage_jumps(dropoff: str, origin: Optional[str], jumps: int) -> int:
     """Gate jumps to the courier pickup the solve charges round trips for (#475): 0 when couriers start here."""
     return int(jumps or 0) if origin and origin != dropoff else 0
@@ -1218,12 +1226,15 @@ def _plan_at(ctx) -> dict:
             f"area, so products that need a courier are valued at 0. Pick a drop-off from "
             f"{', '.join(carrier.courier_origins())}.", steps=("area", "sell")))
     elif not ctx["s"].use_self_haul and ctx["origin"] != ctx["dropoff"]:
+        # #534: priced for this plan's own batch (its courier m³ and collateral), not a reference shipment
+        m3, coll = courier_batch(res)
+        if m3 <= 0:
+            m3, coll = carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL
         here = [r for r in (carrier.route(ctx["dropoff"], hub) for hub in (carrier.JITA, carrier.AMARR)) if r]
-        here = min(here, key=lambda r: carrier.shipment_fee(r, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL),
-                   default=None)
+        here = min(here, key=lambda r: carrier.shipment_fee(r, m3, coll), default=None)
         why = (f"{carrier.route_provider(here).name if carrier.route_provider(here) else 'A courier'} picks up in "
-               f"{ctx['dropoff']} too, but for about "
-               f"{fmt.isk(carrier.shipment_fee(here, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL))} a contract"
+               f"{ctx['dropoff']} too, but would charge about {fmt.isk(carrier.shipment_fee(here, m3, coll))} for this "
+               f"plan's batch ({fmt.m3(m3)}, {fmt.isk(coll)} ISK collateral)"
                if here else f"No courier picks up in {ctx['dropoff']}")
         res["warnings"].append(notices.note(
             "voc_origin", f"{why}: courier values assume you take the goods to {ctx['origin']} "

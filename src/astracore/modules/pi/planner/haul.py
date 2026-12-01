@@ -49,6 +49,10 @@ INPUTS_DOMINATE_SHARE = 0.5     # inputs cost this share of product sales or mor
 
 GATE = "gate"                   # `self_haul_ship` for a freighter through gates; otherwise a jump freighter hull
 JF_CAPACITY_M3 = 320_000        # about one cargo-fitted jump freighter load per leg
+# The few gates to a courier pickup (#475) aren't flown in a freighter for a small batch: a Deep Space Transport
+# (fleet hangar and cargo hold, a tank for the gates) carries this much per trip (#534).
+DST = "Deep Space Transport"
+DST_CAPACITY_M3 = 60_000
 MIN_PER_CYNO_JUMP = 5           # one cyno jump: the cyno lit ahead, the jump and the jump drive's reactivation wait
 # Skills assumed while no character's jump skills are known: each level of Jump Drive Calibration adds 20% range,
 # each level of Jump Fuel Conservation and of Jump Freighters takes 10% off the isotopes per light year.
@@ -514,12 +518,17 @@ def stage(res: dict, settings: Any) -> Optional[dict]:
     in_m3 = _bought_m3(res, days, lambda c: _hub_of(c) in ("jita", "amarr") and not _self(c))
     if out_m3 <= 0 and in_m3 <= 0:
         return None
+    # The self-haul ship's loads set the trips (the solve charges them so, settings.time_weights); a batch that fits
+    # in as many Deep Space Transport trips is flown in one (#534): nobody takes a freighter 8 gates for 19,000 m³.
     load = capacity_m3(settings, dropoff)
     trips = max(1, math.ceil(max(out_m3, in_m3) / load))
+    ship = ship_name(settings, dropoff)
+    if max(1, math.ceil(max(out_m3, in_m3) / DST_CAPACITY_M3)) <= trips:
+        ship, load = DST, DST_CAPACITY_M3
     per_week = trips * 7 / days
     minutes = per_week * stage_minutes(jumps)
     out = {"pickup": origin, "jumps": jumps, "every_days": days, "out_m3": round(out_m3), "in_m3": round(in_m3),
-           "capacity_m3": load, "ship": ship_name(settings, dropoff), "trips": trips, "trips_per_week": round(per_week, 1),
+           "capacity_m3": load, "ship": ship, "trips": trips, "trips_per_week": round(per_week, 1),
            "minutes_per_week": round(minutes, 1), "isk_per_day": round(per_week * stage_trip_isk(settings, jumps) / 7)}
     out["text"] = stage_text(out)
     return out
@@ -532,7 +541,7 @@ def stage_sentence(t: dict) -> str:
 
 
 def stage_text(t: dict) -> str:
-    """"≈ 1 trip of 8 jumps a week in a freighter" (to the courier pickup and back)."""
+    """"≈ 1 trip of 8 jumps a week in a Deep Space Transport" (to the courier pickup and back)."""
     n = t["trips_per_week"]
     count = f"{n:g} trip" + ("" if n == 1 else "s")
     article = "an" if t["ship"][:1].lower() in "aeiou" else "a"

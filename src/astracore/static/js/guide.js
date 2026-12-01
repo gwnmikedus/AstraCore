@@ -1447,7 +1447,7 @@ function cardFigures(step, o, r, res, rec) {
   if (r.unpaid_batches) rows.push(['circle-x', 'No courier pays', r.unpaid_batches]);   // #473: not counted as income
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
     emptyPlan(r) ? emptyPlanNoteHTML(o) : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
-    r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
+    r.same_as != null ? sameAsHTML(step, r) + (step.id === 'tier' ? tierReasonHTML(r.own_tier_need) : '') : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
     step.id === 'tier' ? teamworkNoteHTML(r) : ''].map(n => n.trim()).filter(Boolean);
   return {v, primary, rows, iskHelp, timeHelp, notes};
 }
@@ -1643,13 +1643,16 @@ function sameAsHTML(step, r) {
   return same ? `<div class="same-plan">Same plan as ${esc(same.label)}, which earns more here. Your ${esc(optOf(step, r.id)?.label || 'selected limits')} choice stays allowed.</div>` : '';
 }
 // Products step: a card whose plan stops below the tier it allows says so, and why ("Same plan as Up to P2").
+// #555: why a card's own plan stopped below its tier, in plain words (AC.tierReason).
+const tierReasonHTML = need => { const why = need && AC.tierReason ? AC.tierReason(need) : ''; return why ? `<p class="tier-reason">${esc(why)}</p>` : ''; };
 function samePlanHTML(step, o, r, res) {
   const need = r.tier_need;
   if (!need || need.allowed !== o.patch.max_tier) return '';
   const lower = optOf(step, need.used), lr = lower && res[lower.id];
   const same = !!(lr && !lr.error && lower.id !== o.id && lr.mix === r.mix && AC.aboutSame(value(step, lr), value(step, r)));
   const t = AC.tierHelp(need, {same, sameLabel: lower ? lower.label : ''});
-  return t ? `<div class="same-plan">${esc(t.short)}${AC.helpHTML({text: t.text, label: t.question, more: GLOSSARY + '#higher-tiers'})}</div>` : '';
+  const why = AC.tierReason ? AC.tierReason(need) : '';   // #555: the reason itself, not only behind the "?"
+  return t ? `<div class="same-plan">${esc(t.short)}${AC.helpHTML({text: t.text, label: t.question, more: GLOSSARY + '#higher-tiers'})}${why ? `<p class="tier-reason">${esc(why)}</p>` : ''}</div>` : '';
 }
 
 function advice(step, rec, pick) {

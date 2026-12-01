@@ -1626,6 +1626,8 @@ button.help-btn:hover .help-mark, button.help-btn[aria-expanded="true"] .help-ma
 .help-answer[hidden] { display: none; }
 .help-line { margin: var(--space-2) 0; }
 .page-guide .opt .same-plan { margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--ink-muted); }
+/* #555: why a plan stops below the tier it may use, said in plain words on the card and the result */
+.tier-reason { margin: var(--space-1) 0 0; font-size: var(--fs-sm); color: var(--ink); }
 .page-guide .opt .trip-warn { margin-top: var(--space-2); font-size: var(--fs-sm); color: var(--status-warn); }
 .glossary { max-width: 72ch; }
 .glossary dt { font-family: var(--font-display); font-size: var(--fs-xl); font-weight: 600; margin-top: var(--space-6); scroll-margin-top: 80px; }

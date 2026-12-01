@@ -144,6 +144,22 @@ test('a plan below its allowed tier says how many miners a factory needs', () =>
   assert.match(p1.text, /about 1 miner’s output/);
 });
 
+test('the card says in plain words why a plan stops below its tier (#555)', () => {
+  const {AC} = page();
+  const own = AC.tierReason({allowed: 4, used: 2, buying: false, miners: 27, factory_miners: {2: 7, 3: 28, 4: 114},
+    dropouts: {3: [{product: 'Hermetic Membranes', code: 'own_chain', text: 'x', per_day: 1}]}});
+  assert.equal(own, 'No P3 or P4: buying inputs is off, so your own miners must feed every factory, and one P4 factory needs the output of about 114 miners (this plan has 27). Allow buying inputs at Buying to make them.');
+  const taxed = AC.tierReason({allowed: 4, used: 2, buying: true, customs: {pct: 10, assumed: true},
+    dropouts: {3: [{product: 'HM', code: 'thin_book', per_day: -3.4e6}], 4: [{product: 'BN', code: 'margin', per_day: -17e6}]}});
+  assert.match(taxed, /^No P3 or P4: every candidate factory would lose ISK here after customs tax \(assumed 10%: AstraCore can.t read your customs offices. rate\), couriers and restocks\. If you pay less customs tax, set your rate under Plan assumptions\.$/);
+  const known = AC.tierReason({allowed: 4, used: 2, buying: true, customs: {pct: 3, assumed: false},
+    dropouts: {4: [{product: 'BN', code: 'margin', per_day: -1}, {product: 'SC', code: 'margin', per_day: 5}]}});
+  assert.equal(known, 'No P3 or P4: the most promising factories would lose ISK here after customs tax, couriers and restocks.');
+  assert.equal(AC.tierReason({allowed: 3, used: 2, buying: true, dropouts: {3: [{product: 'HM', code: 'thin_book', per_day: 5}]}}),
+    "No P3: buyers for these products can't take a factory's output here.");
+  assert.equal(AC.tierReason({allowed: 2, used: 2}), '');
+});
+
 test('a plan from a lower tier says the search gave up, not that higher tiers did not pay (#524)', () => {
   const {AC} = page();
   const t = AC.tierHelp({allowed: 4, used: 2, fallback: 2, miners: 9, factory_miners: {3: 14}});

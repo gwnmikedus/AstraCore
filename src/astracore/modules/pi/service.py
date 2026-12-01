@@ -1663,6 +1663,8 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
                 best, contained = cid, inside
         if best is not None and by_id[best]["totals"]["isk_per_day"] > isk:
             card = {**copy.deepcopy(by_id[best]), "id": oid}
+            if by_id[oid].get("tier_need"):   # #555: why this answer's own solve stopped below its tier, for the card
+                card["own_tier_need"] = by_id[oid]["tier_need"]
             if contained:
                 card["same_as"] = best
             else:
@@ -1941,6 +1943,8 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
         store.remember_plan_fallback(profile_id, requested, stamp, result, valid_until)
         gate.remember(plan_key(profile_id, requested), result)
         row = {"id": corrected["id"], **whatif_summary(result, requested)}
+        if corrected.get("own_tier_need"):
+            row["own_tier_need"] = corrected["own_tier_need"]
         if "same_as" in corrected:
             row["same_as"] = corrected["same_as"]
         out.append(row)

@@ -269,10 +269,10 @@ def thin_bids(pi: PIData, s: Settings, books: Dict[int, dict], sell_channels: Op
             top = book.get(f"{m}_buy", 0.0)
             f = demand.fill(book.get(f"{m}_buy_depth") or [], qty)
             if f["short"] > 0:
-                text = (f"{demand.MARKET_LABELS[m]} buy orders take only {_units(f['filled'])} of the "
+                text = (f"{demand.market_label(m)} buy orders take only {_units(f['filled'])} of the "
                         f"{_units(qty)} {row['product']} in one shipment.")
             elif top and f["avg_price"] < top * (1 - THIN_PRICE_DROP):
-                text = (f"One shipment of {_units(qty)} {row['product']} walks {demand.MARKET_LABELS[m]} buy "
+                text = (f"One shipment of {_units(qty)} {row['product']} walks {demand.market_label(m)} buy "
                         f"orders down to {f['worst_price']:,.0f} ISK.")
             else:
                 continue

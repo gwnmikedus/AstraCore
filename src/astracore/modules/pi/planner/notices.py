@@ -170,6 +170,12 @@ def solver_timed_out() -> dict:
                 "server is less busy can give a slightly better one.", level="info")
 
 
+def lower_tier(allowed: int, used: int) -> dict:
+    """optimizer._lower_tier_fallback: the search for these answers gave up, so the plan comes from a lower tier."""
+    return note("lower_tier", f"The planner couldn't finish its search for chains up to P{allowed} in your area, so this is "
+                f"the best plan it found up to P{used}. Every part of it is allowed by your answers.", level="info")
+
+
 def storage(tight: Sequence[Tuple[str, str]], cycle_days: float) -> dict:
     """Colonies whose launchpad and storage can't hold a full login cycle."""
     shown = ", ".join(f"{planet} {product}" for planet, product in tight[:4]) + (", …" if len(tight) > 4 else "")

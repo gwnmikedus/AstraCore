@@ -1223,8 +1223,47 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     args = (pi, s, area, systems, characters, prices, templates, overrides, head_yield, buy, buy_cap, sell_channels)
     best = _plan_once(*args)
     cut, drop = best.pop("_cut", None), frozenset()
-    if "error" in best:
+    if "error" not in best:
+        best = _without_cut_chains(args, best, cut, utility)
+    return _lower_tier_fallback(args, best, utility)
+
+
+def _gave_up(res: dict) -> bool:
+    """Whether the search stopped before it finished: no whole plan within its node limit, or out of time."""
+    error = res.get("error") or ""
+    return error == NO_WHOLE_PLAN or error.startswith("Solver: ") or \
+        any(w.get("code") == "solver_time" for w in res.get("warnings") or [])
+
+
+def _lower_tier_fallback(args: tuple, best: dict, utility) -> dict:
+    """A search that gave up (`_gave_up`) on these answers can leave no plan at all, or a worse one than the answer
+    a tier lower would make: P1-P4 chains and bought inputs make far more combinations than CBC can search in its
+    limits, in a large highsec area with every planet type. Plans up to one tier lower, down to P1, while the search
+    keeps giving up, and keeps the plan worth most at the goal (as `plan` weighs it): every lower-tier plan is one these
+    answers allow. The plan says when it came from a lower tier (notices.lower_tier)."""
+    pi, s = args[0], args[1]
+    if not _gave_up(best) or int(s.max_tier) <= 1:
         return best
+    for tier in range(int(s.max_tier) - 1, 0, -1):
+        ss = copy.copy(s)
+        ss.max_tier = tier
+        other = _plan_once(pi, ss, *args[2:])
+        other.pop("_cut", None)
+        gave_up = _gave_up(other)
+        if "error" not in other and ("error" in best or utility(other, s) > utility(best, s) + 1.0):
+            if other.get("tier_need"):
+                other["tier_need"]["allowed"] = int(s.max_tier)
+            other["warnings"] = [w for w in other.get("warnings") or [] if w.get("code") != "solver_time"]
+            other["warnings"].append(notices.lower_tier(int(s.max_tier), tier))
+            best = other
+        if not gave_up:
+            break   # this tier's search finished: the tiers below it are plans it already weighed
+    return best
+
+
+def _without_cut_chains(args: tuple, best: dict, cut, utility) -> dict:
+    """The plan made again without the factory chains stage 2 couldn't keep, if that one is worth more (#505)."""
+    s, drop = args[1], frozenset()
     for _ in range(PLAN_RETRIES):
         if not cut:
             break

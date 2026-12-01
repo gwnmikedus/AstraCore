@@ -5,6 +5,7 @@ Offline and fictional: the home is made up; the fixed pickups are Humpback's (R-
 the cached gate distances, and the jump-freight price is a synthetic Black Frog quote kept like a real one.
 """
 import asyncio
+import copy
 import json
 import time
 from pathlib import Path
@@ -238,7 +239,7 @@ def test_the_pickup_path_has_to_pay_for_its_trips_or_the_plan_ships_from_home(mo
 
     def plan_at(c):
         solved.append(c["origin"])
-        return {**heavy, "totals": {"isk_per_day": 50 * M if c["origin"] == HOME else 60 * M},
+        return {**heavy, "colonies": [{}], "totals": {"isk_per_day": 50 * M if c["origin"] == HOME else 60 * M},
                 "stage_trip": {"isk_per_day": 0} if c["origin"] == HOME else {"isk_per_day": 15 * M}}
 
     monkeypatch.setattr(service, "_plan_at", plan_at)
@@ -417,3 +418,87 @@ def test_the_courier_at_home_is_priced_for_this_plans_batch():
         {"channel": "jita_self", "m3": 9_000, "jita_value": 50 * M}]}}                   # own trip: no courier
     assert service.courier_batch(plan) == (12_000, 95 * M)
     assert service.courier_batch({"selling": {"batches": []}}) == (0, 0)
+
+
+# --- "Nothing pays" only when nothing the answers allow pays (#545) ------------------------------------------
+EMPTY = {"colonies": [], "totals": {"isk_per_day": 0}, "warnings": []}
+
+
+def paying(isk_week):
+    return {"colonies": [{}], "totals": {"isk_per_day": isk_week / 7}, "warnings": []}
+
+
+def fallback_ctx(monkeypatch, plan_at, **kw):
+    """A home a flat-priced courier serves, with `plan_at` standing in for the solve; records every solve's answers."""
+    s = settings(**{"use_jita": True, "use_amarr": True, **kw})
+    solved = []
+
+    def solve(c):
+        a = c["solve_s"]
+        solved.append((a.use_jita, a.use_amarr, a.ship_every_days))
+        return copy.deepcopy(plan_at(a))
+
+    monkeypatch.setattr(service, "_plan_at", solve)
+    monkeypatch.setattr(service, "_price_from", lambda c, origin, jumps: c.update(buy={}))
+    monkeypatch.setattr(service.areas, "utility", lambda r, s: r["totals"]["isk_per_day"])
+    return {"s": s, "solve_s": copy.deepcopy(s), "dropoff": HOME, "origin": HOME, "origin_jumps": 0,
+            "local": False, "pi": PI, "books": {}, "history": {}}, solved
+
+
+def test_a_market_alone_that_pays_is_planned_when_both_markets_together_found_nothing(monkeypatch):
+    """Perimeter, a jump from Jita: Jita alone made 44M a week, Jita and Amarr together "Nothing pays". A superset of
+    markets never plans worse than one of them: each market alone is planned and the best one kept, and it says so."""
+    alone = {(True, False): paying(44 * M), (False, True): paying(30 * M)}
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: alone.get((a.use_jita, a.use_amarr), EMPTY))
+    res = service._run_plan(ctx)
+    assert "error" not in res and res["totals"]["isk_per_day"] == pytest.approx(44 * M / 7)
+    assert solved == [(True, True, 7), (True, False, 7), (False, True, 7)]      # the pilot's batch, never a bigger one
+    note = next(w for w in res["warnings"] if w["code"] == "market_alone")
+    assert note["text"].startswith("This plan ships only to Jita: with Amarr on as well") and note["steps"] == ["sell"]
+    assert ctx["s"].use_amarr and ctx["solve_s"].use_amarr                      # the pilot's answers are unchanged
+
+
+def test_a_plan_that_pays_takes_no_extra_solve(monkeypatch):
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: paying(10 * M))
+    res = service._run_plan(ctx)
+    assert solved == [(True, True, 7)]
+    assert not [w for w in res["warnings"] if w["code"] in ("market_alone", "batch_assumed")]
+
+
+def test_a_weekly_batch_no_contract_pays_for_plans_the_biggest_batch_and_says_so(monkeypatch):
+    """One highsec character in Botane: a weekly batch doesn't pay for a flat contract, a batch every 28 days does.
+    The plan is made with 28-day batches and says so, linking to Batches; the pilot's answer stays a week."""
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: paying(34 * M) if a.ship_every_days == 28 else EMPTY,
+                               use_amarr=False)
+    res = service._run_plan(ctx)
+    assert "error" not in res and solved == [(True, False, 7), (True, False, 28)]   # one market: no market-alone solve
+    note = res["warnings"][0]
+    assert note["code"] == "batch_assumed" and note["steps"] == ["batch"] and note["level"] == "warn"
+    assert note["text"].startswith("This plan ships a batch every 28 days: a batch every 7 days doesn't pay")
+    assert res["batch_assumed"] == {"asked_days": 7, "planned_days": 28}
+    assert ctx["s"].ship_every_days == ctx["solve_s"].ship_every_days == 7
+
+
+def test_nothing_pays_only_once_every_market_and_the_biggest_batch_were_tried(monkeypatch):
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: EMPTY)
+    res = service._run_plan(ctx)
+    assert solved == [(True, True, 7), (True, False, 7), (False, True, 7),
+                      (True, True, 28), (True, False, 28), (False, True, 28)]
+    assert res["error_lead"].endswith("more than a batch every 28 days earns, and no cheaper courier picks up within "
+                                      "reach.")
+    assert "batch" not in [h.get("step") for h in res["error_help"]]            # already tried: not suggested
+    # monthly batches already: no bigger one to try
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: EMPTY, use_amarr=False, ship_every_days=28)
+    assert "error" in service._run_plan(ctx) and solved == [(True, False, 28)]
+    # an error that markets or batches don't change passes straight through
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: {"error": "No area selected yet."})
+    assert service._run_plan(ctx)["error"] == "No area selected yet." and solved == [(True, True, 7)]
+
+
+def test_a_search_that_stopped_without_a_whole_plan_also_tries_each_market(monkeypatch):
+    from astracore.modules.pi.planner import optimizer
+    ctx, solved = fallback_ctx(monkeypatch, lambda a: {"error": optimizer.NO_WHOLE_PLAN} if a.use_amarr
+                               else paying(5 * M))
+    res = service._run_plan(ctx)
+    assert res["totals"]["isk_per_day"] == pytest.approx(5 * M / 7)
+    assert solved[:2] == [(True, True, 7), (True, False, 7)]

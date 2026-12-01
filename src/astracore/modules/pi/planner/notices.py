@@ -113,39 +113,49 @@ def ccu_check_in_game(levels: Dict[str, set]) -> Optional[dict]:
 
 def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
                  planets: Optional[int] = None, colonies: Optional[int] = None,
-                 characters: Optional[int] = None, rounds_every: Optional[float] = None) -> dict:
+                 characters: Optional[int] = None, rounds_every: Optional[float] = None,
+                 miners: Optional[int] = None) -> dict:
     """Slots the plan leaves empty. `planets` = planets in the systems the limits allow (the largest
-    `max_systems` in reach), `colonies` = colonies placed, `characters` = characters planned for: the solve puts
-    at most min(`per_planet`, characters) colonies on a planet (one per character). When the colonies fill every
-    planet that often, the limit is room, not pay, and the note says so. Otherwise nothing else in reach pays for
-    the work at the pilot's goal (the Goal step is the control for that since the hour value was retired).
-    `rounds_every` (days): what leaves them empty is flying the rounds that often (optimizer._rounds_cost_more),
-    so the shipping interval is the answer to change. Room wins over it: with no planet left, travel isn't why."""
+    `max_systems` in reach), `colonies` = colonies placed, `miners` = how many of them are miners, `characters` =
+    characters planned for. EVE allows each character one colony per planet, so a planet holds at most `characters`
+    colonies; the pilot's `per_planet` caps only the miners on a planet (they share its deposits), and factories
+    may share planets up to the game's limit (#520). When the colonies fill every planet that often, the limit is
+    room, not pay, and the note says so; when the miners fill every planet the pilot's setting allows, the note
+    names that setting (not the game) and says factories could still share planets. Otherwise nothing else in
+    reach pays for the work at the pilot's goal (the Goal step is the control for that since the hour value was
+    retired). `rounds_every` (days): what leaves them empty is flying the rounds that often
+    (optimizer._rounds_cost_more), so the shipping interval is the answer to change. Room wins over it: with no
+    planet left, travel isn't why."""
     are = "is" if free == 1 else "are"
-    limits = f"max systems {max_systems or '∞'}, max jumps {max_jumps}, colonies per planet {per_planet}"
-    cap = max(1, min(int(per_planet), int(characters))) if characters else per_planet
-    if planets is not None and colonies is not None and colonies >= planets * cap:
+    limits = f"max systems {max_systems or '∞'}, max jumps {max_jumps}, miners per planet {per_planet}"
+    known = planets is not None and colonies is not None and characters
+    if known and colonies >= planets * int(characters):   # EVE's own rule: one colony per character on a planet
+        cap = int(characters)
         room = plural(planets * cap, 'colony')
-        if cap < per_planet:   # one colony per character on a planet: more per planet can't help
-            each = "one colony per character" if cap > 1 else "one colony"
-            return note(
-                "unused_slots",
-                f"{plural(free, 'slot')} {are} unused: the selected area ({limits}) has room for only {room} "
-                f"({plural(planets, 'planet')}, {each} per planet with {plural(cap, 'character')}). "
-                f"Allow more systems to use them.",
-                guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and "
-                       + (f"each of your {plural(cap, 'character')} can have" if cap > 1 else "your character can have")
-                       + f" one colony per planet, so only {room} fit. Allow more systems to use them.",
-                steps=("area",))
-        each = "one of your colonies" if per_planet == 1 else f"{per_planet} of your colonies"
+        each = "one colony per character" if cap > 1 else "one colony"
         return note(
             "unused_slots",
-            f"{plural(free, 'slot')} {are} unused: the selected area ({limits}) has room for only "
-            f"{room} ({plural(planets, 'planet')}, {each} per planet). "
-            f"Allow more systems or more colonies per planet to use them.",
+            f"{plural(free, 'slot')} {are} unused: the selected area ({limits}) has room for only {room} "
+            f"({plural(planets, 'planet')}, {each} per planet with {plural(cap, 'character')}). "
+            f"Allow more systems to use them.",
+            guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and "
+                   + (f"each of your {plural(cap, 'character')} can have" if cap > 1 else "your character can have")
+                   + f" one colony per planet, so only {room} fit. Allow more systems to use them.",
+            steps=("area",))
+    cap = min(int(per_planet), int(characters)) if known else 0
+    if known and miners is not None and cap < int(characters) and miners >= planets * cap:
+        # your setting, not the game: the miners fill every planet it allows, and no more factories pay
+        each = "one of your miners" if per_planet == 1 else f"{per_planet} of your miners"
+        room = plural(planets * cap, 'miner')
+        return note(
+            "unused_slots",
+            f"{plural(free, 'slot')} {are} unused: the selected area ({limits}) has room for only {room} "
+            f"({plural(planets, 'planet')}, {each} per planet, your setting), and no more factories pay there "
+            f"(factories may share a planet, one per character). Allow more systems or more miners per planet to "
+            f"use them.",
             guided=f"{plural(free, 'slot')} {are} unused: your travel range has {plural(planets, 'planet')} and you "
-                   f"allow {each} per planet, so only {room} fit. Allow more "
-                   f"systems or more of your colonies per planet to use them.",
+                   f"allow {each} per planet, so only {room} fit. Factories can share planets, but no more of them "
+                   f"pay here. Allow more systems or more of your miners per planet to use them.",
             steps=("area", "share"))
     if rounds_every:
         every = "every day" if rounds_every <= 1 else f"every {plural(float(rounds_every), 'day')}"
@@ -159,7 +169,7 @@ def unused_slots(free: int, max_systems: int, max_jumps: int, per_planet: int,
         f"{plural(free, 'slot')} {are} unused: the selected area or limits ({limits}) don't offer anything worth "
         f"the work at your goal. Loosen a limit or pick a goal that takes on more work.",
         guided=f"{plural(free, 'slot')} {are} unused: nothing else in your area pays enough for the work at your "
-               f"goal. Allow more systems or more of your colonies per planet, or pick a goal that takes on more work.",
+               f"goal. Allow more systems or more of your miners per planet, or pick a goal that takes on more work.",
         steps=("area", "share", "goal"))
 
 

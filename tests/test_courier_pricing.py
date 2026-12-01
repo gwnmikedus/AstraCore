@@ -188,38 +188,37 @@ def test_sell_orders_pay_each_hubs_own_broker_fee():
 
 
 # --- the solve never keeps what its own headline shows losing ------------------------------------------------
-def test_a_leg_the_solve_priced_too_cheap_is_priced_again_and_solved_again(monkeypatch):
-    """Water worth 30,000 a unit: a 3-day batch of about 50,000 m³ is worth about 4 bn. The solve could cover it
-    with three ×1 small-ship contracts (72M), but PushX prices the batch as one shipment at a higher collateral step.
-    The solve runs again with the leg priced that much higher, so what it chose and what the headline charges agree."""
-    from test_courier_reach import BOOKS, HOME as AREA_HOME, METADATA, PI as P4_PI, WATER, area
+def test_a_plan_that_loses_at_the_real_fees_is_priced_again_and_solved_again(monkeypatch):
+    """The solve prices a contract at its first collateral step; when the batch's real fee makes the plan lose, it is
+    solved again with that leg priced as dear as the real fee, so the solve never keeps a plan its headline shows
+    losing. Synthetic: the leg's contract is offered at 1 ISK while its courier really asks 100 bn."""
+    from test_courier_reach import BOOKS, HOME as AREA_HOME, METADATA, PI as P4_PI, area
     from astracore.modules.pi.planner import optimizer
-    config.COURIERS[:] = ["pushx"]
-    quote(carrier.PUSHX, *carrier._both_ways(carrier.pushx_route(AREA_HOME, carrier.JITA, warps=16)))
+    config.COURIERS[:] = ["blackfrog"]
+    dear = tagged(carrier.BLACK_FROG, carrier.black_frog_route(AREA_HOME, carrier.JITA, 100 * BN))
+    quote(carrier.BLACK_FROG, *carrier._both_ways(dear))
     s = Settings(max_tier=4, effort=100, hour_isk=0, per_planet=1, cycle_days=1, max_jumps=1, max_systems=1,
                  hub_system=AREA_HOME, use_amarr=False, use_buyback=False, use_sell_orders=False, use_local=False,
                  use_coalition=False, ship_every_days=3, buy_inputs=False)
     s.contract_legs = selling.contract_legs(s, AREA_HOME, AREA_HOME)
+    s.contract_legs["out_jita"]["options"] = [{**o, "isk": 1.0} for o in s.contract_legs["out_jita"]["options"]]
     calls = []
     real = optimizer._solve
 
     def counted(pi, settings, *a, **k):
-        price = settings.contract_legs["out_jita"]["options"][0]["isk"]
         out = real(pi, settings, *a, **k)
-        calls.append((price, dict(out[7].get("contract_gap") or {})))
+        calls.append((settings.contract_legs["out_jita"]["options"][0]["isk"], out[7].get("loses_at_real_fees")))
         return out
 
     monkeypatch.setattr(optimizer, "_solve", counted)
-    books = {**BOOKS, WATER: {"jita_sell": 31_000.0, "jita_buy": 30_000.0}}
-    values = selling.best_values(P4_PI, s, books, AREA_HOME, local=False, origin=AREA_HOME)
+    values = selling.best_values(P4_PI, s, BOOKS, AREA_HOME, local=False, origin=AREA_HOME)
     chars = [{"character_id": 1, "name": "Fictional pilot", "slots": 6, "ccu_level": 5, "colonies": []}]
     a = area()
     res = optimizer.plan(P4_PI, s, a, {1: a["systems"]["1"]}, chars, values, METADATA["templates"], head_yield=3000,
-                         sell_channels=selling.sell_channels(P4_PI, s, books, AREA_HOME, False, AREA_HOME))
-    assert len(calls) >= 2 and calls[0][1].get("out_jita", 0) > 1      # the first solve was too cheap
-    assert calls[1][0] > calls[0][0]                                      # the second paid more per contract
-    assert not calls[-1][1] or len(calls) == 1 + optimizer.REPRICE_ROUNDS
-    assert res["totals"]["isk_per_day"] > 0
+                         sell_channels=selling.sell_channels(P4_PI, s, BOOKS, AREA_HOME, False, AREA_HOME))
+    assert calls[0] == (1.0, True)                       # the first solve shipped a batch its real fee makes lose
+    assert len(calls) == 2 and calls[1][0] >= 100 * BN and not calls[1][1]
+    assert not res["totals"].get("contract_out_isk_per_day") and res["totals"]["isk_per_day"] >= 0
 
 
 def test_a_held_batch_pays_its_contract_once_per_shipment():

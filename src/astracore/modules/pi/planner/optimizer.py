@@ -48,8 +48,8 @@ NO_WHOLE_PLAN = ("The planner couldn't find a whole plan for these answers withi
 NO_CHARACTERS = ("No character is included in this plan. Include one under Characters in this plan, at the top of "
                  "the page.")
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
-# #546: a courier leg whose real fee comes out more than this share above what the solve charged is re-priced and
-# solved again, at most REPRICE_ROUNDS times.
+# #546: a courier leg whose real fee comes out more than this share above what the solve charged is re-priced, and
+# the plan solved again (at most REPRICE_ROUNDS times) when it no longer pays at the real fees.
 REPRICE_TOLERANCE = 0.01
 REPRICE_ROUNDS = 2
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
@@ -486,6 +486,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     # charges what the batch it carries really pays with its cheapest courier, ship class and collateral step included.
     contracts = {"out": 0.0, "in": 0.0}
     gap = {}   # leg -> what its batch really pays over what the solve charged (> 1: the solve was too cheap)
+    extra = 0.0   # ISK a day the real fees add to what the solve charged
     for k, chosen in contract_n.items():
         charged = sum(round(n.value() or 0.0) * float(o["isk"]) for n, o in chosen)
         if charged <= 0:
@@ -497,11 +498,13 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             fee = max(fee, carrier.leg_fee(contract_legs[k], m3, coll))
         if fee > charged * (1 + REPRICE_TOLERANCE):
             gap[k] = fee / charged
+            extra += (fee - charged) / days
         contracts[k.split("_", 1)[0]] += fee / days
     rounds_bound = _rounds_cost_more(pi, s, w, cands, planets, dist, instances, prices, poco,
                                      max_slots, total_slots)
     return (instances, planets, scope, dict(sources), None, realized, contracts,
             {"rounds_bound": rounds_bound, "timed_out": timed_out, "contract_gap": gap,
+             "loses_at_real_fees": bool(gap) and (pulp.value(prob.objective) or 0.0) - extra <= 0,
              "kept": {t: (k.value() or 0.0, value) for t, (k, value) in kept_vars.items() if (k.value() or 0.0) > 1e-6}})
 
 
@@ -1356,19 +1359,26 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
                       sell_channels, drop)
 
     instances, planets, scope, sources, err, realized, contracts, flags = solve_with(s)
-    # #546: the solve chooses among a leg's contracts by ship class and collateral step, and can split a batch's
-    # collateral over more contracts than its courier allows (PushX prices it as one shipment). When the headline's
-    # real fee for a leg comes out higher, solve again with that leg's contracts priced at least that much higher,
-    # so the solve never keeps a plan its own headline shows losing.
+    # #546: the solve prices a leg's contracts at their class's first collateral step (carrier.contract_options);
+    # the headline charges the batch's real fee, its collateral step and cheapest courier included. When the plan
+    # no longer pays for itself at those real fees, solve again with the legs that came out dearer priced that much
+    # higher, so the solve never keeps a plan its own headline shows losing. A re-solve that finds no whole plan
+    # keeps the one before.
     for _ in range(REPRICE_ROUNDS):
-        if err or not (flags or {}).get("contract_gap"):
+        if err or not (flags or {}).get("loses_at_real_fees"):
             break
-        s = copy.copy(s)
-        s.contract_legs = {k: ({**leg, "options": [{**o, "isk": o["isk"] * flags["contract_gap"][k]}
-                                                   for o in leg["options"]]}
-                               if k in flags["contract_gap"] and leg.get("options") else leg)
-                           for k, leg in (getattr(s, "contract_legs", None) or {}).items()}
-        instances, planets, scope, sources, err, realized, contracts, flags = solve_with(s)
+        repriced = copy.copy(s)
+        repriced.contract_legs = {k: ({**leg, "options": [{**o, "isk": o["isk"] * flags["contract_gap"][k]}
+                                                          for o in leg["options"]]}
+                                      if k in flags["contract_gap"] and leg.get("options") else leg)
+                                  for k, leg in (getattr(s, "contract_legs", None) or {}).items()}
+        again = solve_with(repriced)
+        if again[4]:
+            break
+        timed_out = flags.get("timed_out")   # a search that didn't finish stays so: lower tiers get their try
+        s = repriced
+        instances, planets, scope, sources, err, realized, contracts, flags = again
+        flags["timed_out"] = bool(flags.get("timed_out") or timed_out)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
     # #474: a product a per-contract courier leg could carry is worth what the solve's split of it earns (the leg, or

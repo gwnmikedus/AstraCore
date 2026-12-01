@@ -82,7 +82,8 @@ def sane_depth(depth: List[List[float]]) -> List[List[float]]:
     return [lv for lv in depth or [] if lv[0] >= JUNK_PRICE_SHARE * depth[0][0]]
 
 
-def _alternative(row: dict, channels: Dict[str, float], books: dict, history: dict) -> Optional[dict]:
+def _alternative(row: dict, channels: Dict[str, float], books: dict, history: dict,
+                 dropoff: Optional[str] = None) -> Optional[dict]:
     """Best other channel that can take the whole batch (lowball buy orders are no room: `sane_depth`)."""
     for c in sorted(channels, key=channels.get, reverse=True):
         if c == row["channel"]:
@@ -95,7 +96,7 @@ def _alternative(row: dict, channels: Dict[str, float], books: dict, history: di
             vol = (history.get(m) or {}).get("avg_volume") or 0
             if not vol or row["qty"] / (SELL_CAPTURE[0] * vol) > 30:
                 continue
-        return {"channel": c, "label": selling.label(c), "value": round(channels[c], 2)}
+        return {"channel": c, "label": selling.label(c, dropoff), "value": round(channels[c], 2)}
     return None
 
 
@@ -204,7 +205,7 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
             depth = b.get(f"{m}_buy_depth") or []
             per_day = units_per_day.get(t, 0.0)
             label = batch.get("label") if side == "buyback" else None    # "Buyback: <name>" (#430)
-            row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": label or selling.label(c),
+            row = {"type_id": t, "item": name, "tier": pi.tier(t), "channel": c, "label": label or selling.label(c, sell_plan.get("dropoff")),
                    "side": side, "market": m, "market_label": label or market_label(m), "qty": round(qty),
                    "per_day": round(per_day, 1), "hold": bool(batch.get("hold")),
                    "unpaid": bool(batch.get("unpaid")),
@@ -292,7 +293,8 @@ def assess(pi: PIData, s: Settings, books: Dict[int, dict], history: Dict[str, D
                         "No trade history yet: the visible orders are the only evidence of demand."
 
             if row["status"] in ("short", "thin", "slow"):   # held batches too: they still have to sell
-                alt = _alternative(row, ch, b, {mk: (h or {}).get(t) or {} for mk, h in history.items()})
+                alt = _alternative(row, ch, b, {mk: (h or {}).get(t) or {} for mk, h in history.items()},
+                                   sell_plan.get("dropoff"))
                 row["alternative"] = alt
                 if alt:
                     row["advice"] += f" Alternative: {alt['label']} (≈ {alt['value']:,.2f} ISK net per unit)."

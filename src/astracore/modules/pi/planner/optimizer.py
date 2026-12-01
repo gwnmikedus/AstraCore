@@ -75,21 +75,14 @@ def capital_days(s: Settings) -> float:
     return max(1.0, float(s.cycle_days)) + max(1.0, float(s.ship_every_days))
 
 def _factory_planets(sys: dict, max_tier: int = 2) -> set:
-    """Higher-tier chains need several distinct factories; offer every usable site.
+    """Every planet of a system that can host a factory (any type but Shattered and Unknown).
 
-    P2 has no intermediate factories, so its smaller search can keep two representative sites.
-    """
-    if max_tier >= 3:
-        return {p["planet_id"] for p in sys["planets"] if p["type"] not in ("Shattered", "Unknown")}
-    chosen = []
-    ht = [p for p in sys["planets"] if p["type"] in HIGH_TECH_PLANETS]
-    other = [p for p in sys["planets"] if p["type"] not in HIGH_TECH_PLANETS
-             and p["type"] not in ("Shattered", "Unknown")]
-    if ht:
-        chosen.append(ht[-1]["planet_id"])
-    if other:
-        chosen.append(other[-1]["planet_id"])
-    return set(chosen)
+    A factory uses no planet resources, so each P2-P4 factory is solved as one count per system and placed on
+    these planets afterwards: offering them all costs the search nothing, and every tier gets the same room. (P2
+    once kept two representative planets, which capped a P2 plan at two factories per system per `per_planet`, so
+    "Up to P2" could earn less than an "Up to P3" plan made of P2 factories only.) P4 factories then use only the
+    high-tech planets among them."""
+    return {p["planet_id"] for p in sys["planets"] if p["type"] not in ("Shattered", "Unknown")}
 
 
 def existing_product(pi: PIData, col: dict) -> Optional[int]:
@@ -1223,8 +1216,53 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
     args = (pi, s, area, systems, characters, prices, templates, overrides, head_yield, buy, buy_cap, sell_channels)
     best = _plan_once(*args)
     cut, drop = best.pop("_cut", None), frozenset()
-    if "error" in best:
+    if "error" not in best:
+        best = _without_cut_chains(args, best, cut, utility)
+    return _lower_tier_fallback(args, best, utility)
+
+
+def _gave_up(res: dict) -> bool:
+    """Whether the search stopped before it finished: no whole plan within its node limit, or out of time."""
+    return res.get("error") == NO_WHOLE_PLAN or any(w.get("code") == "solver_time" for w in res.get("warnings") or [])
+
+
+def _lower_tier_fallback(args: tuple, best: dict, utility) -> dict:
+    """A search that gave up (`_gave_up`) on these answers can leave no plan at all, or a worse one than the answer
+    a tier lower would make: P1-P4 chains and bought inputs make far more combinations than CBC can search in its
+    limits, in a large highsec area with every planet type. Plans up to one tier lower, down to P1, while the search
+    keeps giving up, and keeps the plan worth most at the goal (as `plan` weighs it): every lower-tier plan is one these
+    answers allow. The plan says when it came from a lower tier (notices.lower_tier)."""
+    pi, s = args[0], args[1]
+    if not _gave_up(best) or int(s.max_tier) <= 1:
         return best
+    for tier in range(int(s.max_tier) - 1, 0, -1):
+        ss = copy.copy(s)
+        ss.max_tier = tier
+        other = _plan_once(pi, ss, *args[2:])
+        other.pop("_cut", None)
+        gave_up = _gave_up(other)
+        if "error" not in other and ("error" in best or utility(other, s) > utility(best, s) + 1.0):
+            best = mark_lower_tier(other, int(s.max_tier), tier)
+        if not gave_up:
+            break   # this tier's search finished: the tiers below it are plans it already weighed
+    return best
+
+
+def mark_lower_tier(res: dict, allowed: int, tier: int) -> dict:
+    """A plan made up to `tier` for answers that allow up to `allowed` (`_lower_tier_fallback`), in place: the pilot's
+    answer and why the plan stops below it (`tier_need`, AC.tierHelp), and its note. Drops the notes a lower-tier
+    solve makes that don't hold for the answer: solver_time (that search finished) and keep_tier (it names the lower
+    tier as the one allowed)."""
+    if res.get("tier_need"):
+        res["tier_need"].update(allowed=allowed, fallback=tier)
+    res["warnings"] = [w for w in res.get("warnings") or [] if w.get("code") not in ("solver_time", "keep_tier", "lower_tier")]
+    res["warnings"].append(notices.lower_tier(allowed, tier))
+    return res
+
+
+def _without_cut_chains(args: tuple, best: dict, cut, utility) -> dict:
+    """The plan made again without the factory chains stage 2 couldn't keep, if that one is worth more (#505)."""
+    s, drop = args[1], frozenset()
     for _ in range(PLAN_RETRIES):
         if not cut:
             break

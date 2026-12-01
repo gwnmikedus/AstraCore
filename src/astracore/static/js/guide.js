@@ -640,12 +640,18 @@ function needsOwnTrip() {
 // The answers comparisons start from. Before Selling is answered: the pilot's own trip when nothing else reaches
 // a market, and for Products and Buying the best-paying route the drop-off has (#391, see cardSelling).
 function compareBase(step) {
+  const base = {...st, ...(step && step.id === 'tier' ? buyBeforeAnswer() : {})};
   if (!answered.has('sell')) {
-    if (needsOwnTrip()) return {...st, ...SELL.self};
-    if (step && MARKET_STEPS.has(step.id) && cardSelling().route === 'best') return {...st, ...SELL.orders};
+    if (needsOwnTrip()) return {...base, ...SELL.self};
+    if (step && MARKET_STEPS.has(step.id) && cardSelling().route === 'best') return {...base, ...SELL.orders};
   }
-  return {...st};
+  return base;
 }
+// Products comes before Buying: until Buying is answered, its cards don't plan with a budget nobody chose. Buying with
+// no limit (the saved default) valued a P4 card on tens of billions of ISK tied up; they assume the middle Buying
+// answer instead, and say so (marketAccessHTML). A budget the pilot set, or buying off, stays as it is.
+const BUY_ASSUMED = {buy_inputs: true, input_budget_isk: 5e9};
+const buyBeforeAnswer = () => !answered.has('buy') && st.buy_inputs && !(+st.input_budget_isk) ? BUY_ASSUMED : {};
 function sellAnswerLabel() {
   const step = STEPS.find(s => s.id === 'sell');
   const id = step.match(st) === 'self_own' ? 'self' : step.match(st);
@@ -673,7 +679,9 @@ function marketAccessHTML(step) {
   if (!MARKET_STEPS.has(step.id) || !st.selected_constellations?.length) return '';
   const access = marketAccess();
   if (!access.summary) return '';
-  const assumed = cardSelling().text;
+  const buying = step.id === 'tier' && buyBeforeAnswer() === BUY_ASSUMED
+    ? ` Until you choose at Buying, these cards may buy inputs with up to ${isk(BUY_ASSUMED.input_budget_isk)} ISK tied up.` : '';
+  const assumed = cardSelling().text + buying;
   return `<p class="market-access${access.limited ? ' limited' : ''}" id="market-access">${AC.icon(access.limited ? 'store' : 'truck')}<span>${esc(access.summary)}${assumed ? ` ${esc(assumed)}` : ''}</span></p>`;
 }
 // The answers here leave the plan as it is because nothing outside the home market is reachable: say why.

@@ -36,13 +36,17 @@ test('no courier: the own-trip note or the home-market explanation says it, noth
 
 test('the wizard plans Products and Buying with the best route and shows it in the market-access line', () => {
   const js = read('static/js/guide.js');
-  assert.match(js, /if \(step && MARKET_STEPS\.has\(step\.id\) && cardSelling\(\)\.route === 'best'\) return \{\.\.\.st, \.\.\.SELL\.orders\};/);
+  assert.match(js, /if \(step && MARKET_STEPS\.has\(step\.id\) && cardSelling\(\)\.route === 'best'\) return \{\.\.\.base, \.\.\.SELL\.orders\};/);
   // Own trip first (no courier), and nothing assumed once Selling is answered.
-  assert.match(js, /if \(!answered\.has\('sell'\)\) \{\s*if \(needsOwnTrip\(\)\) return \{\.\.\.st, \.\.\.SELL\.self\};/);
+  assert.match(js, /if \(!answered\.has\('sell'\)\) \{\s*if \(needsOwnTrip\(\)\) return \{\.\.\.base, \.\.\.SELL\.self\};/);
   // Cards and the prefetch for the next question use the same base.
   assert.match(js, /const base = compareBase\(step\);/);
   assert.match(js, /base: compareBase\(next\), prefetch: true/);
   // Coverage that arrives with the cards and changes the assumption plans them again.
   assert.match(js, /!!compareBase\(step\)\.use_sell_orders !== !!base\.use_sell_orders\) \{ showQuestion\(step\); return; \}/);
-  assert.match(js, /const assumed = cardSelling\(\)\.text;/);
+  assert.match(js, /const assumed = cardSelling\(\)\.text \+ buying;/);
+  // Products before Buying: not an unlimited budget nobody chose (#530); the line says what the cards assume.
+  assert.match(js, /const base = \{\.\.\.st, \.\.\.\(step && step\.id === 'tier' \? buyBeforeAnswer\(\) : \{\}\)\};/);
+  assert.match(js, /const BUY_ASSUMED = \{buy_inputs: true, input_budget_isk: 5e9\};/);
+  assert.match(js, /Until you choose at Buying, these cards may buy inputs with up to/);
 });

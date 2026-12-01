@@ -46,15 +46,31 @@ SPEED = {"buyback": "instant", "jita_buy": "~3 days", "amarr_buy": "~3 days", "l
          "jita_self": "your own trip", "amarr_self": "your own trip"}
 
 
-def label(channel: str) -> str:
-    """What a sell channel is called, coalition markets included."""
+# A hub channel sold where the drop-off already is (home in Jita or Amarr): no courier and no transit.
+AT_HUB_LABELS = {"buy": "Sell to buy orders in {hub}", "sell": "List sell orders in {hub}"}
+AT_HUB_SPEED = {"buy": "instant", "sell": "listing"}
+
+
+def at_hub(channel: str, dropoff: Optional[str]) -> bool:
+    """Whether a Jita / Amarr channel sells at the drop-off itself, so nothing is couriered or hauled."""
+    hub = HUB_SYSTEMS.get((channel or "").split("_", 1)[0])
+    return bool(hub and dropoff and hub == dropoff)
+
+
+def label(channel: str, dropoff: Optional[str] = None) -> str:
+    """What a sell channel is called, coalition markets included. With the `dropoff` at that hub it names no
+    courier: "Sell to buy orders in Jita"."""
+    if at_hub(channel, dropoff):
+        return AT_HUB_LABELS.get(channel.split("_", 1)[1], LABELS.get(channel, channel)).format(hub=dropoff)
     if channel in LABELS:
         return LABELS[channel]
     m = destinations.channel_market(channel)
     return f"Courier → {m.system}, sell to buy orders" if m else channel
 
 
-def speed(channel: str) -> str:
+def speed(channel: str, dropoff: Optional[str] = None) -> str:
+    if at_hub(channel, dropoff):
+        return AT_HUB_SPEED.get(channel.split("_", 1)[1], "")
     return SPEED.get(channel) or ("weekly or daily courier" if destinations.channel_market(channel) else "")
 
 
@@ -70,9 +86,10 @@ def courier_dests(routes: Optional[List[dict]] = None) -> List[Tuple[str, str]]:
         [(m.key, m.system) for m in destinations.coalition_markets(routes)]
 
 
-def courier_channel(channel: str) -> bool:
-    """Whether a sell channel ships by courier (not your own trip, buyback or the home market)."""
-    if not channel or channel.endswith("_self"):
+def courier_channel(channel: str, dropoff: Optional[str] = None) -> bool:
+    """Whether a sell channel ships by courier (not your own trip, buyback, the home market or, with the
+    `dropoff` given, the hub you're already at)."""
+    if not channel or channel.endswith("_self") or at_hub(channel, dropoff):
         return False
     return channel.startswith(("jita_", "amarr_")) or destinations.channel_market(channel) is not None
 
@@ -677,7 +694,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
         jita_value = sum(per_item[t]["qty"] * books.get(t, {}).get("jita_buy", 0.0) for t in members)
         net = sum(per_item[t]["qty"] * per_item[t]["channels"][c] for t in members)
         coalition = destinations.channel_market(c, routes)
-        batch = {"channel": c, "label": label(c), "speed": speed(c), "items": qty,
+        batch = {"channel": c, "label": label(c, dropoff), "speed": speed(c, dropoff), "items": qty,
                  "m3": round(m3, 1), "jita_value": round(jita_value), "paste": carrier.paste_list(qty)}
         if c.endswith("_sell"):
             hub = c.split("_")[0]

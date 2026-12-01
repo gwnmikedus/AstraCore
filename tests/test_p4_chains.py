@@ -23,11 +23,12 @@ def scenario():
     return pi, s, area, systems, chars, metadata['target'], metadata['templates']
 
 
-def test_higher_tiers_offer_every_usable_factory_site_but_keep_p2_search_small():
+def test_every_tier_offers_every_usable_factory_site():
+    """P2 too: two representative planets capped a P2 plan at two factories per system, below an Up to P3 plan
+    made of P2 factories only."""
     system = {'planets': [{'planet_id': i, 'type': kind} for i, kind in
                          enumerate(['Barren', 'Temperate', 'Gas', 'Lava', 'Shattered', 'Unknown'])]}
-    assert optimizer._factory_planets(system, 2) == {1, 3}
-    for tier in (3, 4):
+    for tier in (2, 3, 4):
         assert optimizer._factory_planets(system, tier) == {0, 1, 2, 3}
 
 
@@ -75,3 +76,21 @@ def test_place_factories_fills_high_tech_room_with_p4_first():
     optimizer._place_factories(instances, 1, FakePI())
     assert [x['planet_id'] for x in instances] == [1, 3, 2]
     assert all('_site' not in x for x in instances)
+
+
+def test_up_to_p2_runs_as_many_factories_on_bought_inputs_as_up_to_p3():
+    """Tester report: with cheap P1 to buy, Up to P3 made 30 P2 factories, while Up to P2 kept 24 miners and 6
+    factories (two factory planets per system), so the narrower answer earned less for a plan it allows."""
+    pi, settings, area, systems, chars, target, templates = scenario()
+    p1 = [t for t in pi.items if pi.tier(t) == 1]
+    prices = {t: 20000.0 for t in pi.items if pi.tier(t) == 2}
+    prices.update({t: 100.0 for t in p1})
+    buy, cap = {t: {'jita': 50.0} for t in p1}, {t: {'jita': 1e9} for t in p1}
+    plans = {}
+    for tier in (2, 3):
+        settings.max_tier, settings.cross_character, settings.buy_inputs = tier, False, True
+        plans[tier] = optimizer.plan(pi, settings, area, systems, chars, prices, templates, head_yield=3000,
+                                     buy=buy, buy_cap=cap)
+        assert 'error' not in plans[tier]
+    assert plans[2]['totals']['factories'] > 6
+    assert plans[2]['totals']['isk_per_day'] >= 0.99 * plans[3]['totals']['isk_per_day']

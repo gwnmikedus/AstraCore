@@ -75,21 +75,14 @@ def capital_days(s: Settings) -> float:
     return max(1.0, float(s.cycle_days)) + max(1.0, float(s.ship_every_days))
 
 def _factory_planets(sys: dict, max_tier: int = 2) -> set:
-    """Higher-tier chains need several distinct factories; offer every usable site.
+    """Every planet of a system that can host a factory (any type but Shattered and Unknown).
 
-    P2 has no intermediate factories, so its smaller search can keep two representative sites.
-    """
-    if max_tier >= 3:
-        return {p["planet_id"] for p in sys["planets"] if p["type"] not in ("Shattered", "Unknown")}
-    chosen = []
-    ht = [p for p in sys["planets"] if p["type"] in HIGH_TECH_PLANETS]
-    other = [p for p in sys["planets"] if p["type"] not in HIGH_TECH_PLANETS
-             and p["type"] not in ("Shattered", "Unknown")]
-    if ht:
-        chosen.append(ht[-1]["planet_id"])
-    if other:
-        chosen.append(other[-1]["planet_id"])
-    return set(chosen)
+    A factory uses no planet resources, so each P2-P4 factory is solved as one count per system and placed on
+    these planets afterwards: offering them all costs the search nothing, and every tier gets the same room. (P2
+    once kept two representative planets, which capped a P2 plan at two factories per system per `per_planet`, so
+    "Up to P2" could earn less than an "Up to P3" plan made of P2 factories only.) P4 factories then use only the
+    high-tech planets among them."""
+    return {p["planet_id"] for p in sys["planets"] if p["type"] not in ("Shattered", "Unknown")}
 
 
 def existing_product(pi: PIData, col: dict) -> Optional[int]:

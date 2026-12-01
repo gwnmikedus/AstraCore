@@ -2060,7 +2060,7 @@ function setSaved(r) {
 // "Courier to Jita / Amarr". stepOptions() keeps working from the original answers (allOptions).
 {
   const sell = STEPS.find(s => s.id === 'sell');
-  if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier) {
+  if (sell && SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier) {
     sell.allOptions = [...sell.options];
     sell.options = sell.options.map(atHubOption);
   }

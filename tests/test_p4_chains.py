@@ -165,3 +165,10 @@ def test_a_daily_sales_cap_moves_factories_to_other_products_instead_of_dropping
     assert after.get(top, 0) <= sold[top] / 4 + 1e-6
     assert capped['totals']['factories'] >= free['totals']['factories']
     assert capped['totals']['isk_per_day'] >= 0.99 * free['totals']['isk_per_day']
+
+
+def test_tier_need_names_the_customs_tax_the_tiers_were_judged_at():
+    """#555: the card explains a missing tier with the customs tax used, and says when it is the assumed fallback."""
+    pi, settings, area, systems, chars, target, templates = scenario()
+    result = optimizer.plan(pi, settings, area, systems, chars, {target: 1e9}, templates, head_yield=3000)
+    assert result['tier_need']['customs'] == {'pct': settings.poco_tax_pct, 'assumed': True}   # no offices read

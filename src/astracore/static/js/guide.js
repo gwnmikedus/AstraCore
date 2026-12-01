@@ -1649,7 +1649,8 @@ function samePlanHTML(step, o, r, res) {
   const lower = optOf(step, need.used), lr = lower && res[lower.id];
   const same = !!(lr && !lr.error && lower.id !== o.id && lr.mix === r.mix && AC.aboutSame(value(step, lr), value(step, r)));
   const t = AC.tierHelp(need, {same, sameLabel: lower ? lower.label : ''});
-  return t ? `<div class="same-plan">${esc(t.short)}${AC.helpHTML({text: t.text, label: t.question, more: GLOSSARY + '#higher-tiers'})}</div>` : '';
+  const why = AC.tierReason ? AC.tierReason(need) : '';   // #555: the reason itself, not only behind the "?"
+  return t ? `<div class="same-plan">${esc(t.short)}${AC.helpHTML({text: t.text, label: t.question, more: GLOSSARY + '#higher-tiers'})}${why ? `<p class="tier-reason">${esc(why)}</p>` : ''}</div>` : '';
 }
 
 function advice(step, rec, pick) {

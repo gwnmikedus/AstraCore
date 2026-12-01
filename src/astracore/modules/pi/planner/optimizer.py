@@ -1654,10 +1654,13 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         "templates_needed": sorted({x["template_file"] for x in colonies}),
         # not downloaded here: the zip can't include them, so the page says so (#543)
         "templates_missing": dalshooth.missing([x["template_file"] for x in colonies]),
-        "tier_need": tier_need(pi, s, templates, colonies, prices, buy, buy_cap=buy_cap, characters=eligible,
-                               planet_types={p["type"] for p in planets.values()
-                                             if p["system_id"] in scope and p.get("type")},
-                               per_colony=(revenue - tax_day) / len(colonies) if colonies else None),
+        "tier_need": {**tier_need(pi, s, templates, colonies, prices, buy, buy_cap=buy_cap, characters=eligible,
+                                  planet_types={p["type"] for p in planets.values()
+                                                if p["system_id"] in scope and p.get("type")},
+                                  per_colony=(revenue - tax_day) / len(colonies) if colonies else None),
+                      # #555: the customs tax the higher tiers were judged at, and whether it's the fallback
+                      # (Assumptions) rather than a rate read from your customs offices
+                      "customs": {"pct": float(s.poco_tax_pct), "assumed": any(sid not in poco for sid in scope)}},
         "never_produce": never,     # "Never produce", as PI product names (the plan result's checkboxes)
         # factories stage 2 dropped or slowed below KEPT_SHARE of their plan (`plan` tries once without them)
         "_cut": sorted({pi.name(x["setup"].product) for i, x in enumerate(instances)

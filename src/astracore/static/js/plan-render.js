@@ -349,6 +349,8 @@ function planHTML(res, opts = {}) {
     <div class="card"><div class="v">${isk(t.capital_isk)}</div><div class="l">ISK tied up in inputs${AC.helpFor(HELP.buy, {glossary: GLOSSARY})}</div></div>` : ''}
   </div>`;
   const tier = AC.tierHelp(res.tier_need);
+  const why = AC.tierReason ? AC.tierReason(res.tier_need) : '';   // #555
+  if (why) h += `<p class="tier-reason">${esc(why)}</p>`;
   if (tier) h += `<p class="help-line">${AC.helpHTML({text: tier.text, label: tier.question, showLabel: true, more: GLOSSARY + '#higher-tiers'})}</p>`;
   if (res.home_anchor) {
     const home = res.home_anchor;

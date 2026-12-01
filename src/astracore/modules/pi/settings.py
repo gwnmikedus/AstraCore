@@ -103,7 +103,11 @@ class Settings:
     buyback_site: str = ""           # its appraisal or terms page (http/https only)
 
     # --- Economics (settings page) ---------------------------------------------
-    poco_tax_pct: float = 10.0       # fallback where your customs offices can't be read from ESI
+    # Fallback where your customs offices can't be read from ESI (export; import is half, economics.import_tax).
+    # 10% is CCP's documented base rate for highsec customs offices (Rubicon "POCOs in hi-sec" news; EVE University
+    # "Tax"), in the middle of what pilots report there (about 5-25%). No source gives typical lowsec or Skyhook rates;
+    # alliances often tax members less, so 10% is the cautious single default (#555, checked 2026-12-01).
+    poco_tax_pct: float = 10.0
     taxes_from_skills: bool = True   # sales tax / broker fee from the selling character's skills
     sales_tax_pct: float = 4.5       # used when taxes_from_skills is off
     broker_fee_pct: float = 3.0

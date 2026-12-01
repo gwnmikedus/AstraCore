@@ -51,5 +51,33 @@
     return {short, question: `Why no P${next} factories?`, text: parts.join(' ')};
   }
 
-  window.AC = Object.assign(window.AC || {}, {aboutSame, tierHelp, dropoutLines});
+  // #555: the one plain reason a plan stops below the tier it may use, said on the card and the result itself, not
+  // only behind the "?". Most decisive first: buying off (a factory needs more miners than the plan has), then a
+  // factory that loses ISK (naming the customs tax when it is the assumed fallback), then buyers too few.
+  function tierReason(need) {
+    if (!need || !(need.used >= 1) || !(need.allowed > need.used)) return '';
+    const next = Math.max(2, need.used + 1), top = need.allowed;
+    const tiers = top > next ? `P${next} or P${top}` : `P${top}`;
+    const rows = Object.entries(need.dropouts || {}).filter(([t]) => +t > need.used).flatMap(([, r]) => r || []);
+    const codes = new Set(rows.flatMap(r => [r.code, ...(r.reasons || []).map(x => x.code)]));
+    const fm = need.factory_miners || {}, miners = +need.miners || 0;
+    if (need.buying === false && (codes.has('own_chain') || (+fm[String(next)] || 0) > miners)) {
+      const t = fm[String(top)] ? top : next, n = +fm[String(t)] || 0;
+      return `No ${tiers}: buying inputs is off, so your own miners must feed every factory` +
+        (n && miners ? `, and one P${t} factory needs the output of about ${n} miners (this plan has ${miners})` : '') +
+        '. Allow buying inputs at Buying to make them.';
+    }
+    const priced = rows.filter(r => r.per_day != null), lose = r => r.per_day <= 0;
+    if (priced.some(lose)) {
+      const c = need.customs || {};
+      return `No ${tiers}: ${priced.every(lose) ? 'every candidate factory' : 'the most promising factories'} would lose ISK here after customs tax` +
+        (c.assumed && c.pct != null ? ` (assumed ${c.pct}%: AstraCore can't read your customs offices' rate)` : '') +
+        ', couriers and restocks.' + (c.assumed ? ' If you pay less customs tax, set your rate under Plan assumptions.' : '');
+    }
+    if (codes.has('thin_book')) return `No ${tiers}: buyers for these products can't take a factory's output here.`;
+    const first = rows.find(r => r.text);
+    return first ? `No ${tiers}: ${first.product}: ${first.text}` : '';
+  }
+
+  window.AC = Object.assign(window.AC || {}, {aboutSame, tierHelp, dropoutLines, tierReason});
 })();

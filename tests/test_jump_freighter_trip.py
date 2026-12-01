@@ -117,9 +117,13 @@ def test_a_jump_freighter_trip_charges_isotopes_and_cyno_time(star_map):
     hour = haul.charge_hour_isk(s)
     assert haul.isk_per_m3(s, DROP)["jita"] == pytest.approx(
         (hour / 60 * trip["minutes"] + trip["fuel_isk"]) / haul.JF_CAPACITY_M3)
-    # the gate freighter (the default, and every plan saved before #427) is unchanged
+    # #534: the default ("gate") from null-sec is priced as the default jump freighter, never 40 gates in a freighter
     gate = Settings(effort=50, use_self_haul=True)
-    assert haul.isk_per_m3(gate, DROP)["jita"] == pytest.approx(hour / 60 * (2 * 40 * 1.5 + 15) / haul.TRIP_CAPACITY_M3)
+    assert haul.ship(gate, DROP) == "Rhea" and haul.isk_per_m3(gate, DROP) == haul.isk_per_m3(s, DROP)
+    # from high-sec the gate freighter is unchanged
+    assert haul.ship(gate, "Highsec Drop") == haul.GATE
+    assert haul.isk_per_m3(gate, "Highsec Drop")["jita"] == pytest.approx(
+        hour / 60 * (2 * 40 * 1.5 + 15) / haul.TRIP_CAPACITY_M3)
     s.hub_system = DROP
     assert time_weights(s)["self_haul_isk_per_m3"] == haul.isk_per_m3(s, DROP)
 
@@ -142,8 +146,8 @@ def test_highsec_and_unknown_dropoffs_fly_gates_or_say_it_is_an_estimate(star_ma
     assert guess["fuel_isk"] == 2 * haul.JUMP_ESTIMATE["ly"] * 3600 * 500.0
 
 
-def _res(m3=100_000.0):
-    return {"selling": {"dropoff": DROP, "batches": [{"channel": "jita_self", "m3": m3}]}, "sold": [], "bought": [],
+def _res(m3=100_000.0, dropoff=DROP):
+    return {"selling": {"dropoff": dropoff, "batches": [{"channel": "jita_self", "m3": m3}]}, "sold": [], "bought": [],
             "totals": {}}
 
 
@@ -163,7 +167,12 @@ def test_the_plan_says_which_trip_was_priced_and_how(star_map):
     assert flown["minutes_per_week"] == 0 and flown["isk_per_day"] == 0 and flown["over_capacity"] and flown["trips"] == 3
     assert "You fly there anyway, so the trip's time and fuel are not charged; the cargo still has to fit." in flown["priced"]
     assert "(a jump freighter)" in haul.volume_text(flown)
-    gate = haul.trip(_res(), Settings(effort=50))
+    # #534: no hull chosen, from null-sec: the planner's jump freighter, and it says so
+    picked = haul.trip(_res(), Settings(effort=50))
+    assert picked["ship"] == "jump" and picked["hull"] == "Rhea" and not picked["hull_chosen"]
+    assert "so the planner prices a jump freighter; pick your own hull under Ship)" in picked["priced"]
+    assert "Rhea" in t["priced"] and "pick your own hull" not in t["priced"]
+    gate = haul.trip(_res(dropoff="Highsec Drop"), Settings(effort=50))
     assert gate["ship"] == "gate" and "hull" not in gate
     assert gate["priced"].startswith("Priced as your own freighter trip through gates (about 350,000 m³ per load): "
                                      "Jita 40 jumps each way")
@@ -271,7 +280,22 @@ def test_a_trip_costs_its_time_and_isotopes_once(star_map):
     assert haul.trip_isk(flown, DROP)["jita"] == 0 and haul.fuel_per_trip(flown, DROP)["jita"] == 0
     paid = Settings(self_haul_ship="Rhea", self_haul_anyway=True, self_haul_anyway_fuel=True)
     assert haul.fuel_per_trip(paid, DROP)["jita"] == trip["fuel_isk"] == haul.trip_isk(paid, DROP)["jita"]
-    assert haul.fuel_per_trip(Settings(effort=50), DROP)["jita"] == 0          # a gate freighter burns none
+    assert haul.fuel_per_trip(Settings(effort=50), "Highsec Drop")["jita"] == 0   # a gate freighter burns none
+    assert haul.fuel_per_trip(Settings(effort=50), DROP)["jita"] == trip["fuel_isk"]   # #534: null-sec jumps
+
+
+def test_only_a_highsec_dropoff_flies_a_freighter_through_gates(star_map, monkeypatch):
+    """#534: low- and null-sec drop-offs need a jump freighter; high-sec and unknown ones keep the gate freighter. The
+    default hull burns the isotope that costs least per light year."""
+    assert haul.needs_jump(DROP) and haul.needs_jump("Lowsec One")
+    assert not haul.needs_jump("Highsec Drop") and not haul.needs_jump("Unknown Drop") and not haul.needs_jump("")
+    assert haul.ship({"hub_system": DROP}) == "Rhea" and haul.ship({"home_system": "Highsec Drop"}) == haul.GATE
+    assert haul.ship({"hub_system": DROP, "self_haul_ship": "Ark"}) == "Ark"     # a hull you chose stays
+    monkeypatch.setattr(jump_map, "fuel_prices", lambda: {17888: 500.0, 17889: 400.0})
+    assert haul.default_hull() == "Nomad"                                      # Hydrogen: 8,200 x 400 < 10,000 x 500
+    monkeypatch.setattr(jump_map, "fuel_prices", lambda: {})
+    assert haul.default_hull() == haul.DEFAULT_JF
+    assert haul.capacity_m3(Settings(), DROP) == haul.JF_CAPACITY_M3 and haul.ship_name(Settings(), DROP) == haul.DEFAULT_JF
 
 
 def test_the_batch_pays_its_trip_isotopes_and_the_totals_all_of_them(star_map, pi, monkeypatch):

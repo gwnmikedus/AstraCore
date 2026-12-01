@@ -49,6 +49,10 @@ INPUTS_DOMINATE_SHARE = 0.5     # inputs cost this share of product sales or mor
 
 GATE = "gate"                   # `self_haul_ship` for a freighter through gates; otherwise a jump freighter hull
 JF_CAPACITY_M3 = 320_000        # about one cargo-fitted jump freighter load per leg
+# The few gates to a courier pickup (#475) aren't flown in a freighter for a small batch: a Deep Space Transport
+# (fleet hangar and cargo hold, a tank for the gates) carries this much per trip (#534).
+DST = "Deep Space Transport"
+DST_CAPACITY_M3 = 60_000
 MIN_PER_CYNO_JUMP = 5           # one cyno jump: the cyno lit ahead, the jump and the jump drive's reactivation wait
 # Skills assumed while no character's jump skills are known: each level of Jump Drive Calibration adds 20% range,
 # each level of Jump Fuel Conservation and of Jump Freighters takes 10% off the isotopes per light year.
@@ -80,11 +84,54 @@ def _get(settings: Any, name: str, default: Any = None) -> Any:
     return getattr(settings, name, default)
 
 
-def ship(settings: Any) -> str:
-    """The self-haul ship: `GATE` or a jump freighter hull in jump_map.SHIPS (anything else reads as `GATE`, so
-    plans saved before #427 keep their gate trip)."""
+DEFAULT_JF = "Nomad"   # the hull a low- or null-sec drop-off flies when isotope prices aren't loaded yet
+
+
+def _dropoff(settings: Any, dropoff: Optional[str]) -> str:
+    return (dropoff or _get(settings, "hub_system") or _get(settings, "home_system") or "").strip()
+
+
+def security(system: str) -> Optional[float]:
+    """The security EVE shows for `system` (the jump star map, else the Home step's system list); None unknown."""
+    name = (system or "").strip().casefold()
+    if not name:
+        return None
+    m = jump_map.loaded()
+    sid = m["by_name"].get(name) if m else None
+    if sid is not None:
+        return float(m["by_id"][sid][5])
+    try:
+        from ..static_data import universe
+        row = next((r for r in universe.cached() if str(r[0]).casefold() == name), None)
+    except Exception:   # no database (pure calculations in tests): unknown
+        row = None
+    return float(row[2]) if row else None
+
+
+def needs_jump(dropoff: str) -> bool:
+    """Whether the gates from `dropoff` to Jita and Amarr leave high-sec: a low- or null-sec drop-off. Nobody hauls
+    a freighter through 40 null-sec gates; such a trip is a jump freighter's (#534). Unknown security: False."""
+    sec = security(dropoff)
+    return sec is not None and sec < jump_map.HIGHSEC
+
+
+def default_hull() -> str:
+    """The jump freighter a pilot who didn't name one is priced with: the hull whose isotopes cost least per light
+    year at the Jita price (the hulls have the same range and cargo), else `DEFAULT_JF`."""
+    prices = jump_map.fuel_prices()
+    costs = {hull: s["fuel_per_ly"] * prices[s["fuel_type_id"]]
+             for hull, s in jump_map.ships().items() if prices.get(s["fuel_type_id"])}
+    return min(costs, key=lambda h: (costs[h], h)) if costs else DEFAULT_JF
+
+
+def ship(settings: Any, dropoff: Optional[str] = None) -> str:
+    """The self-haul ship: a jump freighter hull in jump_map.SHIPS, or `GATE` (a freighter through gates). A gate
+    freighter only hauls from a high-sec drop-off (#534): from low- or null-sec (`needs_jump`) the trip is priced in
+    the hull the pilot chose, else `default_hull`. `dropoff` defaults to the settings' drop-off (hub, else home)."""
     value = str(_get(settings, "self_haul_ship", GATE) or GATE)
-    return value if value in jump_map.SHIPS else GATE
+    if value in jump_map.SHIPS:
+        return value
+    return default_hull() if needs_jump(_dropoff(settings, dropoff)) else GATE
 
 
 def anyway(settings: Any) -> bool:
@@ -107,10 +154,10 @@ def jump_skills(settings: Any) -> dict:
     return {"levels": dict(JUMP_SKILLS), "character": None}
 
 
-def jump_ship(settings: Any) -> Optional[dict]:
+def jump_ship(settings: Any, dropoff: Optional[str] = None) -> Optional[dict]:
     """The jump freighter with the pilot's skills: `reach_ly` per jump and `fuel_per_ly` isotopes per light year,
     from the SDE's dogma attributes (jump_map.ships). None for a gate freighter."""
-    hull = ship(settings)
+    hull = ship(settings, dropoff)
     if hull == GATE:
         return None
     base = jump_map.ships()[hull]
@@ -119,14 +166,15 @@ def jump_ship(settings: Any) -> Optional[dict]:
     reach = base["range_ly"] * (1 + JDC_RANGE_PER_LEVEL * lv["Jump Drive Calibration"])
     fuel = (base["fuel_per_ly"] * (1 - JFC_FUEL_PER_LEVEL * lv["Jump Fuel Conservation"])
             * max(0.0, 1 + base["fuel_bonus"] / 100 * lv["Jump Freighters"]))
-    return {"hull": hull, "reach_ly": round(reach, 2), "fuel_per_ly": round(fuel, 1),
+    chosen = str(_get(settings, "self_haul_ship", GATE) or GATE) in jump_map.SHIPS
+    return {"hull": hull, "chosen": chosen, "reach_ly": round(reach, 2), "fuel_per_ly": round(fuel, 1),
             "fuel_type_id": base["fuel_type_id"], "fuel": jump_map.FUELS.get(base["fuel_type_id"], "isotopes"),
             "sde": base["sde"], **skills}
 
 
-def capacity_m3(settings: Any) -> int:
+def capacity_m3(settings: Any, dropoff: Optional[str] = None) -> int:
     """One load per leg in the chosen ship."""
-    return TRIP_CAPACITY_M3 if ship(settings) == GATE else JF_CAPACITY_M3
+    return TRIP_CAPACITY_M3 if ship(settings, dropoff) == GATE else JF_CAPACITY_M3
 
 
 def _hour(settings: Any) -> float:
@@ -172,7 +220,7 @@ def hub_trips(dropoff: str, settings: Any = None) -> dict:
     way), "gate_jumps" (the gates in from "via"), "fuel_units" and "fuel_priced"; from a high-sec drop-off it
     can't jump and flies the gates ("gates_only")."""
     gates = hub_reach.cached(dropoff)
-    jf = jump_ship(settings)
+    jf = jump_ship(settings, dropoff)
     out = {}
     for key, jumps in gates.items():
         if not jf or jumps == 0:
@@ -232,14 +280,14 @@ def fuel_per_trip(settings: Any, dropoff: str) -> dict:
     """The isotopes one round trip to each hub burns, in ISK, when they are charged (#448): a cash cost that comes
     off the plan's ISK like a courier fee. 0 for a gate freighter, a trip you fly anyway (unless its isotopes are
     charged) and an isotope price that isn't loaded."""
-    charged = ship(settings) != GATE and fuel_charged(settings)
+    charged = ship(settings, dropoff) != GATE and fuel_charged(settings)
     return {key: (t["fuel_isk"] if charged else 0.0) for key, t in hub_trips(dropoff, settings).items()}
 
 
 def isk_per_m3(settings: Any, dropoff: str) -> dict:
     """One round trip's cost (`trip_isk`) spread over a full load of `capacity_m3`: what one more m³ costs once a
     trip is made anyway. Only a marginal figure (planner/dropouts.py); the solve charges whole trips."""
-    load = capacity_m3(settings)
+    load = capacity_m3(settings, dropoff)
     return {key: isk / load for key, isk in trip_isk(settings, dropoff).items()}
 
 
@@ -261,8 +309,9 @@ def trip(res: dict, settings: Any) -> Optional[dict]:
     days = _days(settings)
     sp = res.get("selling") or {}
     batches = sp.get("batches") or []
-    known = hub_trips(sp.get("dropoff") or res.get("dropoff") or "", settings)
-    load = capacity_m3(settings)
+    dropoff = sp.get("dropoff") or res.get("dropoff") or ""
+    known = hub_trips(dropoff, settings)
+    load = capacity_m3(settings, dropoff)
     hubs = []
     for key, _station, name in HUBS:
         out_m3 = sum(float(b.get("m3") or 0) for b in batches
@@ -293,7 +342,7 @@ def trip(res: dict, settings: Any) -> Optional[dict]:
     main = max(hubs, key=lambda h: max(h["out_m3"], h["in_m3"]))
     for h in hubs:
         h["out_m3"], h["in_m3"] = round(h["out_m3"]), round(h["in_m3"])
-    jf = jump_ship(settings)
+    jf = jump_ship(settings, dropoff)
     out = {
         "every_days": days,
         "out_m3": round(out_m3),
@@ -315,7 +364,7 @@ def trip(res: dict, settings: Any) -> Optional[dict]:
         **_inputs(res),
     }
     if jf:
-        out.update(hull=jf["hull"], reach_ly=jf["reach_ly"], fuel=jf["fuel"], fuel_per_ly=jf["fuel_per_ly"],
+        out.update(hull=jf["hull"], hull_chosen=jf["chosen"], reach_ly=jf["reach_ly"], fuel=jf["fuel"], fuel_per_ly=jf["fuel_per_ly"],
                    skills=jf["levels"], skills_from=jf["character"], fuel_charged=fuel_charged(settings),
                    fuel_isk_per_day=round(fuel_batch / days),
                    fuel_priced=all(h.get("fuel_priced", True) for h in hubs))
@@ -385,8 +434,11 @@ def priced_text(t: dict) -> str:
         skills = (f"{t['skills_from']}'s skills" if t.get("skills_from") else
                   "assumed skills Jump Drive Calibration {}, Jump Fuel Conservation {}, Jump Freighters {}".format(
                       *(_roman(lv[k]) for k in JUMP_SKILLS)))
+        picked = ("" if t.get("hull_chosen", True) else
+                  " (from low- or null-sec nobody flies a freighter through every gate to the hub, so the planner "
+                  "prices a jump freighter; pick your own hull under Ship)")
         ship_words = (f"your own jump freighter trip ({t['hull']}, {t['reach_ly']:g} LY per jump with "
-                      f"{skills}; about {load} per load)")
+                      f"{skills}; about {load} per load){picked}")
     else:
         ship_words = f"your own freighter trip through gates (about {load} per load)"
     lead = f"Priced as {ship_words}: {routes}." if routes else f"Priced as {ship_words}."
@@ -444,9 +496,9 @@ def stage_trip_isk(settings: Any, jumps: int) -> float:
     return charge_hour_isk(settings) / 60 * stage_minutes(jumps)
 
 
-def ship_name(settings: Any) -> str:
+def ship_name(settings: Any, dropoff: Optional[str] = None) -> str:
     """The self-haul ship in words: "freighter" (through gates) or the jump freighter hull."""
-    hull = ship(settings)
+    hull = ship(settings, dropoff)
     return "freighter" if hull == GATE else hull
 
 
@@ -466,12 +518,17 @@ def stage(res: dict, settings: Any) -> Optional[dict]:
     in_m3 = _bought_m3(res, days, lambda c: _hub_of(c) in ("jita", "amarr") and not _self(c))
     if out_m3 <= 0 and in_m3 <= 0:
         return None
-    load = capacity_m3(settings)
+    # The self-haul ship's loads set the trips (the solve charges them so, settings.time_weights); a batch that fits
+    # in as many Deep Space Transport trips is flown in one (#534): nobody takes a freighter 8 gates for 19,000 m³.
+    load = capacity_m3(settings, dropoff)
     trips = max(1, math.ceil(max(out_m3, in_m3) / load))
+    ship = ship_name(settings, dropoff)
+    if max(1, math.ceil(max(out_m3, in_m3) / DST_CAPACITY_M3)) <= trips:
+        ship, load = DST, DST_CAPACITY_M3
     per_week = trips * 7 / days
     minutes = per_week * stage_minutes(jumps)
     out = {"pickup": origin, "jumps": jumps, "every_days": days, "out_m3": round(out_m3), "in_m3": round(in_m3),
-           "capacity_m3": load, "ship": ship_name(settings), "trips": trips, "trips_per_week": round(per_week, 1),
+           "capacity_m3": load, "ship": ship, "trips": trips, "trips_per_week": round(per_week, 1),
            "minutes_per_week": round(minutes, 1), "isk_per_day": round(per_week * stage_trip_isk(settings, jumps) / 7)}
     out["text"] = stage_text(out)
     return out
@@ -484,7 +541,7 @@ def stage_sentence(t: dict) -> str:
 
 
 def stage_text(t: dict) -> str:
-    """"≈ 1 trip of 8 jumps a week in a freighter" (to the courier pickup and back)."""
+    """"≈ 1 trip of 8 jumps a week in a Deep Space Transport" (to the courier pickup and back)."""
     n = t["trips_per_week"]
     count = f"{n:g} trip" + ("" if n == 1 else "s")
     article = "an" if t["ship"][:1].lower() in "aeiou" else "a"

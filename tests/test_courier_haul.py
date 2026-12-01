@@ -11,9 +11,9 @@ COURIER = {'use_self_haul': False, 'use_buyback': False, 'use_local': False,
            'use_jita': True, 'use_amarr': False, 'use_sell_orders': False}
 
 
-def routes(max_out=60000, max_in=340000, pickup='PICKUP'):
-    return [{'origin': pickup, 'dest': JITA, 'min_fee': 1e6, 'per_m3': 1, 'collateral_pct': 1, 'max_m3': max_out},
-            {'origin': JITA, 'dest': pickup, 'min_fee': 1e6, 'per_m3': 1, 'collateral_pct': 1, 'max_m3': max_in}]
+def routes(max_out=60000, max_in=340000, pickup='PICKUP', min_fee=1e6):
+    return [{'origin': pickup, 'dest': JITA, 'min_fee': min_fee, 'per_m3': 1, 'collateral_pct': 1, 'max_m3': max_out},
+            {'origin': JITA, 'dest': pickup, 'min_fee': min_fee, 'per_m3': 1, 'collateral_pct': 1, 'max_m3': max_in}]
 
 
 def plan(out_m3, bought_units=0.0, *, sales=100e6, buy_isk=0.0, channel='jita_sell', buy_channel='jita',
@@ -79,7 +79,8 @@ def test_no_courier_check_for_own_trips_holds_or_unknown_routes():
 
 def test_courier_plans_warn_per_contract_and_compare_own_production(browser, eve, pi, monkeypatch):
     outside_context(monkeypatch, pi)
-    monkeypatch.setattr(selling.carrier, 'routes_cached', lambda: routes(max_out=1, max_in=1, pickup='HUB'))
+    # 1 m³ a contract, and (#546: each contract pays the minimum fee) next to no minimum fee
+    monkeypatch.setattr(selling.carrier, 'routes_cached', lambda: routes(max_out=1, max_in=1, pickup='HUB', min_fee=0))
     client = browser()
     sso_login(client, eve, new_id(), 'Fictional courier pilot')
     pid = me(client)

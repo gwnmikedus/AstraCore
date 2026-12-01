@@ -453,9 +453,13 @@
           <div class="kv muted">
             <span>Type</span><span>Courier{% if b.contract.courier and b.contract.courier != b.contract.assign_to %} ({{ b.contract.courier }}){% endif %} · Private · <b>{{ b.contract.assign_to }}</b></span>
             <span>Route</span><span>{{ b.contract.from }} → {{ b.contract.to }}</span>
-            <span>Reward</span><span><b>{{ b.contract.reward|num }}</b> <button class="copy outline" data-copy="{{ b.contract.reward }}">copy</button></span>
-            <span>Collateral</span><span><b>{{ b.contract.collateral|num }}</b> <button class="copy outline" data-copy="{{ b.contract.collateral }}">copy</button></span>
-            <span>Expiration / days</span><span>{{ b.contract.expiration }} / {{ b.contract.completion }}</span>
+            {% set each = b.contract.each if (b.contract.contracts_needed or 1) > 1 and b.contract.each else None %}
+            {% if each %}<span>Contracts</span><span><b>{{ b.contract.contracts_needed }}</b>, each {{ each.volume|m3 }} of the goods ({{ b.contract.reward|num }} reward in all)</span>{% endif %}
+            {% set reward = each.reward if each else b.contract.reward %}{% set collateral = each.collateral if each else b.contract.collateral %}
+            <span>Reward{% if each %} each{% endif %}</span><span><b>{{ reward|num }}</b> <button class="copy outline" data-copy="{{ reward }}">copy</button></span>
+            <span>Collateral{% if each %} each{% endif %}</span><span><b>{{ collateral|num }}</b> <button class="copy outline" data-copy="{{ collateral }}">copy</button></span>
+            <span>Expiration</span><span>{{ b.contract.expiration }}</span>
+            <span>Days to complete</span><span>{{ b.contract.completion }}</span>
           </div>
           {% if b.contract.move_first %}<div class="muted warn">{{ b.contract.move_first }}</div>{% endif %}
         {% elif b.hold %}<div class="muted">{{ b.note }}</div>

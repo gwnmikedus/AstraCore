@@ -326,6 +326,13 @@ test('the home-sale caveat appears once: in Assumptions, with short tags elsewhe
   assert.doesNotMatch(shown, /Contract: Courier|5000000|Move it to Fictional pickup/);
   const held = context.renderSelling({...res, selling: {...res.selling, batches: [{...unpaid, unpaid: false}]}});
   assert.match(held, /Contract: Courier/);
+  assert.match(held, /expires in 7 days, 3 days to complete/);
+  // #546: a batch split into several contracts says what to type into each one
+  const split = context.renderSelling({...res, selling: {...res.selling, batches: [{...unpaid, unpaid: false, hold: false,
+    contract: {...contract, reward: 105000000, collateral: 3260000000, contracts_needed: 3,
+               each: {reward: 35000000, collateral: 1086666667, volume: 51333.3}}}]}});
+  assert.match(split, /3 contracts, each 51333\.3 with reward <b>[^<]+<\/b> and collateral <b>[^<]+<\/b> \([^)]+ reward in all\)/);
+  assert.doesNotMatch(split, /split into/);
 });
 
 // #432: a saved trip to Jita and Amarr names both hubs and counts two trips, not two freighter loads.

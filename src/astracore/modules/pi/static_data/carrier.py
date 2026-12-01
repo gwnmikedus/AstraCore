@@ -87,6 +87,10 @@ class Provider:
     parse_quote: Optional[Callable[[str], Optional[dict]]] = None
     pricing: str = ""              # how it prices, one line for the Couriers page
     sources: Tuple[Tuple[str, str], ...] = ()   # (label, URL) of every page the prices come from, credited
+    # The contract terms the courier asks for (#546): days until the contract expires and days to complete it. A
+    # route can carry its own (`expiration_days`, `completion_days`); a weekly route gets at least a week.
+    expiration_days: int = 7
+    completion_days: int = 3
 
     @property
     def routes_key(self) -> str:
@@ -270,25 +274,41 @@ def parse_black_frog(text: str) -> Optional[dict]:
     return black_frog_route(d.get("origin_name", ""), d.get("destination_name", ""), _num(d["reward_base"]))
 
 
-# PushX rates (pushx.net/rates.php): per warp (jumps + 1) in high-sec, a collateral multiplier by step; jump freight
-# 200M + 100M per cyno with a collateral fee above 5 bn. The price is never below 4.5M. Rush and discounts aren't priced.
+# PushX rates (pushx.net/rates.php), checked against its quote API on 1 December 2026 (#546): per high-sec system
+# ("warps": the API's HighsecSystems) times a collateral multiplier by step. Small ships carry up to 62,500 m³ and
+# 10 bn collateral. Freighters carry up to 950,000 m³ and 5 bn: above 5 bn PushX quotes jump freight instead, so
+# the batch is split. Low-sec small ships ("Lowsec (X-Small)") carry up to 12,500 m³ and 5 bn, at 1.5M per high-sec
+# and 3.75M per low-sec system, with the small-ship steps. Jump freight costs 200M + 100M per cyno, with a collateral
+# fee above 5 bn. Never below 4.5M. PushX prices a shipment on its combined volume and collateral (its "Split
+# contracts" rule, wiki.pushx.net/en/public/discounts), so a batch is split only where a limit says so. Rush and
+# discounts aren't priced.
 PUSHX_SMALL_COLLATERAL = tuple([[c * BN, c if c > 1.5 else 1, 0] for c in (1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5)] +
                                [[c * BN, 5, (c - 5) * 20 * M] for c in (6, 7, 8, 9, 10)])
 PUSHX_FREIGHTER_COLLATERAL = ((1.5 * BN, 1, 0), (3 * BN, 2, 0), (5 * BN, 4, 0))
 PUSHX_JF_COLLATERAL = tuple([[5 * BN, 1, 0]] + [[c * BN, 1, (50 + (c - 10) * 20) * M] for c in range(10, 55, 5)])
+PUSHX_LOWSEC_PER_SYSTEM = 3.75 * M
+PUSHX_TERMS = {"expiration_days": 3, "completion_days": 3}     # the quote API's DaysToAccept and DaysToComplete
+PUSHX_JF_TERMS = {"expiration_days": 7, "completion_days": 3}
 
 
-def pushx_route(origin: str, dest: str, warps: int = 0, cynos: int = 0) -> dict:
-    """A PushX route: high-sec by warps (small ships up to 62,500 m³, freighters up to 950,000 m³), or jump
-    freight by cynos (up to 360,000 m³)."""
+def pushx_route(origin: str, dest: str, warps: int = 0, cynos: int = 0, lowsec: int = 0) -> dict:
+    """A PushX route: high-sec by warps (small ships up to 62,500 m³, freighters up to 950,000 m³), low-sec small
+    ships through `lowsec` low-sec systems (up to 12,500 m³), or jump freight by cynos (up to 360,000 m³)."""
     if cynos:
         tiers = [{"max_m3": 360_000.0, "flat": 200 * M + 100 * M * cynos, "coll": [list(r) for r in PUSHX_JF_COLLATERAL]}]
-        return _route(origin, dest, min_fee=4.5 * M, max_m3=360_000.0, max_collateral=50.0 * BN, tiers=tiers)
-    tiers = [{"max_m3": 62_500.0, "flat": 1.5 * M * warps, "coll": [list(r) for r in PUSHX_SMALL_COLLATERAL]},
+        return _route(origin, dest, min_fee=4.5 * M, max_m3=360_000.0, max_collateral=50.0 * BN, tiers=tiers,
+                      **PUSHX_JF_TERMS)
+    small = [list(r) for r in PUSHX_SMALL_COLLATERAL]
+    if lowsec:
+        flat = 1.5 * M * warps + PUSHX_LOWSEC_PER_SYSTEM * lowsec
+        return _route(origin, dest, min_fee=4.5 * M, max_m3=12_500.0, max_collateral=5.0 * BN,
+                      tiers=[{"max_m3": 12_500.0, "flat": flat, "coll": [r for r in small if r[0] <= 5 * BN]}],
+                      jumps=max(0, int(warps) + int(lowsec) - 1), **PUSHX_TERMS)
+    tiers = [{"max_m3": 62_500.0, "flat": 1.5 * M * warps, "coll": small},
              {"max_m3": 950_000.0, "flat": (2.25 * M if warps <= 30 else 2.5 * M) * warps,
-              "coll": [list(r) for r in PUSHX_FREIGHTER_COLLATERAL]}]
+              "coll": [list(r) for r in PUSHX_FREIGHTER_COLLATERAL], "max_collateral": 5.0 * BN}]
     return _route(origin, dest, min_fee=4.5 * M, max_m3=950_000.0, max_collateral=10.0 * BN, tiers=tiers,
-                  jumps=max(0, int(warps) - 1))
+                  jumps=max(0, int(warps) - 1), **PUSHX_TERMS)
 
 
 def parse_pushx(text: str) -> Optional[dict]:
@@ -301,7 +321,11 @@ def parse_pushx(text: str) -> Optional[dict]:
         return pushx_route(d.get("StartSystemName", ""), d.get("EndSystemName", ""), cynos=cynos)
     if service.startswith("Highsec") and _num(d.get("HighsecSystems")) > 0:
         return pushx_route(d.get("StartSystemName", ""), d.get("EndSystemName", ""), warps=int(_num(d["HighsecSystems"])))
-    return None   # low-sec, Thera, Pochven and Zarzakh services aren't priced here
+    if (service.startswith("Lowsec") and "Small" in service and _num(d.get("LowsecSystems")) > 0
+            and not _num(d.get("NullsecSystems"))):
+        return pushx_route(d.get("StartSystemName", ""), d.get("EndSystemName", ""),
+                           warps=int(_num(d.get("HighsecSystems"))), lowsec=int(_num(d["LowsecSystems"])))
+    return None   # null-sec without cynos, Thera, Pochven and Zarzakh services aren't priced here
 
 
 def _both_ways(*routes: dict) -> Tuple[dict, ...]:
@@ -314,7 +338,7 @@ RED_FROG = Provider(
     about="Public high-sec courier service.",
     pricing="A flat reward per contract by gate jumps along a high-sec route (5M + 2M per jump on 29 November 2026), "
             "up to 845,000 m³ and 1.5 bn collateral. Only routes that stay in high-sec. Rush isn’t priced.",
-    recorded="29 November 2026",
+    recorded="29 November 2026", expiration_days=7, completion_days=7,
     quote_url=lambda o, d: f"{FROG_API}/red/?origin={_q(o)}&destination={_q(d)}", parse_quote=parse_red_frog,
     sources=(("Red Frog calculator", "https://red-frog.org/red_calculator"),
              ("Red Frog public API (BSD-2-Clause)", FROG_SPEC)),
@@ -328,7 +352,7 @@ BLACK_FROG = Provider(
     about="Public jump-freight service for low-sec and null-sec.",
     pricing="A price per route at 1 bn collateral, plus 25M per extra bn up to 5 bn and 20M per bn above "
             "(collateral rounded up to 1–5, 7.5, 10 bn, then steps of 5 bn), up to 340,000 m³ and 50 bn collateral.",
-    recorded="29 November 2026",
+    recorded="29 November 2026", expiration_days=7, completion_days=7,
     quote_url=lambda o, d: f"{FROG_API}/black/?origin={_q(o)}&destination={_q(d)}&collateral={BN}",
     parse_quote=parse_black_frog,
     sources=(("Black Frog calculator", "https://red-frog.org/black_calculator"),
@@ -343,17 +367,20 @@ BLACK_FROG = Provider(
 PUSHX = Provider(
     id="pushx", name="PushX", full_name="PushX", corp_name="Push Industries", corp_id=98079862,
     site="https://www.pushx.net/",
-    about="Public courier service in high-sec, with jump freight to low-sec and null-sec.",
-    pricing="High-sec: 1.5M per warp up to 62,500 m³, 2.25M per warp (2.5M from 31 warps) up to 950,000 m³, "
-            "multiplied by collateral steps; jump freight: 200M + 100M per cyno, collateral fee above 5 bn. "
-            "At least 4.5M. Rush and discounts aren’t priced.",
-    recorded="29 November 2026",
+    about="Public courier service in high-sec and low-sec, with jump freight to low-sec and null-sec.",
+    pricing="High-sec: 1.5M per warp up to 62,500 m³ and 10 bn collateral, 2.25M per warp (2.5M from 31 warps) up "
+            "to 950,000 m³ and 5 bn, multiplied by collateral steps; low-sec: 1.5M per high-sec and 3.75M per "
+            "low-sec system up to 12,500 m³ and 5 bn; jump freight: 200M + 100M per cyno, collateral fee above 5 bn. "
+            "At least 4.5M. A bigger batch is split into several contracts. Rush and discounts aren’t priced.",
+    recorded="1 December 2026", expiration_days=3, completion_days=3,
     quote_url=lambda o, d: (f"https://api.pushx.net/api/quote/json/?startSystemName={_q(o)}&endSystemName={_q(d)}"
                             f"&volume=10000&collateral={BN}&apiClient=AstraCore"),
     parse_quote=parse_pushx,
-    sources=(("PushX rates", "https://www.pushx.net/rates.php"), ("PushX quote API", "https://api.pushx.net/")),
+    sources=(("PushX rates", "https://www.pushx.net/rates.php"), ("PushX quote API", "https://api.pushx.net/"),
+             ("PushX split contracts", "https://wiki.pushx.net/en/public/discounts")),
     fallback=_both_ways(pushx_route("Dodixie", JITA, warps=16), pushx_route("Hek", JITA, warps=20),
-                        pushx_route(AMARR, JITA, warps=35), pushx_route("T-NNJZ", JITA, cynos=5)),
+                        pushx_route(AMARR, JITA, warps=35), pushx_route("T-NNJZ", JITA, cynos=5),
+                        pushx_route("Tama", JITA, warps=4, lowsec=1), pushx_route("Amamake", JITA, warps=27, lowsec=1)),
 )
 
 PROVIDERS: List[Provider] = [HUMPBACK, VOC, RED_FROG, BLACK_FROG, PUSHX]
@@ -607,12 +634,17 @@ def _jump_fee(r: dict) -> float:
     return float(r.get("per_jump") or 0) * int(r.get("jumps") or 0)
 
 
+def _tier(r: dict, m3: float) -> Optional[dict]:
+    """The volume tier (ship class) one contract of `m3` falls in (None without tiers)."""
+    tiers = r.get("tiers") or []
+    return next((t for t in tiers if m3 <= t["max_m3"]), tiers[-1]) if tiers else None
+
+
 def _tier_price(r: dict, m3: float, collateral: float) -> float:
     """The flat price of the route's volume tier for one contract, with its collateral step (0 without tiers)."""
-    tiers = r.get("tiers") or []
-    if not tiers:
+    tier = _tier(r, m3)
+    if not tier:
         return 0.0
-    tier = next((t for t in tiers if m3 <= t["max_m3"]), tiers[-1])
     rows = tier.get("coll") or [[math.inf, 1, 0]]
     _, mult, add = next((row for row in rows if collateral <= row[0]), rows[-1])
     return float(tier["flat"]) * float(mult) + float(add)
@@ -626,19 +658,25 @@ def courier_fee(r: dict, m3: float, collateral: float) -> float:
 
 
 def contracts_needed(r: dict, m3: float, collateral: float) -> int:
-    """Contracts a shipment needs on this route: above the route's maximum m³ or collateral it is split."""
+    """Contracts a shipment needs on this route: above the route's maximum m³ or collateral, or the maximum collateral
+    of the ship class its contracts need (a PushX freighter's 5 bn, #546), it is split into equal contracts. Never
+    more than a limit asks: PushX prices split contracts as one shipment, so splitting to save isn't priced."""
     n = math.ceil(m3 / r["max_m3"]) if r.get("max_m3") else 1
     if r.get("max_collateral"):
         n = max(n, math.ceil(collateral / r["max_collateral"]))
-    return max(1, int(n))
+    n = max(1, int(n))
+    for _ in range(100):
+        cap = float((_tier(r, m3 / n) or {}).get("max_collateral") or 0)
+        if not cap or collateral / n <= cap:
+            break
+        n = max(n + 1, math.ceil(collateral / cap))
+    return n
 
 
 def shipment_fee(r: dict, m3: float, collateral: float) -> float:
-    """What a shipment costs on this route. A route priced per contract (a volume and collateral tier, or a
-    collateral limit) is split into equal contracts; a route priced per m³ costs the same split or not, so it
-    keeps its one minimum fee as before."""
-    if not r.get("tiers") and not r.get("max_collateral"):
-        return courier_fee(r, m3, collateral)
+    """What a shipment costs on this route: split into equal contracts where a limit says so (`contracts_needed`),
+    each paying its own price at its own ship class and collateral step, the minimum fee included (#546: a Humpback
+    batch over 60,000 m³ pays it per contract)."""
     n = contracts_needed(r, m3, collateral)
     return n * courier_fee(r, m3 / n, collateral / n)
 
@@ -656,13 +694,23 @@ def paying_m3(r: dict, value_per_m3: float, net_per_m3: float, share: float, mos
     return None
 
 
-def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Optional[dict]:
-    """The cheapest route from `origin` to `dest` among the given (default: active providers') routes."""
-    found = [r for r in (routes or routes_cached())
-             if r["origin"] == origin and r["dest"] == dest]
+def routes_between(origin: str, dest: str, routes: Optional[List[dict]] = None) -> List[dict]:
+    """Every route from `origin` to `dest` among the given (default: active providers') routes."""
+    return [r for r in (routes or routes_cached()) if r["origin"] == origin and r["dest"] == dest]
+
+
+def route(origin: str, dest: str, routes: Optional[List[dict]] = None,
+          m3: Optional[float] = None, collateral: Optional[float] = None) -> Optional[dict]:
+    """The cheapest route from `origin` to `dest` among the given (default: active providers') routes, for a shipment
+    of `m3` worth `collateral` (default: a typical one, REFERENCE_M3 worth REFERENCE_COLLATERAL). A real batch names
+    its size (#546): 154,000 m³ worth 3.26 bn goes with Red Frog in three contracts, not one PushX freighter."""
+    found = routes_between(origin, dest, routes)
     if not found:
         return None
-    return min(found, key=lambda r: shipment_fee(r, REFERENCE_M3, REFERENCE_COLLATERAL))
+    if not m3 or m3 <= 0:
+        m3, collateral = REFERENCE_M3, REFERENCE_COLLATERAL
+    coll = REFERENCE_COLLATERAL if collateral is None else float(collateral)
+    return min(found, key=lambda r: shipment_fee(r, float(m3), coll))
 
 
 def frequency_days(r: Optional[dict]) -> Optional[float]:
@@ -705,16 +753,75 @@ def per_contract(r: Optional[dict]) -> bool:
     return bool(r) and (bool(r.get("tiers")) or (bool(r.get("max_collateral")) and not r.get("per_m3")))
 
 
-def contract_charge(r: dict) -> dict:
-    """What the solve charges for one contract on a per-contract route (#474): `isk`, the price of a full load at
-    up to 1 bn collateral, and the contract's limits `load` (m³) and `max_collateral` (0: none); `route` for the
-    real fee. The solve's choice is approximate: a batch worth more pays a higher collateral step (an 11.5 bn
-    batch pays 1,225M on a 925M Black Frog route), which the plan's headline charges after the solve
-    (optimizer._solve) and the selling step charges per batch."""
-    coll = min(REFERENCE_COLLATERAL, float(r.get("max_collateral") or REFERENCE_COLLATERAL))
-    load = float(r.get("max_m3") or 0) or REFERENCE_M3
-    return {"isk": courier_fee(r, load, coll), "load": load, "max_collateral": float(r.get("max_collateral") or 0),
-            "route": r}
+def contract_options(r: dict) -> List[dict]:
+    """The contracts the solve can buy on per-contract route `r` (#546): one per ship class (volume tier) and
+    collateral step, with the room it gives (`load` m³ and `max_collateral`) and its price (`isk`). A batch then pays
+    the class it needs: 15,000 m³ goes by PushX small ship at 1.5M a warp, not at a 950,000 m³ freighter's 2.25M. An
+    option that whole copies of a cheaper one always replace is left out (PushX's ×2 step costs two ×1 contracts)."""
+    out = []
+    route_cap = float(r.get("max_collateral") or 0)
+    for t in r.get("tiers") or [{"max_m3": float(r.get("max_m3") or 0) or REFERENCE_M3}]:
+        caps = [c for c in (float(t.get("max_collateral") or 0), route_cap) if c > 0]
+        cap = min(caps) if caps else 0.0
+        steps = [float(row[0]) for row in t.get("coll") or [] if math.isfinite(row[0]) and (not cap or row[0] < cap)]
+        steps = (steps + [cap]) if cap else (steps or [REFERENCE_COLLATERAL])
+        load = float(t["max_m3"])
+        out += [{"load": load, "max_collateral": step, "isk": courier_fee(r, load, step), "provider": r.get("provider", "")}
+                for step in steps]
+    return _prune(out)
+
+
+def _prune(options: List[dict]) -> List[dict]:
+    """`options` without those that whole copies of a cheaper one always replace (max_collateral 0: no limit)."""
+    def copies(o: dict, a: dict) -> float:
+        if not a["max_collateral"]:
+            by_coll = 1
+        elif not o["max_collateral"]:
+            by_coll = math.inf
+        else:
+            by_coll = math.ceil(o["max_collateral"] / a["max_collateral"] - 1e-9)
+        return max(math.ceil(o["load"] / a["load"] - 1e-9), by_coll)
+
+    kept: List[dict] = []
+    for o in sorted(options, key=lambda o: o["isk"]):
+        if not any(a["isk"] > 0 and copies(o, a) * a["isk"] <= o["isk"] for a in kept):
+            kept.append(o)
+    return kept
+
+
+def contract_charge(routes) -> dict:
+    """What the solve charges for contracts on a per-contract courier leg (#474): `options`, every contract it can buy
+    from the leg's per-contract couriers (`contract_options`), a whole number of each; `routes` for the real fee
+    (`leg_fee`). The solve's choice is approximate: it may mix classes and steps, where a courier prices the batch as
+    one shipment (PushX) or rounds its collateral up (Black Frog), so the plan's headline charges what the batch
+    really pays after the solve (optimizer._solve) and the selling step charges per batch."""
+    rs = [routes] if isinstance(routes, dict) else [r for r in routes if r]
+    # one courier's option can make another's redundant
+    return {"options": _prune([o for r in rs for o in contract_options(r)]), "routes": rs}
+
+
+def leg_fee(leg: dict, m3: float, collateral: float) -> float:
+    """What a batch of `m3` worth `collateral` really pays on a contract leg (`contract_charge`): its cheapest courier."""
+    return min(shipment_fee(r, m3, collateral) for r in leg["routes"])
+
+
+def contract_terms(r: Optional[dict]) -> Tuple[int, int]:
+    """Days until a courier contract on this route expires and days to complete it, as its courier asks (#546): Red
+    Frog and Black Frog 7 and 7, PushX 3 and 3 (7 days to accept jump freight). A weekly route gets at least a week for
+    both: the courier may not move before its next run."""
+    p = route_provider(r)
+    r = r or {}
+    expiration = int(r.get("expiration_days") or (p.expiration_days if p else 7))
+    completion = int(r.get("completion_days") or (p.completion_days if p else 3))
+    if "week" in str(r.get("frequency") or "").lower():
+        expiration, completion = max(expiration, 7), max(completion, 7)
+    return expiration, completion
+
+
+def speed_text(r: Optional[dict]) -> str:
+    """How soon a courier batch reaches the market, from its route's terms: "weekly courier, up to 7 days"."""
+    freq = str((r or {}).get("frequency") or "").strip().lower()
+    return f"{freq + ' ' if freq else ''}courier, up to {contract_terms(r)[1]} days"
 
 
 def courier_variable(r: dict, m3: float, collateral: float) -> float:

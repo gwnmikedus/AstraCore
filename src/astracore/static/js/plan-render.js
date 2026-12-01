@@ -449,8 +449,9 @@ function renderSelling(res) {
     h += sellOrdersHTML(b);
     if (b.contract && b.contract.type === 'Courier' && !b.unpaid)   // #473: no courier pays: no contract to make
       h += `<div class="muted contract-note">Contract: Courier${b.contract.courier && b.contract.courier !== b.contract.assign_to ? ` (${esc(b.contract.courier)})` : ''} · Private to <b>${esc(b.contract.assign_to)}</b> · ${esc(b.contract.from)} → ${esc(b.contract.to)} ·
-            reward <b>${num(b.contract.reward)}</b> · collateral <b>${num(b.contract.collateral)}</b> · ${b.contract.expiration} / ${b.contract.completion}
-            ${b.contract.contracts_needed > 1 ? ` · split into ${b.contract.contracts_needed} contracts (max m³)` : ''}</div>`
+            ${b.contract.contracts_needed > 1 && b.contract.each
+              ? `${b.contract.contracts_needed} contracts, each ${m3(b.contract.each.volume)} with reward <b>${num(b.contract.each.reward)}</b> and collateral <b>${num(b.contract.each.collateral)}</b> (${num(b.contract.reward)} reward in all)`
+              : `reward <b>${num(b.contract.reward)}</b> · collateral <b>${num(b.contract.collateral)}</b>`} · expires in ${b.contract.expiration}, ${b.contract.completion} to complete</div>`
           + (b.contract.move_first ? `<div class="warnbox">${esc(b.contract.move_first)}</div>` : '');
     if (b.contract && b.contract.type === 'Item Exchange')
       h += `<div class="muted contract-note">${esc(b.contract.how)}${b.contract.site

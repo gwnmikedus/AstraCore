@@ -59,6 +59,8 @@ def apply(s: Settings, seller: Optional[dict]) -> Settings:
     out = copy.copy(s)
     out.sales_tax_pct = seller["sales_tax_pct"]
     out.broker_fee_pct = seller["broker_fee_pct"]
+    # each hub's own broker fee for orders there (#546, selling.broker_pct); not a saved setting
+    out.broker_by_hub = dict(seller.get("broker_by_hub") or {})
     return out
 
 

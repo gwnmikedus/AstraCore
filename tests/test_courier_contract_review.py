@@ -125,6 +125,12 @@ def test_the_losing_plan_message_names_the_kept_plans_origin():
 
 
 # --- the contract the plan pays is charged once (review of 54a380f) -----------------------------------------
+def volume_cut(quoted, share):
+    """What a product selling `share` of a day's trades is planned at with no other buyer (#515): only up to the
+    thin-market share counts; the contract isn't taken off again on top."""
+    return quoted * demand.BUY_VOLUME_CAPTURE / round(share, 3)
+
+
 def test_a_batch_on_the_contract_the_plan_pays_isnt_cut_by_that_contract_again():
     """A P4 batch the Jita book takes in full at the top price, on a 925M contract: the headline pays the contract
     (totals.contract_out_isk_per_day), so the demand check sees no shortfall to cut."""
@@ -142,7 +148,7 @@ def test_a_batch_on_the_contract_the_plan_pays_isnt_cut_by_that_contract_again()
                                  units_per_day=units, paid_legs=selling.contract_paid_legs(sp))
     assert rows[0]["channels"]["jita_buy"] == pytest.approx(solved, abs=0.01)   # no contract a second time
     a = demand.assess(PI, s, books, history, sp, rows, units)
-    assert P4 not in demand.realistic_values(a, {P4: solved})
+    assert demand.realistic_values(a, {P4: solved})[P4] == pytest.approx(volume_cut(solved, 10 / 30), rel=1e-6)
     # the same row without the paid leg (a fallback) would carry its contract
     fallback = selling.compare_table(PI, s, books, HOME, [P4], local=False, origin=HOME, units_per_day=units)
     assert fallback[0]["channels"]["jita_buy"] < solved - 925 * M / 70 + 1
@@ -160,8 +166,9 @@ def test_the_plans_own_sell_side_doesnt_cut_the_contract_it_paid_for():
                area=None)
     service._sell_side(ctx, res)
     assert res["totals"]["contract_out_isk_per_day"] > 0
-    real = demand.realistic_values(res["demand"], {**values, **res.get("counted_values", {})})
-    assert P4 not in real                                              # the contract isn't taken off a second time
+    quoted = {**values, **res.get("counted_values", {})}
+    real = demand.realistic_values(res["demand"], quoted)
+    assert real[P4] == pytest.approx(volume_cut(quoted[P4], 1 / 3), rel=1e-6)   # the contract isn't taken off again
 
 
 def test_a_product_riding_a_contract_the_plan_pays_costs_no_contract_more():
@@ -172,7 +179,7 @@ def test_a_product_riding_a_contract_the_plan_pays_costs_no_contract_more():
                  use_coalition=False, ship_every_days=7)
     books = {P4: {"jita_buy": 30 * M, "jita_buy_depth": [[30 * M, 1_000_000]]},
              WATER: {"jita_buy": 450.0, "jita_buy_depth": [[450.0, 10_000_000]]}}
-    history = {"jita": {WATER: {"avg_volume": 3000.0, "days": 30, "window": 30, "price_cv": 0.01},
+    history = {"jita": {WATER: {"avg_volume": 10000.0, "days": 30, "window": 30, "price_cv": 0.01},
                         P4: {"avg_volume": 1000.0, "days": 30, "window": 30, "price_cv": 0.01}}}
     units = {P4: 10.0, WATER: 1000.0}
     sp = {"every_days": 7, "origin": HOME, "dropoff": HOME,
@@ -201,13 +208,15 @@ def _held_p4_case(batch_extra):
     rows = selling.compare_table(PI, s, books, HOME, [P4], local=False, origin=HOME, history=history,
                                  units_per_day=units, paid_legs=paid)
     solved = selling.channel_values(PI, s, books, P4, HOME, local=False, origin=HOME)["jita_buy"]
-    return paid, demand.realistic_values(demand.assess(PI, s, books, history, sp, rows, units), {P4: solved})
+    return paid, {**demand.realistic_values(demand.assess(PI, s, books, history, sp, rows, units), {P4: solved}),
+                  "solved": solved}
 
 
 def test_a_held_batch_on_a_paid_leg_is_not_charged_its_contract_again():
     paid, real = _held_p4_case({"hold": True})
     assert paid == {"jita"}
-    assert P4 not in real                       # no cut: the headline already pays this leg's contract
+    solved = real["solved"]
+    assert real[P4] == pytest.approx(volume_cut(solved, 10 / 30), rel=1e-6)   # the leg's contract isn't cut again
 
 
 def test_an_unpaid_batch_does_not_make_its_leg_paid():

@@ -133,7 +133,7 @@ def test_realistic_values_price_flagged_batches_at_what_buyers_pay(pi):  # noqa:
     # a cheaper channel that takes the whole batch is worth more than leaving half of it unsold
     s2 = Settings(use_buyback=False, use_local=False, use_amarr=True)
     alt = assess(pi, s2, books(jita_buy_depth=[[10000.0, 300]], amarr_buy_depth=[[9500.0, 1_000_000]]),
-                 history(), "7G-QIG", {BIOCELLS: 20_000})          # big enough to beat VOC's minimum fee
+                 history(avg_volume=100_000), "7G-QIG", {BIOCELLS: 20_000})   # beats VOC's minimum fee; 20% of a day
     row = alt["rows"][0]
     assert row["status"] == "short" and row["alternative"]["channel"] == "amarr_buy"
     expected = (300 * row["immediate"]["avg_net"] + 19_700 * row["alternative"]["value"]) / 20_000
@@ -150,8 +150,8 @@ def test_lowball_orders_are_no_room_for_an_alternative(pi):  # noqa: F811
     s = Settings(use_buyback=False, use_local=False, use_amarr=True)
     out = {}
     for name, amarr in (("real", [[9500.0, 1_000_000]]), ("lowball", [[9500.0, 100], [1.0, 10_000_000]])):
-        d = assess(pi, s, books(jita_buy_depth=[[10000.0, 300]], amarr_buy_depth=amarr), history(), "7G-QIG",
-                   {BIOCELLS: 20_000})
+        d = assess(pi, s, books(jita_buy_depth=[[10000.0, 300]], amarr_buy_depth=amarr),
+                   history(avg_volume=100_000), "7G-QIG", {BIOCELLS: 20_000})   # 20% of a day: under the cap
         row = d["rows"][0]
         out[name] = (row, demand.realistic_values(d, {BIOCELLS: row["immediate"]["quoted_net"]}))
     assert out["real"][0]["alternative"]["channel"] == "amarr_buy"
@@ -342,7 +342,7 @@ def _shifting_plan(flagged_by_pass, fetch=0.4):
     quoted = {1: 1000.0, 2: 1100.0, 3: 1200.0, 4: 100.0}
     names = _Names.names
 
-    def solve_with(values):
+    def solve_with(values, caps=None):
         sell = flagged_by_pass[min(len(calls), len(flagged_by_pass) - 1)]
         calls.append(dict(values))
         sold = [{"type_id": t, "item": names[t], "units_per_day": 100.0, "isk_per_day": round(100 * values[t])}
@@ -399,7 +399,7 @@ def test_a_batch_no_courier_pays_for_is_left_to_its_own_step():
     the headline in service.unpaid_off, with its own note: the re-plan doesn't take it off a second time."""
     calls, quoted, solve_with = _shifting_plan([{1}])
 
-    def unpaid(values):
+    def unpaid(values, caps=None):
         r = solve_with(values)
         for row in r["demand"]["rows"]:
             row.update(status="ok", unpaid=True)
@@ -450,7 +450,7 @@ def test_a_split_valued_product_is_cut_from_what_it_counts_and_stays_profitable(
     assert honest == pytest.approx(24_418_743, abs=1)
     for counted_values in (False, True):
         assert service._honest_isk(plan(counted_values), {1: solved}) == pytest.approx(honest, abs=1)
-        kept = service.demand_replan(_Names(), lambda v: {"error": "re-solve failed"}, plan(counted_values), {1: solved})
+        kept = service.demand_replan(_Names(), lambda v, caps=None: {"error": "re-solve failed"}, plan(counted_values), {1: solved})
         assert kept["totals"]["isk_per_day"] == pytest.approx(honest, abs=1) and kept["totals"]["isk_per_day"] > 0
         assert kept["colonies"][0]["net_per_day"] == pytest.approx(honest, abs=1)
 
@@ -472,7 +472,7 @@ def test_a_product_valued_down_earlier_counts_at_what_its_final_batch_fetches():
     under REPLAN_MIN_DROP, but the plan counts what the batch it ships fetches, not an earlier batch's figure."""
     calls = []
 
-    def solve_with(values):
+    def solve_with(values, caps=None):
         fetch, water = ((0.4, 100.0), (0.398, 300.0))[min(len(calls), 1)]
         calls.append(dict(values))
         sold = [{"type_id": 1, "item": "Fictional Gel", "units_per_day": 100.0, "isk_per_day": round(100 * values[1])},
@@ -594,8 +594,17 @@ def test_output_far_above_daily_trades_is_only_partly_valued(pi):  # noqa: F811
     assert row["status"] == "thin" and row["volume_share"] == 1.0 and row["immediate"]["short"] == 0
     real = demand.realistic_values(d, {BIOCELLS: 10000 * tax})
     assert real[BIOCELLS] == pytest.approx(demand.BUY_VOLUME_CAPTURE * 10000 * tax, rel=1e-4)   # no alternative
-    calm = assess(pi, s, bk, history(avg_volume=3000), "Jita", {BIOCELLS: 1000}, local=False)  # 33%: warned only
-    assert calm["rows"][0]["status"] == "thin" and demand.realistic_values(calm, {BIOCELLS: 10000 * tax}) == {}
+    # #515: a share the check calls thin is never planned on in full: 33% of the day's trades counts only up to 25%.
+    calm = assess(pi, s, bk, history(avg_volume=3000), "Jita", {BIOCELLS: 1000}, local=False)
+    assert calm["rows"][0]["status"] == "thin"
+    assert demand.realistic_values(calm, {BIOCELLS: 10000 * tax})[BIOCELLS] == pytest.approx(
+        0.25 / (1000 / 3000) * 10000 * tax, rel=2e-3)   # the share is kept to 3 decimals
+    fine = assess(pi, s, bk, history(avg_volume=5000), "Jita", {BIOCELLS: 1000}, local=False)   # 20%: no warning
+    assert fine["rows"][0]["status"] == "ok" and demand.realistic_values(fine, {BIOCELLS: 10000 * tax}) == {}
+
+
+def test_the_replan_counts_on_no_more_than_the_thin_market_share():
+    assert demand.BUY_VOLUME_CAPTURE == demand.THIN_VOLUME_SHARE
 
 
 def _reconciled(res):
@@ -608,3 +617,18 @@ def test_result_reconciles_paid_out_with_the_plan_figure_whether_or_not_the_repl
     _counting(monkeypatch)
     _reconciled(service.run_plan(_ctx(pi, [[2000.0, 500]])))                         # re-plan kept
     _reconciled(service.run_plan(_ctx(pi, [[2000.0, 500], [1700.0, 10_000_000]])))   # re-plan not kept
+
+
+def test_volume_caps_cap_what_buyers_take_instead_of_valuing_every_unit_lower(pi):  # noqa: F811
+    """#515: 1,000 a day into a region trading 3,000 a day (33%): the re-plan caps the product at 25% of that (750 a
+    day, no other buyer here) and keeps the units within the cap at what buyers pay."""
+    s = Settings(use_buyback=False, use_local=False, use_amarr=False)
+    tax = 1 - s.sales_tax_pct / 100
+    d = assess(pi, s, books(jita_buy_depth=[[10000.0, 1_000_000]]), history(avg_volume=3000), "Jita",
+               {BIOCELLS: 1000}, local=False)
+    cap, alt = demand.volume_caps(d)[BIOCELLS]
+    assert cap == pytest.approx(750, rel=2e-3) and alt == 0.0
+    assert demand.realistic_values(d, {BIOCELLS: 10000 * tax}, capped=True) == {}
+    fine = assess(pi, s, books(jita_buy_depth=[[10000.0, 1_000_000]]), history(avg_volume=5000), "Jita",
+                  {BIOCELLS: 1000}, local=False)
+    assert demand.volume_caps(fine) == {}

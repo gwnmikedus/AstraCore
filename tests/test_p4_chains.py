@@ -94,3 +94,26 @@ def test_up_to_p2_runs_as_many_factories_on_bought_inputs_as_up_to_p3():
         assert 'error' not in plans[tier]
     assert plans[2]['totals']['factories'] > 6
     assert plans[2]['totals']['isk_per_day'] >= 0.99 * plans[3]['totals']['isk_per_day']
+
+
+def test_a_daily_sales_cap_moves_factories_to_other_products_instead_of_dropping_them():
+    """#515: the demand re-plan caps a product at what its buyers take a day (`sell_caps`): the solve sells no more
+    than that of it (with no other buyer) and puts the factories on other products, not back to mining."""
+    import copy
+    pi, settings, area, systems, chars, target, templates = scenario()
+    settings.max_tier, settings.cross_character, settings.buy_inputs = 3, False, True
+    p1, p2 = [t for t in pi.items if pi.tier(t) == 1], [t for t in pi.items if pi.tier(t) == 2]
+    prices = {t: 20000.0 for t in p2}
+    prices.update({t: 100.0 for t in p1})
+    buy, cap = {t: {'jita': 50.0} for t in p1}, {t: {'jita': 1e9} for t in p1}
+    free = optimizer.plan(pi, settings, area, systems, chars, prices, templates, head_yield=3000, buy=buy, buy_cap=cap)
+    sold = {x['type_id']: x['units_per_day'] for x in free['sold'] if x['type_id'] in p2}
+    top = max(sold, key=sold.get)
+    capped_s = copy.copy(settings)
+    capped_s.sell_caps = {top: (sold[top] / 4, 0.0)}
+    capped = optimizer.plan(pi, capped_s, area, systems, chars, prices, templates, head_yield=3000, buy=buy,
+                            buy_cap=cap)
+    after = {x['type_id']: x['units_per_day'] for x in capped['sold']}
+    assert after.get(top, 0) <= sold[top] / 4 + 1e-6
+    assert capped['totals']['factories'] >= free['totals']['factories']
+    assert capped['totals']['isk_per_day'] >= 0.99 * free['totals']['isk_per_day']

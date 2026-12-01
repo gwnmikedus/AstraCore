@@ -47,6 +47,8 @@ test('a plan with colonies stays suggestible, also when it shows 0 ISK on a sell
 test('an empty plan\'s card says why, naming the goal and what it asks per extra hour', () => {
   assert.match(fixture().ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns enough for the trips it adds .* at Set and forget, which asks 90M ISK per extra hour of trips\. Maximum ISK at Goal takes any income\./);
   assert.match(fixture(0).ctx.emptyPlanNoteHTML(), /Plans nothing: no colony on this route earns anything after its costs\./);
+  // #534: an own trip names what it costs and what helps, whatever the goal
+  assert.match(fixture(0).ctx.emptyPlanNoteHTML({patch: {use_self_haul: true}}), /Plans nothing: your own trip to Jita or Amarr costs more than a batch earns .*Bigger batches/);
 });
 
 test('the advice never says an empty plan "shows more ISK"', () => {

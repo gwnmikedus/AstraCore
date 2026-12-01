@@ -395,3 +395,25 @@ def test_a_dominated_per_contract_route_adds_no_integer_to_the_solve(monkeypatch
         carrier.use_own([])
     assert not [n for n in made if n.startswith("trips_")]           # no contract (or trip) integer at all
     assert res["totals"]["isk_per_day"] > 0
+
+
+def test_a_small_batch_to_the_pickup_goes_in_a_deep_space_transport():
+    """#534: nobody flies a freighter (or a jump freighter) 8 gates for 19,000 m³: a batch that fits in as many
+    Deep Space Transport trips is flown in one; a bigger one keeps the self-haul ship's fewer loads."""
+    from astracore.modules.pi.planner import haul
+    small = haul.stage(staged_plan(19_000, 0), settings())
+    assert (small["ship"], small["capacity_m3"], small["trips"]) == (haul.DST, haul.DST_CAPACITY_M3, 1)
+    assert small["text"] == "≈ 1 trip of 8 jumps a week in a Deep Space Transport"
+    big = haul.stage(staged_plan(70_000, 0), settings())         # 2 DST trips vs 1 freighter load
+    assert (big["ship"], big["trips"]) == ("freighter", 1)
+
+
+def test_the_courier_at_home_is_priced_for_this_plans_batch():
+    """#534: the "picks up here too" note prices the plan's own courier batch, not a reference 10,000 m³ / 1B."""
+    from astracore.modules.pi import service
+    plan = {"selling": {"batches": [
+        {"channel": "jita_buy", "m3": 12_000, "jita_value": 95 * M},
+        {"channel": "amarr_buy", "m3": 500, "jita_value": 5 * M, "hold": True},          # held: not this batch
+        {"channel": "jita_self", "m3": 9_000, "jita_value": 50 * M}]}}                   # own trip: no courier
+    assert service.courier_batch(plan) == (12_000, 95 * M)
+    assert service.courier_batch({"selling": {"batches": []}}) == (0, 0)

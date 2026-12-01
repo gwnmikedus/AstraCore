@@ -754,20 +754,20 @@ def per_contract(r: Optional[dict]) -> bool:
 
 
 def contract_options(r: dict) -> List[dict]:
-    """The contracts the solve can buy on per-contract route `r` (#546): one per ship class (volume tier) and
-    collateral step, with the room it gives (`load` m³ and `max_collateral`) and its price (`isk`). A batch then pays
-    the class it needs: 15,000 m³ goes by PushX small ship at 1.5M a warp, not at a 950,000 m³ freighter's 2.25M. An
-    option that whole copies of a cheaper one always replace is left out (PushX's ×2 step costs two ×1 contracts)."""
+    """The contracts the solve can buy on per-contract route `r` (#546): one per ship class (volume tier), with the
+    room it gives (`load` m³, and `max_collateral` up to the class's or route's limit) at its price for the first
+    collateral step (`isk`). A batch then pays the class it needs: 15,000 m³ goes by PushX small ship at 1.5M a warp,
+    not at a 950,000 m³ freighter's 2.25M. A higher collateral step isn't in the option: the solve is priced again
+    when the batch's real fee is higher (optimizer.plan), so an option is never dearer than the contract it stands for."""
     out = []
     route_cap = float(r.get("max_collateral") or 0)
     for t in r.get("tiers") or [{"max_m3": float(r.get("max_m3") or 0) or REFERENCE_M3}]:
         caps = [c for c in (float(t.get("max_collateral") or 0), route_cap) if c > 0]
         cap = min(caps) if caps else 0.0
-        steps = [float(row[0]) for row in t.get("coll") or [] if math.isfinite(row[0]) and (not cap or row[0] < cap)]
-        steps = (steps + [cap]) if cap else (steps or [REFERENCE_COLLATERAL])
+        first = next((float(row[0]) for row in t.get("coll") or [] if math.isfinite(row[0])), cap or REFERENCE_COLLATERAL)
         load = float(t["max_m3"])
-        out += [{"load": load, "max_collateral": step, "isk": courier_fee(r, load, step), "provider": r.get("provider", "")}
-                for step in steps]
+        out.append({"load": load, "max_collateral": cap, "isk": courier_fee(r, load, min(first, cap) if cap else first),
+                    "provider": r.get("provider", "")})
     return _prune(out)
 
 
@@ -796,8 +796,13 @@ def contract_charge(routes) -> dict:
     one shipment (PushX) or rounds its collateral up (Black Frog), so the plan's headline charges what the batch
     really pays after the solve (optimizer._solve) and the selling step charges per batch."""
     rs = [routes] if isinstance(routes, dict) else [r for r in routes if r]
-    # one courier's option can make another's redundant
-    return {"options": _prune([o for r in rs for o in contract_options(r)]), "routes": rs}
+    # one courier's option can make another's redundant; each option is an integer in the solve, which CBC must
+    # finish, so a leg keeps two: the cheapest contract and the cheapest per m³ of the bigger ones
+    options = _prune([o for r in rs for o in contract_options(r)])
+    if len(options) > 2:
+        bigger = [o for o in options[1:] if o["load"] > options[0]["load"]]
+        options = options[:1] + ([min(bigger, key=lambda o: (o["isk"] / o["load"], o["isk"]))] if bigger else [])
+    return {"options": options, "routes": rs}
 
 
 def leg_fee(leg: dict, m3: float, collateral: float) -> float:

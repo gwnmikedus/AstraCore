@@ -43,9 +43,13 @@ def tagged(p, r):
 def test_a_small_batch_is_offered_a_pushx_small_ship_not_a_freighter_load():
     pushx = tagged(carrier.PUSHX, carrier.pushx_route("Dodixie", carrier.JITA, warps=16))
     options = carrier.contract_charge(pushx)["options"]
-    # small ship 1.5M a warp up to 62,500 m³, freighter 2.25M a warp up to 950,000 m³, both at up to 1.5 bn
+    # small ship 1.5M a warp up to 62,500 m³ and 10 bn, freighter 2.25M a warp up to 950,000 m³ and 5 bn, each at
+    # its first collateral step's price
     assert [(o["load"], o["max_collateral"], o["isk"]) for o in options] == \
-        [(62_500.0, 1.5 * BN, 24 * M), (950_000.0, 1.5 * BN, 36 * M)]
+        [(62_500.0, 10 * BN, 24 * M), (950_000.0, 5 * BN, 36 * M)]
+    # a leg keeps two kinds of contract: the cheapest, and the cheapest per m³ of the bigger ones
+    red = tagged(carrier.RED_FROG, carrier.red_frog_route("Dodixie", carrier.JITA, 35 * M, 15))
+    assert [o["provider"] for o in carrier.contract_charge([pushx, red])["options"]] == ["pushx", "pushx"]
     # the real fee: a 15,000 m³ batch worth 1 bn is one small-ship contract (was priced as a 36M freighter load)
     assert carrier.shipment_fee(pushx, 15_000, BN) == 24 * M
     assert carrier.leg_fee(carrier.contract_charge(pushx), 15_000, 3.26 * BN) == 84 * M     # ×3.5 step, live quote

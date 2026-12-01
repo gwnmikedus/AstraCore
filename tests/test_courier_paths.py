@@ -364,9 +364,8 @@ def test_contract_legs_charge_a_full_contract_and_per_m3_routes_none():
     assert carrier.per_contract(flat) and carrier.unit_cost(flat, 1.0, 30_000) == 0
     charge = carrier.contract_charge(flat)
     assert charge["routes"] == [flat]
-    # #546: one contract per collateral step, the 1 bn price first, up to Black Frog's 50 bn
-    assert charge["options"][0] == {"load": 340_000.0, "max_collateral": 1 * BN, "isk": 925 * M, "provider": ""}
-    assert charge["options"][-1]["max_collateral"] == 50 * BN and charge["options"][-1]["isk"] == 1925 * M
+    # #546: a contract at the 1 bn price, up to Black Frog's 50 bn (a higher step is charged by re-pricing the solve)
+    assert charge["options"] == [{"load": 340_000.0, "max_collateral": 50 * BN, "isk": 925 * M, "provider": ""}]
     pickup_in_reach(8)
     hump = carrier.route("R-ARKN", carrier.JITA)
     assert not carrier.per_contract(hump) and carrier.unit_cost(hump, 1.0, 30_000) == pytest.approx(1250 + 300)

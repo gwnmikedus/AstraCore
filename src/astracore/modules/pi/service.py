@@ -577,7 +577,8 @@ def _sell_side(ctx, res: dict) -> None:
 def _buy_side(ctx, res: dict) -> None:
     """Where each bought input comes from and how much to buy per restock round (in place)."""
     s = ctx["s"]
-    cycle = max(1.0, float(s.cycle_days))
+    rnd = selling.restock_round(res, s.cycle_days)
+    cycle = rnd["days"]
     for r in res.get("bought") or []:
         for src in r.get("sources") or []:
             src["label"] = selling.BUY_LABELS.get(src["channel"], src["channel"])
@@ -599,7 +600,7 @@ def _buy_side(ctx, res: dict) -> None:
         r["where"] = "; ".join(src["label"] for src in r.get("sources") or [])
         r["per_restock"] = round(r["units_per_day"] * cycle)
     res["buying"] = {"enabled": bool(s.buy_inputs), "budget_isk": float(s.input_budget_isk or 0),
-                     "capital_days": optimizer.capital_days(s), "restock_days": cycle,
+                     "capital_days": optimizer.capital_days(s), "restock_days": cycle, "round": rnd,
                      "share": demand.BUY_INPUT_SHARE}
 
 
@@ -1741,10 +1742,12 @@ def restock_purchases(ctx: dict, active: Optional[dict]) -> Optional[dict]:
     if not bought:
         return None
     settings = active.get("settings") or {}
-    cycle = max(1.0, float(settings.get("cycle_days") or checklist.DEFAULT_SUPPLY_DAYS))
+    rnd = selling.restock_round(res, float(settings.get("cycle_days") or checklist.DEFAULT_SUPPLY_DAYS))
+    cycle = rnd["days"]
     need = {r["item"]: math.ceil(r["units_per_day"] * cycle) for r in bought}
     dropoff = res.get("hub") or ""
     rows, unresolved = checklist.plan_input_rows(ctx["pi"], need, bought, dropoff, res)
+    freight = checklist.courier_round_fees(rows, res, dropoff)
     fallback = None
     if unresolved:
         fallback = checklist.purchases(ctx["pi"], {}, {item: need[item] for item in unresolved}, ctx["books"],
@@ -1753,7 +1756,7 @@ def restock_purchases(ctx: dict, active: Optional[dict]) -> Optional[dict]:
         rows += fallback["stock"]
     for r in rows:
         r["item"] = r["key"]
-    return {"rows": rows, "cycle_days": cycle, "dropoff": dropoff,
+    return {"rows": rows, "cycle_days": cycle, "round": rnd, "freight": freight, "dropoff": dropoff,
             "stage": res.get("stage_trip") if (res.get("stage_trip") or {}).get("in_m3") else None,   # #475
             "isk": round(sum(r["isk"] for r in rows)), "hauling": round(sum(r["haul_isk"] for r in rows)),
             "landed": round(sum(r["landed_isk"] for r in rows)),
@@ -1855,6 +1858,10 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
         result["comparison_fallback"] = {"expires": valid_until}
         if result.get("tier_need"):
             result["tier_need"]["allowed"] = requested.max_tier
+        if result.get("buying"):
+            # the pilot's own Buying answer, not the contained card's ("your budget: 5.00B" under no limit, #543)
+            result["buying"].update(enabled=bool(requested.buy_inputs),
+                                    budget_isk=float(requested.input_budget_isk or 0))
         changed_area = requested.max_systems != source.max_systems or requested.max_jumps != source.max_jumps
         if result.get("home_anchor"):
             result["home_anchor"].update(max_jumps=requested.max_jumps, max_systems=requested.max_systems)

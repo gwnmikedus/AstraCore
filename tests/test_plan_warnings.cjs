@@ -13,7 +13,7 @@ function load() {
 }
 
 const UNUSED = {code: 'unused_slots', level: 'warn', steps: ['area', 'share', 'goal'],
-  text: '2 slots are unused: the selected area or limits (max systems 3, max jumps 3, colonies per planet 1) …',
+  text: '2 slots are unused: the selected area or limits (max systems 3, max jumps 3, miners per planet 1) …',
   guided: '2 slots are unused: nothing else in your area pays enough for the time it takes.'};
 const STEPS = {goal: 'Goal', area: 'Area', share: 'Planets'};
 

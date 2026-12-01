@@ -216,6 +216,17 @@ test('the inputs intro says how the inputs really arrive: courier, your own trip
   assert.doesNotMatch(context.boughtHTML(plan(['jita_self'])), /courier/);
 });
 
+test('the inputs intro states the pilot’s own budget, no limit included (#543)', () => {
+  const context = load();
+  Object.assign(context, {HELP: {}, GLOSSARY: ''});
+  context.AC.helpFor = () => '';
+  const plan = buying => ({hub: 'H', buying, totals: {buy_isk_per_day: 1, capital_isk: 2},
+    bought: [{item: 'Fictional P1', tier: 1, units_per_day: 1, sources: [{channel: 'jita', units_per_day: 1}]}]});
+  assert.match(context.boughtHTML(plan({enabled: true, budget_isk: 5e9})), /\(your budget: 5000000000 ISK\)/);
+  assert.match(context.boughtHTML(plan({enabled: true, budget_isk: 0})), /\(your budget: no limit\)/);
+  assert.doesNotMatch(context.boughtHTML(plan({})), /your budget/);   // older plans without the answer
+});
+
 test('products no courier pays to ship are named apart from held-back batches, not as paying out later', () => {
   const {incomeCheckHTML} = load();
   const html = incomeCheckHTML({income_check: {paid: 0, plan: -33e6, customs: 9e6, inputs: 24e6, held: 0, fuel: 0, unpaid: 74e6, other: 0}});
@@ -348,6 +359,19 @@ test('a character whose colonies share one upkeep rhythm says it once', () => {
     'visit every 2 days · 100 m³ buffer');
 });
 
+// #542: a feeder is emptied as often as the factory it feeds is restocked, and its line says why.
+test('a feeder collects at its factory\'s rhythm and says which factory', () => {
+  const context = {num: String, m3: v => `${v} m³`, esc: s => String(s).replace(/</g, '&lt;')};
+  vm.createContext(context);
+  vm.runInContext(render.slice(render.indexOf('// One "restart every'), render.indexOf('// opts.steps')), context);
+  const feeder = {kind: 'miner', upkeep: {visit_every_days: 3.1, restart_every_days: 3, capacity_m3: 22000,
+                                          why: 'feeds Pilot <B>’s Polyaramids factory'}};
+  assert.equal(context.upkeepLine(feeder),
+    'restart every 3 days · collect every 3.1 days (feeds Pilot &lt;B>’s Polyaramids factory): 22000 m³ storage');
+  const chain = {kind: 'factory', upkeep: {visit_every_days: 2, restart_every_days: null, capacity_m3: 100, why: 'feeds C’s Coolant factory'}};
+  assert.equal(context.upkeepLine(chain), 'restock every 2 days (feeds C’s Coolant factory): 100 m³ storage');
+});
+
 // Market demand as figures (#369): a share bar, a day-count strip, price levels walked and the reason behind a disclosure.
 test('market demand rows draw the share, trading days and price levels as figures', () => {
   const html = demandRow({side: 'buy', status: 'thin', volume_share: 0.55, history: {days: 14, window: 30, avg_volume: 50550},
@@ -418,6 +442,10 @@ test('all character cards share one layout, also a card of miners only', () => {
     colonies: [miner(1, 1), factory, miner(2, 2), miner(2, 3)]};
   const cards = renderPlan(res).split('<div class="who">').slice(1);
   assert.equal(cards.length, 2);
+  // #543: templates the zip can't include are said next to its button, never lost silently
+  assert.doesNotMatch(renderPlan(res), /not downloaded/);
+  assert.match(renderPlan({...res, templates_needed: ['a.json', 'b.json'], templates_missing: ['b.json']}),
+    /Templates for this plan \(2\)<\/a><span class="warn">1 not downloaded: the zip’s README links them on DalShooth’s GitHub<\/span>/);
   for (const card of cards) {
     assert.match(card, /<th>Needs \/ day<\/th>/);
     assert.doesNotMatch(card.slice(0, card.indexOf('</div>')), /visit every/);       // never in a header

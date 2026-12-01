@@ -665,6 +665,22 @@ def route(origin: str, dest: str, routes: Optional[List[dict]] = None) -> Option
     return min(found, key=lambda r: shipment_fee(r, REFERENCE_M3, REFERENCE_COLLATERAL))
 
 
+def frequency_days(r: Optional[dict]) -> Optional[float]:
+    """How many days apart a route's scheduled runs are ("Daily" 1, "Weekly" 7, "Every 3 days" 3); None when the
+    route has no schedule (it runs when a contract is up)."""
+    text = str((r or {}).get("frequency") or "").strip().lower()
+    if not text:
+        return None
+    if "twice a week" in text:
+        return 3.5
+    if text.startswith(("daily", "every day")):
+        return 1.0
+    if text.startswith(("weekly", "every week", "once a week")):
+        return 7.0
+    m = re.search(r"(\d+(?:\.\d+)?)\s*days?", text)
+    return float(m.group(1)) if m else None
+
+
 def pickup_name(origin: str) -> str:
     """Name of the provider whose cheapest route takes goods from `origin` to a trade hub ("courier" if unknown)."""
     best = [r for r in (route(origin, hub) for hub in HUB_STATIONS) if r]

@@ -123,8 +123,8 @@
   {%- if x.short %}<br><span class="warn">only {{ (x.qty - x.short)|num }} listed in the cached price levels</span>{% endif %}
 {%- endmacro %}
 {% macro haul_cell(x) -%}
-  {% if x.haul_isk %}{{ x.haul_isk|isk }}<br><span class="muted">{{ x.haul_note }}</span>
-  {%- elif x.haul_note %}<span class="muted">{{ x.haul_note }}</span>{% else %}–{% endif %}
+  {% if x.haul_isk %}{{ x.haul_isk|isk }}<br><span class="muted">{{ x.haul_note }}{% if x.note %} {{ x.note }}{% endif %}</span>
+  {%- elif x.haul_note %}<span class="muted">{{ x.haul_note }}{% if x.note %} {{ x.note }}{% endif %}</span>{% else %}–{% endif %}
 {%- endmacro %}
 {% if checklist and checklist.todo %}
 {% set k = checklist %}
@@ -141,7 +141,7 @@
   {% if k.blocked %}<div class="warnbox">{{ icon('triangle-alert') }} {{ k.blocked }} colon{{ 'y' if k.blocked == 1 else 'ies' }} can’t be built as planned yet. See <b>Train first</b> or <b>Template missing</b> below.</div>{% endif %}
 
   <div class="cards">
-    <div class="card"><div class="v">{{ k.costs.total|isk }}</div><div class="l">estimated startup cost, without starter stock{% if k.costs.hauling %} · incl. {{ k.costs.hauling|isk }} courier{% endif %}</div></div>
+    <div class="card"><div class="v">{{ k.costs.total|isk }}</div><div class="l">estimated startup cost, without starter stock{% if k.costs.hauling %} · incl. {{ k.costs.hauling|isk }} courier{% endif %}{% if k.costs.working_capital %} · plus ≈ {{ k.costs.working_capital|isk }} working capital in bought inputs{% endif %}</div></div>
     <div class="card"><div class="v">{{ k.costs.command_centers|isk }}</div><div class="l">{{ k.cc_qty }} command center{{ 's' if k.cc_qty != 1 }} (market){% if k.costs.estimated_cc %} · estimate{% endif %}</div></div>
     <div class="card"><div class="v">{{ (k.costs.upgrades + k.costs.structures)|isk }}</div><div class="l">upgrades + structures (wallet, in game)</div></div>
     <div class="card"><div class="v">{{ k.costs.supplies_landed|isk }}</div><div class="l">optional factory starter stock, with priced delivery</div></div>
@@ -179,9 +179,11 @@
       {% endfor %}</tbody></table></div>
       <textarea class="paste" readonly aria-label="Multibuy list: factory starter stock">{{ k.supplies_multibuy }}</textarea>
       <button class="copy outline" data-copy="{{ k.supplies_multibuy }}">{{ icon('copy') }} Copy starter stock</button>
-      <p class="muted">{% if restock_buy %}Your plan buys some of these inputs anyway (see Inputs to buy under Upkeep); the
-        rest your own miners make.{% else %}Your miners in this plan make these inputs.{% endif %} Buy a starter stock only to run the factories
-        from day one instead of after the first pickup.{% if k.unpriced %} No seller cached for {{ k.unpriced|join(', ') }}.{% endif %}</p>
+      <p class="muted">{% if k.first_load %}<b>Same goods as the first restock round:</b> the starter stock of {{ k.first_load|join(', ') }}
+        is the first load of Inputs to buy for each restock, so buy it once, not twice.{% if not k.all_bought %} The rest your own miners make.{% endif %}
+        {% elif restock_buy %}Your plan buys some of these inputs anyway (see Inputs to buy under Upkeep); the
+        rest your own miners make.{% else %}Your miners in this plan make these inputs.{% endif %}{% if not k.all_bought %} Buy a starter stock only to run the factories
+        from day one instead of after the first pickup.{% endif %}{% if k.unpriced %} No seller cached for {{ k.unpriced|join(', ') }}.{% endif %}</p>
     </div>
     {% endif %}
   </div>
@@ -278,9 +280,9 @@
       · {% if u.next_hours <= 0 %}<b>now</b>{% else %}{{ u.next_hours|hours }}{% endif %}{% else %}<span class="muted">nothing scheduled</span>{% endif %}</td>
     <td>{% if u.program_days or u.visit_every_days %}
       {%- if u.program_days %}restart every {{ u.program_days|num(1) }} days{% if u.visit_every_days %}<br>{% endif %}{% endif %}
-      {%- if u.visit_every_days %}{{ 'restock' if u.has_imports else 'collect at least' }} every {{ u.visit_every_days|num(1) }} days{% endif %}
+      {%- if u.visit_every_days %}{{ 'restock' if u.has_imports else ('collect' if u.why else 'collect at least') }} every {{ u.visit_every_days|num(1) }} days{% if u.why %} <span class="muted">({{ u.why }})</span>{% endif %}{% endif %}
       {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>
-        <br><span class="muted">{{ u.restock_m3|m3 }}, sized to the storage on its routes{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
+        <br><span class="muted">{{ u.restock_m3|m3 }}, {% if u.restock_capped %}<span class="warn">capped to the {{ u.restock_room_m3|m3 }} still free on its routes</span>{% else %}sized to the storage on its routes{% endif %}{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
     <td>{% if u.capacity_m3 is none %}<span class="muted">unknown</span>{% elif not u.capacity_m3 %}<span class="warn">none on a route</span>{% else %}{{ u.used_m3|m3 }} / {{ u.capacity_m3|m3 }}
       <span class="muted">· {{ u.fill_pct }}%</span>{% endif %}</td>
@@ -318,6 +320,10 @@
     couriered to {{ rb.stage.pickup }}. You carry them {{ rb.stage.jumps }} jumps home to {{ rb.dropoff }} on your trips to the pickup,
     with the products going out: {{ rb.stage.text }}.
     {% else %}Every {{ rb.cycle_days|num(1) }} days, bring these inputs to {{ rb.dropoff }}.{% endif %}
+    {% if rb.round and rb.round.courier_days and rb.round.courier_days > rb.round.factory_days %}{{ rb.round.courier.name }}’s courier runs {{ rb.round.courier.frequency }}, so one round covers {{ rb.cycle_days|num(1) }} days: restock each factory from that stock at its own rhythm (Colony visits).
+    {% endif %}
+    {% for f in rb.freight %}Freight: {{ f.provider }} from {{ f.market }}, {{ f.m3|m3 }} for {{ f.fee|isk }}{% if f.contracts > 1 %} in {{ f.contracts }} contracts{% endif %}{% if f.minimum %} (its minimum fee){% endif %}.
+    {% endfor %}
     Purchase and delivery allowance: ≈ {{ rb.landed|isk }} per round{% if rb.hauling %}, including {{ rb.hauling|isk }} of recorded or quoted freight{% endif %}.
     {% if rb.combined_quotes %}Some older source quotes combine goods and freight without recording their split.{% endif %}
     {% if rb.capital_isk %}Saved plan working capital: {{ rb.capital_isk|isk }}{% if rb.budget_isk %} (budget: {{ rb.budget_isk|isk }}){% endif %}.{% endif %}</p>

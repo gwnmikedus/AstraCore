@@ -1710,7 +1710,9 @@ async def refresh_profile(profile_id: int, only: Optional[int] = None,
 
 
 def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], cards: List[dict], gate=None) -> List[dict]:
-    """Reuse a proven contained result without turning its usage into the pilot's allowed limit."""
+    """Reuse a proven contained result without turning its usage into the pilot's allowed limit. The pilot's current
+    answers too (#532): a plan their answers allow that earns more is never hidden behind a worse one. A plan whose
+    buyers are flagged is never borrowed (same_plan_cards), which is what #478 guarded against."""
     gate = gate or GATE
     settings = {}
     for option in options:
@@ -1729,7 +1731,6 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
     if expires <= time.time():
         return []   # no unexpired quote to retain: keep the actual wide result instead
     out = []
-    current = plan_key(profile_id, base)
     for corrected in same_plan_cards(options, cards):
         requested, source = settings[corrected["id"]], settings[corrected["same_as"]]
         source_result = cached_plan(gate, plan_key(profile_id, source))
@@ -1739,8 +1740,6 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
             continue   # a refresh/eviction means these summaries no longer prove an owned snapshot
         if source_result.get("totals") != corrected.get("totals"):
             continue
-        if plan_key(profile_id, requested) == current and target_result.get("totals") != source_result.get("totals"):
-            continue   # the pilot's current answers: opening a question never swaps the plan they already have
         result = copy.deepcopy(source_result)
         source_expiry = (result.get("comparison_fallback") or {}).get("expires", expires)
         valid_until = min(expires, source_expiry)

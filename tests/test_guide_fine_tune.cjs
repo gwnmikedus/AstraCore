@@ -77,14 +77,16 @@ test('Fine-tune shows what is set now, including a custom saved value, without s
   assert.deepEqual(state(), before);
 });
 
-test('Teamwork follows Up to P3/P4 until the pilot chooses it, and Fine-tune at Buying says so', () => {
+test('Teamwork follows the tier from Up to P2 until the pilot chooses it, and Fine-tune at Buying says so', () => {
   const {run} = fixture({cross_character: false, max_tier: 4});
   run('PLANNABLE = 3');
   assert.equal(run('EXTRAS.chain.match(st)'), true);
-  assert.match(run("fineTuneHTML(STEPS.find(s => s.id === 'buy'))"), /Teamwork: Yes, they can trade[\s\S]*on right now because you chose Up to P3 or P4/);
+  assert.match(run("fineTuneHTML(STEPS.find(s => s.id === 'buy'))"), /Teamwork: Yes, they can trade[\s\S]*on right now because your plan may build factories/);
   run('st.cross_character_set = true');
   assert.equal(run('EXTRAS.chain.match(st)'), false);
   run('st.cross_character_set = false; st.max_tier = 2');
+  assert.equal(run('EXTRAS.chain.match(st)'), true);   // #553: P2 factories too
+  run('st.max_tier = 1');
   assert.equal(run('EXTRAS.chain.match(st)'), false);
   const answers = JSON.parse(run('JSON.stringify(EXTRAS.chain.options.map(o => o.patch))'));
   assert.ok(answers.every(p => p.cross_character_set === true));   // picking Teamwork is the pilot's own choice

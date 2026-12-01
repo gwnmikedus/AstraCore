@@ -1,4 +1,4 @@
-"""Teamwork follows Up to P3/P4 until the pilot chooses it (#226): offline, fictional planets and prices."""
+"""Teamwork follows the tier (Up to P2 and up, #553) until the pilot chooses it (#226): offline, fictional data."""
 import json
 from pathlib import Path
 
@@ -13,9 +13,10 @@ from test_p4_chains import scenario as p4_scenario
 METADATA = json.loads((Path(__file__).parent / 'fixtures/sterile_conduits_metadata.json').read_text())
 
 
-def test_teamwork_turns_on_for_p3_and_p4_until_the_pilot_chooses():
+def test_teamwork_turns_on_with_factories_until_the_pilot_chooses():
     assert auto_teamwork(Settings(max_tier=3), 2) and auto_teamwork(Settings(max_tier=4), 5)
-    assert not auto_teamwork(Settings(max_tier=2), 5)                          # P2 fits one character
+    assert auto_teamwork(Settings(max_tier=2), 5)                              # #553: P2 factories too
+    assert not auto_teamwork(Settings(max_tier=1), 5)                          # miners only: nothing to supply
     assert not auto_teamwork(Settings(max_tier=4), 1)                          # one character: nobody to trade with
     assert not auto_teamwork(Settings(max_tier=4, cross_character=True), 5)    # already on
     assert not auto_teamwork(Settings(max_tier=4, cross_character_set=True), 5)   # the pilot said no

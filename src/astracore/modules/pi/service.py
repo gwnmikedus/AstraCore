@@ -1286,12 +1286,14 @@ def _plan_at(ctx) -> dict:
         n = len(res.get("transfers") or [])
         if n:
             res["warnings"].append(notices.note(
-                "teamwork_auto", f"Characters supply each other in this plan ({notices.plural(n, 'transfer')}): a P3/P4 "
-                "chain rarely fits one character's slots, so AstraCore turned this on for your product tier. You move "
-                "the goods with 0 ISK contracts between your own characters. Choose Teamwork yourself to turn it off.",
-                guided=f"Your characters supply each other in this plan ({notices.plural(n, 'transfer')}): a P3/P4 "
-                       "chain rarely fits one character's slots, so we turned this on for your product tier. You move "
-                       "the goods with 0 ISK contracts between your own characters. Change Teamwork to turn it off.",
+                "teamwork_auto", f"Characters supply each other in this plan ({notices.plural(n, 'transfer')}): one "
+                "character's miners rarely make every input its factories need, so AstraCore turns this on whenever "
+                "factories are allowed. You move the goods with 0 ISK contracts between your own characters. Choose "
+                "Teamwork yourself to turn it off.",
+                guided=f"Your characters supply each other in this plan ({notices.plural(n, 'transfer')}): one "
+                       "character's miners rarely make every input its factories need, so we turn this on whenever "
+                       "factories are allowed. You move the goods with 0 ISK contracts between your own characters. "
+                       "Change Teamwork to turn it off.",
                 steps=("chain", "tier"), level="info"))
     if res.get("home_sale_unverified"):
         res["warnings"].append(notices.note("home_sale_unverified", selling.HOME_SALE_NOTE,
@@ -1651,14 +1653,53 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
     out = []
     for oid, patch in patches:
         isk = by_id[oid]["totals"]["isk_per_day"]
-        best = None
+        best, contained = None, False
         for cid, cpatch in patches:
-            if answer_contains(patch, cpatch) and "demand" not in (by_id[cid].get("doubts") or []) and \
+            inside = answer_contains(patch, cpatch)
+            if cid == oid or not (inside or plan_fits(patch, cpatch, by_id[cid])):
+                continue
+            if "demand" not in (by_id[cid].get("doubts") or []) and \
                     (best is None or by_id[cid]["totals"]["isk_per_day"] > by_id[best]["totals"]["isk_per_day"]):
-                best = cid
+                best, contained = cid, inside
         if best is not None and by_id[best]["totals"]["isk_per_day"] > isk:
-            out.append({**copy.deepcopy(by_id[best]), "id": oid, "same_as": best})
+            card = {**copy.deepcopy(by_id[best]), "id": oid}
+            if contained:
+                card["same_as"] = best
+            else:
+                # #553: a wider answer's plan that fits this one (Up to P4 building only P2) is simply this answer's
+                # plan: shown as its own, so the wider cards then say "Same plan as Up to P2", not the other way round
+                card["_found_by"] = best
+                if card.get("tier_need") and "max_tier" in patch:
+                    card["tier_need"] = {**card["tier_need"], "allowed": int(patch["max_tier"])}
+            out.append(card)
     return out
+
+
+# Answer fields a plan made for another answer can still satisfy, judged by what that plan actually uses (#553):
+# an Up to P4 plan that builds only P2 is an Up to P2 plan; one that buys nothing fits "own production only".
+def plan_fits(patch: dict, other_patch: dict, card: dict) -> bool:
+    """Whether the plan on `card` (made for `other_patch`) is allowed by `patch`: every field either allows at least
+    as much (NESTED_FIELDS) or the plan's own usage stays within it (tier used, inputs bought, ISK tied up)."""
+    if not patch or set(patch) != set(other_patch) or not set(patch) <= set(NESTED_FIELDS):
+        return False
+    totals = card.get("totals") or {}
+    for k in patch:
+        if NESTED_FIELDS[k](patch[k], other_patch[k], patch, other_patch):
+            continue
+        if k == "max_tier":
+            used = totals.get("max_tier_used")
+            if used is None or int(used) > int(patch[k]):
+                return False
+        elif k == "buy_inputs":   # a card without the figure proves nothing
+            if not patch[k] and (totals.get("buy_isk_per_day") is None or float(totals["buy_isk_per_day"]) > 0):
+                return False
+        elif k == "input_budget_isk":
+            if patch.get("buy_inputs", True) and float(patch[k] or 0) > 0 and \
+                    (totals.get("capital_isk") is None or float(totals["capital_isk"]) > float(patch[k]) * (1 + 1e-9)):
+                return False
+        else:
+            return False   # travel range, goal: the plan's own usage isn't on the card
+    return True
 
 
 # --------------------------------------------------------------------------- module entry + dashboard
@@ -1868,7 +1909,8 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
         return []   # no unexpired quote to retain: keep the actual wide result instead
     out = []
     for corrected in same_plan_cards(options, cards):
-        requested, source = settings[corrected["id"]], settings[corrected["same_as"]]
+        source_id = corrected.get("same_as", corrected.get("_found_by"))
+        requested, source = settings[corrected["id"]], settings[source_id]
         source_result = cached_plan(gate, plan_key(profile_id, source))
         target_result = cached_plan(gate, plan_key(profile_id, requested))
         if (source_result is None or target_result is None or "error" in source_result
@@ -1898,5 +1940,8 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
                                                               requested.max_jumps, requested.per_planet))
         store.remember_plan_fallback(profile_id, requested, stamp, result, valid_until)
         gate.remember(plan_key(profile_id, requested), result)
-        out.append({"id": corrected["id"], "same_as": corrected["same_as"], **whatif_summary(result, requested)})
+        row = {"id": corrected["id"], **whatif_summary(result, requested)}
+        if "same_as" in corrected:
+            row["same_as"] = corrected["same_as"]
+        out.append(row)
     return out

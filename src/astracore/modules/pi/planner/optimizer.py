@@ -79,7 +79,7 @@ def _factory_planets(sys: dict, max_tier: int = 2) -> set:
 
     A factory uses no planet resources, so each P2-P4 factory is solved as one count per system and placed on
     these planets afterwards: offering them all costs the search nothing, and every tier gets the same room. (P2
-    once kept two representative planets, which capped a P2 plan at two factories per system per `per_planet`, so
+    once kept two representative planets, which capped a P2 plan at two factories per system, so
     "Up to P2" could earn less than an "Up to P3" plan made of P2 factories only.) P4 factories then use only the
     high-tech planets among them."""
     return {p["planet_id"] for p in sys["planets"] if p["type"] not in ("Shattered", "Unknown")}
@@ -134,6 +134,8 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     dist = area_mod.jumps_from(area, hub_id)
     scope = {sid: sys for sid, sys in systems.items() if dist.get(sid, 999) <= s.max_jumps}
     black = {b.lower() for b in s.product_blacklist}
+    # `per_planet` limits your MINERS on one planet: miners there share its deposits (`stack`). Factories use no
+    # deposits, so they may fill a planet up to EVE's own rule, one colony per character (#520).
     per_planet_cap = max(1, min(int(s.per_planet), n_chars))
     stack = max(0.0, min(1.0, s.stack_yield_pct / 100.0))
     poco = skills.customs_rates(characters)
@@ -185,9 +187,10 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         return None, planets, scope, {}, NO_FIT, {}, {}, {}
 
     w = time_weights(s)
-    per_planet = per_planet_cap
+    per_planet = per_planet_cap         # your miners on one planet (the setting)
+    per_char = max(1, n_chars)          # all your colonies on one planet: one per character
     prob = pulp.LpProblem("pi", pulp.LpMaximize)
-    cap_j = {j: 1 if st.kind == "miner" else per_planet * len(sites[j][1]) for j, (_, st, _) in enumerate(cands)}
+    cap_j = {j: 1 if st.kind == "miner" else per_char * len(sites[j][1]) for j, (_, st, _) in enumerate(cands)}
     n = {j: pulp.LpVariable(f"n{j}", lowBound=0, upBound=cap_j[j], cat="Integer")
          for j, (_, st, _) in enumerate(cands)}
     z = {j: pulp.LpVariable(f"z{j}", lowBound=0, upBound=cap_j[j])
@@ -383,23 +386,35 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
              - travel
              - w["isk_per_restock"] * pulp.lpSum(fac)
              - (w["isk_per_colony"] + 1.0) * pulp.lpSum(n.values()))  # pickups; +1: never place a colony that adds nothing
-    for vars_ in by_planet.values():
+    for vars_ in by_planet.values():   # miners only: factories are counted per system
         prob += pulp.lpSum(vars_) <= per_planet
-    # The factories of a system fit on its planets exactly when they fit in the room the miners leave:
-    # P4 factories on the high-tech planets, all factories on the planets that may host one. (The high-tech
-    # planets are among those, so these two counts are all it takes; `_place_factories` then always fits.)
+    # The factories of a system fit on its planets exactly when they fit in the room the miners leave, one colony
+    # per character on a planet: P4 factories on the high-tech planets, all factories on the planets that may host
+    # one. (The high-tech planets are among those, so these two counts are all it takes; `_place_factories` then
+    # always fits.)
+    # A factory on a planet beyond `per_planet` of yours needs one more character there (one colony each), so
+    # stage 2 spreads characters over more systems: between plans that earn the same, prefer the one that stacks
+    # fewer factories (`stacked`, 1 ISK a day each, like the +1 on colonies).
     fac_in = defaultdict(lambda: {"all": [], "ht": []})
     for j, (sid, elig) in sites.items():
         fac_in[sid]["all"].append(n[j])
         if pi.tier(cands[j][1].product) == 4:
             fac_in[sid]["ht"].append(n[j])
+    stacked = []
     for sid, groups in fac_in.items():
         for kind in ("all", "ht"):
             if groups[kind]:
-                room_left = [per_planet - pulp.lpSum(by_planet.get(pid, [])) for pid in fac_sites[sid][kind]]
+                room_left = [per_char - pulp.lpSum(by_planet.get(pid, [])) for pid in fac_sites[sid][kind]]
                 prob += pulp.lpSum(groups[kind]) <= pulp.lpSum(room_left)
+                if per_char > per_planet:
+                    over = pulp.LpVariable(f"stack_{kind}{sid}", lowBound=0)
+                    spare = [per_planet - pulp.lpSum(by_planet.get(pid, [])) for pid in fac_sites[sid][kind]]
+                    prob += pulp.lpSum(groups[kind]) <= pulp.lpSum(spare) + over
+                    stacked.append(over)
+    if stacked:
+        prob.setObjective(prob.objective - pulp.lpSum(stacked))
     for sid, vars_ in by_system.items():
-        prob += pulp.lpSum(vars_) <= per_planet * len(scope[sid]["planets"]) * y[sid]
+        prob += pulp.lpSum(vars_) <= per_char * len(scope[sid]["planets"]) * y[sid]
     prob += pulp.lpSum(n.values()) <= total_slots
     for lvl in sorted({st.min_ccu for _, st, _ in cands}):
         # colonies needing at least this CCU level must fit in the slots of characters that have it
@@ -446,7 +461,7 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             continue
         for _ in range(k):
             instances.append({"planet_id": pid, "setup": st, "util": util, "share": share, "_site": sites.get(j)})
-    _place_factories(instances, per_planet, pi)
+    _place_factories(instances, per_char, pi)
     sources: Dict[int, Dict[str, float]] = defaultdict(dict)
     for (t, ch), v in via.items():
         if (v.value() or 0.0) > 1e-6:
@@ -533,8 +548,9 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
 
     Every character flies a round from the drop-off through the systems of its colonies, once per batch.
     Stage 1 has no characters yet, so it counts them from below (as a fraction: whole counts made the solve slower
-    and its plans no better): a system holds at least as many characters as
-    its fullest planet has colonies (one each) and as its colonies fill whole characters' slots (`max_slots`).
+    and its plans no better): a system holds at least as many characters as its fullest planet has colonies (one
+    each: its miners on a planet, and its colonies spread evenly over its planets, as factories are counted per
+    system, #520) and as its colonies fill whole characters' slots (`max_slots`).
     Each of them is charged a round trip from the drop-off to that system: exact for a character that stays in
     one system, more than it flies when it strings two systems on one round. A system with a colony that must
     be collected or restocked before the batch (`tight`: extra rounds a day, colony count) gets the extra rounds
@@ -552,22 +568,24 @@ def _travel(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], y: dict
         prob += loads <= pulp.lpSum(v for vs in by_system.values() for v in vs)
         return (w["isk_per_system"] * pulp.lpSum(y.values())
                 + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * y[sid] for sid in scope)
-                + _sooner(prob, w, dist, scope, tight, per_planet)), loads
+                + _sooner(prob, w, dist, scope, tight, n_chars)), loads
     visits = {sid: pulp.LpVariable(f"v{sid}", lowBound=0, upBound=max(1, n_chars)) for sid in scope}
     for sid in scope:
         prob += visits[sid] >= y[sid]
         prob += visits[sid] * max_slots >= pulp.lpSum(by_system.get(sid, []))
-        if per_planet > 1:   # with one colony per planet, y covers it
+        if 0 < len(scope[sid]["planets"]) < max_slots:   # fewer planets than slots: factories stack on them (#520)
+            prob += visits[sid] * len(scope[sid]["planets"]) >= pulp.lpSum(by_system.get(sid, []))
+        if per_planet > 1:   # with one miner per planet, y covers it
             for p in scope[sid]["planets"]:
                 if by_planet.get(p["planet_id"]):
                     prob += visits[sid] >= pulp.lpSum(by_planet[p["planet_id"]])
-    sooner = _sooner(prob, w, dist, scope, tight, per_planet)
+    sooner = _sooner(prob, w, dist, scope, tight, n_chars)
     return (w["isk_per_system"] * pulp.lpSum(visits.values())
             + w["isk_per_jump"] * pulp.lpSum(2 * dist[sid] * visits[sid] for sid in scope) + sooner,
             pulp.lpSum(visits.values()))
 
 
-def _sooner(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], tight: dict, per_planet: int):
+def _sooner(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], tight: dict, n_chars: int):
     """The extra rounds to systems with a colony that must be collected or restocked before the batch (`_travel`),
     as ISK a day: one character's round trip there, at its tightest colony's rhythm."""
     sooner = []
@@ -578,7 +596,7 @@ def _sooner(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], tight: 
         rhythms: Dict[float, list] = defaultdict(list)      # extra rounds a day -> colony counts with that rhythm
         for rate, count in rows:
             rhythms[round(rate, 6)].append(count)
-        room = per_planet * len(scope[sid]["planets"])    # the solve never puts more colonies in the system
+        room = max(1, n_chars) * len(scope[sid]["planets"])   # the solve never puts more colonies in the system
         for k, (rate, counts) in enumerate(sorted(rhythms.items())):
             used = pulp.LpVariable(f"t{sid}_{k}", cat="Binary")    # one yes/no per system and rhythm
             prob += pulp.lpSum(counts) <= (room or sum(c.upBound or 1 for c in counts)) * used
@@ -588,9 +606,10 @@ def _sooner(prob, w: dict, dist: Dict[int, int], scope: Dict[int, dict], tight: 
 
 
 # ----------------------------------------------------------------------------- stage 2
-def _place_factories(instances: List[dict], per_planet: int, pi: PIData) -> None:
+def _place_factories(instances: List[dict], per_char: int, pi: PIData) -> None:
     """Give each factory copy a planet of its system: P4 first (they need a high-tech planet), each on the
-    allowed planet with the most room left, lowest planet id on a tie. The solve's capacity rows guarantee
+    allowed planet with the most room left, lowest planet id on a tie. `per_char`: the colonies a planet may hold,
+    one per character (#520: the pilot's `per_planet` limits miners only). The solve's capacity rows guarantee
     room for all of them."""
     used = defaultdict(int)
     for x in instances:
@@ -600,7 +619,7 @@ def _place_factories(instances: List[dict], per_planet: int, pi: PIData) -> None
     todo.sort(key=lambda x: (pi.tier(x["setup"].product) != 4, x["_site"][0]))
     for x in todo:
         _, elig = x["_site"]
-        free = [pid for pid in elig if used[pid] < per_planet] or list(elig)
+        free = [pid for pid in elig if used[pid] < per_char] or list(elig)
         pid = min(free, key=lambda p: (used[p], p))
         x["planet_id"] = pid
         used[pid] += 1
@@ -1582,6 +1601,7 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         room = sorted((len(x["planets"]) for x in scope.values()), reverse=True)[:s.max_systems or None]
         warnings.append(notices.unused_slots(free, s.max_systems, s.max_jumps, s.per_planet, sum(room), len(colonies),
                                              characters=len(eligible),   # the solve's cap: one per character
+                                             miners=sum(c["kind"] == "miner" for c in colonies),
                                              rounds_every=compare.visit_every_days(s) if flags["rounds_bound"] else None))
     if flags["timed_out"]:
         warnings.append(notices.solver_timed_out())

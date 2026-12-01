@@ -104,12 +104,12 @@ const STEPS = [
 // Fine-tune settings (#425): each belongs to one step and is set on that step's screen, under Fine-tune, so it never
 // needs a step of its own. Same shape as a step's question (labelOf, answerOf and stepHelp work on them).
 const EXTRAS = Object.fromEntries([
-  {id: 'share', title: 'Planets', q: 'May several of your characters use the same planet?',
-   intro: 'A character can only have one colony per planet. Putting 2–3 of your characters on one good planet means fewer systems to visit, but colonies on the same resource share its deposits (each extra one counts at a lower yield).',
+  {id: 'share', title: 'Planets', q: 'May several of your characters mine the same planet?',
+   intro: 'This is about miners. Each character can have one colony per planet, and factories always share planets as far as that allows: they use no deposits. Putting 2–3 of your characters’ miners on one good planet means fewer systems to visit, but miners on the same resource share its deposits (each extra one counts at a lower yield).',
    options: [
-     {id: 1, icon: 'user', label: 'One of mine per planet', patch: {per_planet: 1}, blurb: 'Full yield everywhere, spread over more planets.'},
-     {id: 2, icon: 'users', label: 'Up to 2', patch: {per_planet: 2}, blurb: 'Good planets get used twice.'},
-     {id: 3, icon: 'users', label: 'Up to 3', patch: {per_planet: 3}, blurb: 'Tightest grouping, lowest extra yield.'}],
+     {id: 1, icon: 'user', label: 'One of mine per planet', patch: {per_planet: 1}, blurb: 'One miner per planet: full yield everywhere, spread over more planets.'},
+     {id: 2, icon: 'users', label: 'Up to 2', patch: {per_planet: 2}, blurb: 'Good planets get mined twice.'},
+     {id: 3, icon: 'users', label: 'Up to 3', patch: {per_planet: 3}, blurb: 'Tightest grouping of miners, lowest extra yield.'}],
    match: st => +st.per_planet},
   // #499: characters on one account fly one at a time; multiboxed accounts fly one round together.
   {id: 'fleet', title: 'Flying', q: 'Do your characters fly their PI rounds together?', when: () => PLANNABLE > 1,

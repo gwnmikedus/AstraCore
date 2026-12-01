@@ -61,7 +61,8 @@ test('the card distinguishes the current plan from the requested limit', () => {
 });
 
 test('the card shows the note instead of the tier explanation once the correction arrives', () => {
-  assert.match(guide, /r\.same_as != null \? sameAsHTML\(step, r\) : step\.id === 'tier' \? samePlanHTML\(step, o, r, res\)/);
+  assert.match(guide, /r\.same_as != null \? sameAsHTML\(step, r\) \+ \(step\.id === 'tier' \? tierReasonHTML\(r\.own_tier_need\) : ''\) : step\.id === 'tier' \? samePlanHTML\(step, o, r, res\)/);
+  // #555: a borrowed tier card still says why its own plan stopped below its tier
 });
 
 test('a goal card that borrows a lower goal\'s plan says more trips add nothing', () => {

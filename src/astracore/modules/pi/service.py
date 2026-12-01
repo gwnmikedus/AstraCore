@@ -1479,8 +1479,10 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
     the wider one can come out lower. Such a card shows the best contained answer's plan instead, with
     `same_as` = that answer's id. The requested answer stays unchanged; the server retains the
     qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id.
-    A plan with `doubts` (compare.doubts: buyers flagged short, thin or slow, or mostly resale of bought inputs) is
-    never shown on another answer's card: its headline is weaker evidence than the wider answer's own plan."""
+    A plan whose buyers are flagged (compare.doubts "demand": short, thin or slow) is never shown on another answer's
+    card: its headline is weaker evidence than the wider answer's own plan. A resale-heavy plan is (#522): buying most
+    inputs is a normal way to run factories and its "inputs dominate" warning goes with it, while a wider card that
+    shows less ISK than an answer it contains reads as if the wider choice were worse."""
     by_id = {c.get("id"): c for c in cards if "error" not in c and (c.get("totals") or {}).get("isk_per_day") is not None}
     patches = [(o.get("id"), o.get("patch") or {}) for o in options if o.get("id") in by_id]
     out = []
@@ -1488,7 +1490,7 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
         isk = by_id[oid]["totals"]["isk_per_day"]
         best = None
         for cid, cpatch in patches:
-            if answer_contains(patch, cpatch) and not by_id[cid].get("doubts") and \
+            if answer_contains(patch, cpatch) and "demand" not in (by_id[cid].get("doubts") or []) and \
                     (best is None or by_id[cid]["totals"]["isk_per_day"] > by_id[best]["totals"]["isk_per_day"]):
                 best = cid
         if best is not None and by_id[best]["totals"]["isk_per_day"] > isk:

@@ -190,17 +190,16 @@ def test_list_comparison_returns_corrected_cards_in_order(pilot, monkeypatch):
     assert all('same_as' not in r for r in rows[:3])
 
 
-def test_the_current_answer_keeps_its_own_plan_when_a_question_opens(pilot, monkeypatch):
-    """Opening a question with no answer changed never swaps the plan the pilot already has: the current answer's
-    card shows its own plan, so the result and the other questions' cards stay as they were."""
+def test_the_current_answer_shows_a_contained_plan_that_earns_more(pilot, monkeypatch):
+    """#532: the current answer's card is no exception. Buying unanswered (no budget limit by default), "Buy whatever
+    pays" showed 330M for more trips than own production's 346M: a plan those answers allow. It shows that plan."""
     client, headers = pilot
     fake_cards(monkeypatch, {1: 50e6, 2: 80e6, 3: 95.4e6, 4: 89.7e6})
     rows = client.post('/pi/api/whatif', json={'base': {'max_tier': 4}, 'options': TIERS}, headers=headers).json()
-    assert all('same_as' not in r for r in rows)
-    assert rows[3]['totals']['isk_per_day'] == 89.7e6
+    assert rows[3]['same_as'] == 3 and rows[3]['totals']['isk_per_day'] == 95.4e6
     r = client.post('/pi/api/whatif', json={'base': {'max_tier': 4}, 'options': TIERS, 'stream': True}, headers=headers)
     cards = [json.loads(x)['card'] for x in r.text.splitlines() if '"card"' in x]
-    assert len(cards) == 4 and all('same_as' not in c for c in cards)
+    assert len(cards) == 5 and cards[-1]['id'] == 4 and cards[-1]['same_as'] == 3   # the correction follows
 
 
 def test_every_card_carries_the_answers_key_it_was_planned_for(pilot, monkeypatch):

@@ -510,8 +510,8 @@ async def planning_context(profile_id: int, s: Optional[Settings] = None, persis
     origin, origin_jumps = selling.courier_origin(dropoff, area, s)
     seller = skills_mod.best_seller(chars)
     sell_s = skills_mod.with_jump_pilot(skills_mod.apply(s, seller), chars)   # taxes of the seller, jump skills
-    if sell_s.use_self_haul and haul.ship(sell_s) != haul.GATE:
-        await jump_data()
+    if sell_s.use_self_haul or origin != dropoff:
+        await jump_data()   # also tells a low- or null-sec drop-off (a jump freighter's trip, #534) from high-sec
     solve_s = copy.deepcopy(sell_s)
     solve_s.hub_system = dropoff  # values below are computed for this drop-off
     solve_s.stage_jumps = stage_jumps(dropoff, origin, origin_jumps)   # the solve charges trips to the pickup

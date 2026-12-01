@@ -630,7 +630,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
     origin = origin or dropoff
     days = max(1.0, float(s.ship_every_days)) if per_day else 1.0
     fuel = haul.fuel_per_trip(s, dropoff)   # a jump freighter's isotopes per round trip: cash (#448)
-    load = haul.capacity_m3(s)
+    load = haul.capacity_m3(s, dropoff)
     per_item = {}
     fallback = []
     for t, q in units_per_day.items():

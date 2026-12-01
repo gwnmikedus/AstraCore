@@ -62,22 +62,34 @@ def test_unused_slots_has_guided_wording_and_steps():
 
 
 def test_unused_slots_name_the_room_when_every_planet_is_taken():
-    """Nine planets, one colony each, nine colonies placed: the limit is room, not pay or the goal."""
-    n = notices.unused_slots(21, 1, 0, 1, planets=9, colonies=9)
-    assert n["guided"] == ("21 slots are unused: your travel range has 9 planets and you allow one of your colonies "
-                           "per planet, so only 9 colonies fit. Allow more systems or more of your colonies per "
-                           "planet to use them.")
-    assert "room for only 9 colonies (9 planets" in n["text"] and n["steps"] == ["area", "share"]
+    """EVE allows one colony per character on a planet: when every planet holds that many, the limit is room, not
+    pay or the goal. "Miners per planet" is the pilot's setting (#520): when the miners fill it, the note names the
+    setting, not a game rule, and says factories may share planets."""
+    full = notices.unused_slots(5, 1, 0, 1, planets=5, colonies=25, characters=5, miners=5)
+    assert full["guided"] == ("5 slots are unused: your travel range has 5 planets and each of your 5 characters can "
+                              "have one colony per planet, so only 25 colonies fit. Allow more systems to use them.")
+    assert "room for only 25 colonies (5 planets" in full["text"] and full["steps"] == ["area"]
+    # nine planets, one miner each, no factory pays: the pilot's setting, not the game, and factories could share
+    n = notices.unused_slots(21, 1, 0, 1, planets=9, colonies=9, characters=5, miners=9)
+    assert n["guided"] == ("21 slots are unused: your travel range has 9 planets and you allow one of your miners "
+                           "per planet, so only 9 miners fit. Factories can share planets, but no more of them pay "
+                           "here. Allow more systems or more of your miners per planet to use them.")
+    assert "room for only 9 miners (9 planets" in n["text"] and "your setting" in n["text"]
+    assert n["steps"] == ["area", "share"] and "can only" not in n["guided"]
     assert not ADVANCED_ONLY.search(n["guided"]) and "pays enough" not in n["guided"]
-    two = notices.unused_slots(4, 1, 0, 2, planets=8, colonies=16)
-    assert "only 16 colonies fit" in two["guided"] and "2 of your colonies per planet" in two["guided"]
+    two = notices.unused_slots(4, 1, 0, 2, planets=8, colonies=20, characters=5, miners=16)
+    assert "only 16 miners fit" in two["guided"] and "2 of your miners per planet" in two["guided"]
+    # the planets hold more miners than placed: nothing else pays (factories never fill a planet the setting caps)
+    assert "pays enough" in notices.unused_slots(4, 1, 0, 2, planets=8, colonies=20, characters=5,
+                                                 miners=12)["guided"]
     # colonies per planet 3 with 2 characters: the solve puts at most 2 on a planet, so 9 planets are full at 18
     capped = notices.unused_slots(6, 1, 0, 3, planets=9, colonies=18, characters=2)
     assert "only 18 colonies fit" in capped["guided"] and "each of your 2 characters" in capped["guided"]
     assert "more of your colonies per planet" not in capped["guided"] and capped["steps"] == ["area"]
     assert not ADVANCED_ONLY.search(capped["guided"])
     assert "pays enough" in notices.unused_slots(6, 1, 0, 3, planets=9, colonies=17, characters=2)["guided"]
-    assert "only 27 colonies fit" in notices.unused_slots(3, 1, 0, 3, planets=9, colonies=27, characters=4)["guided"]
+    assert "only 27 miners fit" in notices.unused_slots(3, 1, 0, 3, planets=9, colonies=27, characters=4,
+                                                        miners=27)["guided"]
     # room left over: nothing else pays enough for the work at the pilot's goal
     assert "pays enough" in notices.unused_slots(3, 1, 0, 1, planets=9, colonies=6)["guided"]
 

@@ -104,12 +104,12 @@ const STEPS = [
 // Fine-tune settings (#425): each belongs to one step and is set on that step's screen, under Fine-tune, so it never
 // needs a step of its own. Same shape as a step's question (labelOf, answerOf and stepHelp work on them).
 const EXTRAS = Object.fromEntries([
-  {id: 'share', title: 'Planets', q: 'May several of your characters use the same planet?',
-   intro: 'A character can only have one colony per planet. Putting 2–3 of your characters on one good planet means fewer systems to visit, but colonies on the same resource share its deposits (each extra one counts at a lower yield).',
+  {id: 'share', title: 'Planets', q: 'May several of your characters mine the same planet?',
+   intro: 'This is about miners. Each character can have one colony per planet, and factories always share planets as far as that allows: they use no deposits. Putting 2–3 of your characters’ miners on one good planet means fewer systems to visit, but miners on the same resource share its deposits (each extra one counts at a lower yield).',
    options: [
-     {id: 1, icon: 'user', label: 'One of mine per planet', patch: {per_planet: 1}, blurb: 'Full yield everywhere, spread over more planets.'},
-     {id: 2, icon: 'users', label: 'Up to 2', patch: {per_planet: 2}, blurb: 'Good planets get used twice.'},
-     {id: 3, icon: 'users', label: 'Up to 3', patch: {per_planet: 3}, blurb: 'Tightest grouping, lowest extra yield.'}],
+     {id: 1, icon: 'user', label: 'One of mine per planet', patch: {per_planet: 1}, blurb: 'One miner per planet: full yield everywhere, spread over more planets.'},
+     {id: 2, icon: 'users', label: 'Up to 2', patch: {per_planet: 2}, blurb: 'Good planets get mined twice.'},
+     {id: 3, icon: 'users', label: 'Up to 3', patch: {per_planet: 3}, blurb: 'Tightest grouping of miners, lowest extra yield.'}],
    match: st => +st.per_planet},
   // #499: characters on one account fly one at a time; multiboxed accounts fly one round together.
   {id: 'fleet', title: 'Flying', q: 'Do your characters fly their PI rounds together?', when: () => PLANNABLE > 1,
@@ -143,7 +143,7 @@ const EXTRAS = Object.fromEntries([
   {id: 'ship', title: 'Ship', q: 'What ship do you haul it in?', when: st => !!st.use_self_haul,
    intro: 'A freighter takes every gate to the hub. A jump freighter jumps from cyno to cyno to low-sec near the hub, then takes the last gates: far quicker from null-sec, but it burns isotopes, which the planner charges at the Jita price. Each hull burns its own isotope.',
    options: [
-     {id: 'gate', icon: 'truck', label: 'Freighter, through gates', patch: {self_haul_ship: 'gate'}, blurb: 'About 350,000 m³ per load; every gate counts in your time.'},
+     {id: 'gate', icon: 'truck', label: 'Freighter, through gates', patch: {self_haul_ship: 'gate'}, blurb: 'High-sec only: about 350,000 m³ per load, every gate counts in your time. From low- or null-sec the planner prices a jump freighter instead.'},
      ...['Anshar', 'Ark', 'Nomad', 'Rhea'].map(hull => ({id: hull, icon: 'ship', label: `Jump freighter: ${hull}`, patch: {self_haul_ship: hull},
        blurb: 'About 320,000 m³ per load. Range and isotopes from EVE’s data and your skills; your cyno alt and jump fatigue are not priced.'}))],
    match: st => ['Anshar', 'Ark', 'Nomad', 'Rhea'].includes(st.self_haul_ship) ? st.self_haul_ship : 'gate'},
@@ -640,14 +640,14 @@ function needsOwnTrip() {
 // The answers comparisons start from. Before Selling is answered: the pilot's own trip when nothing else reaches
 // a market, and for Products and Buying the best-paying route the drop-off has (#391, see cardSelling).
 function compareBase(step) {
-  const base = {...st, ...(step && step.id === 'tier' ? buyBeforeAnswer() : {})};
+  const base = {...st, ...(step && step.id !== 'buy' ? buyBeforeAnswer() : {})};
   if (!answered.has('sell')) {
     if (needsOwnTrip()) return {...base, ...SELL.self};
     if (step && MARKET_STEPS.has(step.id) && cardSelling().route === 'best') return {...base, ...SELL.orders};
   }
   return base;
 }
-// Products comes before Buying: until Buying is answered, its cards don't plan with a budget nobody chose. Buying with
+// Buying comes last: until it is answered, no step's cards plan with a budget nobody chose (#530, #540). Buying with
 // no limit (the saved default) valued a P4 card on tens of billions of ISK tied up; they assume the middle Buying
 // answer instead, and say so (marketAccessHTML). A budget the pilot set, or buying off, stays as it is.
 const BUY_ASSUMED = {buy_inputs: true, input_budget_isk: 5e9};
@@ -1132,7 +1132,7 @@ function showQuestion(step) {
   $('q').innerHTML = `
     <h2 id="question-title" tabindex="-1">${step.q}</h2>
     <p class="intro">${STEP_CONTEXT[step.id]}</p>
-    ${routineOnly(step) ? '' : '<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.</p>'}
+    ${routineOnly(step) ? '' : `<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.${step.id !== 'tier' && step.id !== 'buy' && buyBeforeAnswer() === BUY_ASSUMED ? ` Until you answer Buying, they may buy inputs with up to ${isk(BUY_ASSUMED.input_budget_isk)} ISK tied up.` : ''}</p>`}
     ${ownTripNoteHTML(step)}
     ${marketAccessHTML(step)}
     ${cur <= 1 ? blockedNote() : ''}
@@ -1445,7 +1445,7 @@ function cardFigures(step, o, r, res, rec) {
   if (r.holds) rows.push(['pause', 'Batches held back', r.holds]);
   if (r.unpaid_batches) rows.push(['circle-x', 'No courier pays', r.unpaid_batches]);   // #473: not counted as income
   const notes = [tripWarningHTML(r.self_haul_trip || r.courier_haul),
-    emptyPlan(r) ? emptyPlanNoteHTML() : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
+    emptyPlan(r) ? emptyPlanNoteHTML(o) : r.home_sale_unverified || r.self_haul ? exclusionNoteHTML(step, o, r, res, rec) : noTripNoteHTML(o, r),
     r.same_as != null ? sameAsHTML(step, r) : step.id === 'tier' ? samePlanHTML(step, o, r, res) : '',
     step.id === 'tier' ? teamworkNoteHTML(r) : ''].map(n => n.trim()).filter(Boolean);
   return {v, primary, rows, iskHelp, timeHelp, notes};
@@ -1621,8 +1621,11 @@ function noTripNoteHTML(o, r) {
   return `<p class="help-line not-suggested" data-reasons="no_trip">${AC.icon('info')} Not suggested: one trip to the hub costs more (its time and any isotopes) than this cargo earns there, so this plan makes none. Bigger batches (Batches, under Fine-tune) spread each trip over more cargo.</p>`;
 }
 // An answer whose plan places no colony at all: at this hour value nothing on its route earns the time it takes.
-function emptyPlanNoteHTML() {
-  const text = iskPerHour() > 0
+function emptyPlanNoteHTML(o) {
+  // #534: an own trip that pays for nothing costs its time and, from low- or null-sec, a jump freighter's isotopes (cash)
+  const text = o && o.patch && o.patch.use_self_haul
+    ? 'Plans nothing: your own trip to Jita or Amarr costs more than a batch earns (from low- or null-sec, a jump freighter’s isotopes and time). Bigger batches (Batches, under Fine-tune) spread each trip over more cargo; a courier is usually cheaper.'
+    : iskPerHour() > 0
     ? `Plans nothing: no colony on this route earns enough for the trips it adds (visits, pickups, restocks, hauling) at ${goalLabel()}, which asks ${iskRound(iskPerHour())} ISK per extra hour of trips. Maximum ISK at Goal takes any income.`
     : 'Plans nothing: no colony on this route earns anything after its costs.';
   return `<p class="help-line not-suggested" data-reasons="empty_plan">${AC.icon('info')} ${esc(text)}</p>`;

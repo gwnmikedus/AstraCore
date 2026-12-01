@@ -52,9 +52,9 @@
       <input type="range" id="max_jumps" min="0" max="{{ 6 if s.home_system else 8 }}" step="1">
     </div>
     <div class="ctl">
-      <label>Your colonies per planet <output id="o-per_planet"></output></label>
+      <label>Your miners per planet <output id="o-per_planet"></output></label>
       <input type="range" id="per_planet" min="1" max="3" step="1">
-      <div class="hint">More than 1 = your characters share planets. A 2nd/3rd colony on the same resource is counted at {{ s.stack_yield_pct|round|int }}% / {{ (s.stack_yield_pct ** 2 / 100)|round|int }}% yield (shared deposit: <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert</a>).</div>
+      <div class="hint">Factories always share planets, one per character. More than 1 = your characters' miners share planets too. A 2nd/3rd miner on the same resource is counted at {{ s.stack_yield_pct|round|int }}% / {{ (s.stack_yield_pct ** 2 / 100)|round|int }}% yield (shared deposit: <a href="/pi/plan/assumptions?expert=1#expert-sharing">Expert</a>).</div>
     </div>
     <h6 class="selling-label">Turning it into ISK</h6>
     <div class="ctl">

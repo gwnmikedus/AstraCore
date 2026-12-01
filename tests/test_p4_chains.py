@@ -46,19 +46,67 @@ def test_self_supplied_p4_chain_fits_within_thirty_slots():
 
 
 def test_factories_counted_per_system_land_on_allowed_planets():
-    """Factories are solved as counts per system and then given planets: never more of your colonies on a planet
-    than `per_planet`, and every P4 factory on a high-tech planet."""
+    """Factories are solved as counts per system and then given planets: never more of your miners on a planet
+    than `per_planet`, never more colonies than one per character, and every P4 factory on a high-tech planet."""
     from astracore.modules.pi.static_data.pi_rules import HIGH_TECH_PLANETS
     pi, settings, area, systems, chars, target, templates = scenario()
     result = optimizer.plan(pi, settings, area, systems, chars, {target: 1e9}, templates, head_yield=3000)
     assert 'error' not in result
     planet_type = {p['planet_id']: p['type'] for sys in systems.values() for p in sys['planets']}
-    per_planet = {}
+    per_planet, miners = {}, {}
     for c in result['colonies']:
         per_planet[c['planet_id']] = per_planet.get(c['planet_id'], 0) + 1
+        if c['kind'] == 'miner':
+            miners[c['planet_id']] = miners.get(c['planet_id'], 0) + 1
         if c['kind'] == 'factory' and c['tier'] == 4:
             assert planet_type[c['planet_id']] in HIGH_TECH_PLANETS
-    assert max(per_planet.values()) <= settings.per_planet
+    assert max(miners.values()) <= settings.per_planet
+    assert max(per_planet.values()) <= len(chars)
+
+
+def test_factories_share_planets_one_per_character_in_a_small_home():
+    """#520: "one of mine per planet" limits miners (they share deposits). Factories use no deposits, so five
+    characters in one system with few planets put several factories on a planet: never more colonies on a planet
+    than characters (EVE's rule, each character one per planet), and every character's colonies on different
+    planets."""
+    pi, settings, area, systems, chars, target, templates = scenario()
+    home = dict(systems[1], planets=systems[1]['planets'][:4], neighbours=[])
+    settings.max_jumps, settings.max_systems = 0, 1
+    settings.max_tier, settings.cross_character, settings.buy_inputs = 2, False, True
+    p1 = [t for t in pi.items if pi.tier(t) == 1]
+    prices = {t: 20000.0 for t in pi.items if pi.tier(t) == 2}
+    prices.update({t: 100.0 for t in p1})
+    buy, cap = {t: {'jita': 50.0} for t in p1}, {t: {'jita': 1e9} for t in p1}
+    result = optimizer.plan(pi, settings, {'systems': {'1': home}}, {1: home}, chars, prices, templates,
+                            head_yield=3000, buy=buy, buy_cap=cap)
+    assert 'error' not in result, result
+    on_planet, miners, owned = {}, {}, set()
+    for c in result['colonies']:
+        on_planet[c['planet_id']] = on_planet.get(c['planet_id'], 0) + 1
+        if c['kind'] == 'miner':
+            miners[c['planet_id']] = miners.get(c['planet_id'], 0) + 1
+        assert (c['character_id'], c['planet_id']) not in owned   # one colony per planet per character
+        owned.add((c['character_id'], c['planet_id']))
+    assert len(result['colonies']) > len(home['planets'])          # the old cap: one of mine per planet
+    assert max(on_planet.values()) > 1 and max(on_planet.values()) <= len(chars)
+    assert not miners or max(miners.values()) <= settings.per_planet
+    assert sum(c['kind'] == 'factory' for c in result['colonies']) > len(home['planets']) - len(miners)
+
+
+def test_place_factories_stacks_up_to_one_per_character():
+    class FakePI:
+        def tier(self, product):
+            return product
+
+    class Setup:
+        def __init__(self, product):
+            self.product = product
+
+    instances = [{'planet_id': 1, 'setup': Setup(1)}] + [
+        {'planet_id': None, 'setup': Setup(2), '_site': (9, [1, 2])} for _ in range(5)]
+    optimizer._place_factories(instances, 3, FakePI())
+    planets = [x['planet_id'] for x in instances]
+    assert planets.count(1) == 3 and planets.count(2) == 3
 
 
 def test_place_factories_fills_high_tech_room_with_p4_first():

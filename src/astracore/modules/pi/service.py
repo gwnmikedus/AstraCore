@@ -1008,6 +1008,9 @@ def _plan_from_best_origin(ctx) -> dict:
     return again if after_trips(again) > after_trips(res) else res
 
 
+BIG_BATCH_DAYS = 28   # the guided Batches step's biggest answer (every 4 weeks)
+
+
 def _never_negative(ctx, res: dict) -> dict:
     """A plan whose headline loses ISK is never the result (#474): it says plainly that nothing pays with the
     couriers available from the drop-off, and what would help. So does an empty plan when the only couriers are
@@ -1035,9 +1038,13 @@ def _never_negative(ctx, res: dict) -> dict:
     help_ = [{"text": "a home or drop-off nearer a courier pickup", "step": "home"},
              {"text": "your own courier rates", "link": "own_couriers"},
              {"text": "hauling it yourself", "step": "sell"}]
+    if cheapest and carrier.per_contract(cheapest) and int(ctx["s"].ship_every_days) < BIG_BATCH_DAYS:
+        # a flat price per contract is spread over a bigger batch: one character's weekly batch often can't pay it
+        help_.insert(0, {"text": "a bigger batch less often", "step": "batch"})
+    listed = [h["text"] for h in help_]
     # Only this message and what would help: the solve's notes (unused slots, a re-plan around thin markets) give
     # the wrong reason here and point at sections a result without a plan doesn't show.
-    return {"error": f"{lead} What would help: {help_[0]['text']}, {help_[1]['text']}, or {help_[2]['text']}.",
+    return {"error": f"{lead} What would help: {', '.join(listed[:-1])}, or {listed[-1]}.",
             "error_lead": lead, "error_help": help_, "error_steps": ["sell", "home", "area"], "warnings": [],
             "selling_coverage": res.get("selling_coverage")}
 

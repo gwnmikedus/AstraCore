@@ -359,6 +359,19 @@ test('a character whose colonies share one upkeep rhythm says it once', () => {
     'visit every 2 days · 100 m³ buffer');
 });
 
+// #542: a feeder is emptied as often as the factory it feeds is restocked, and its line says why.
+test('a feeder collects at its factory\'s rhythm and says which factory', () => {
+  const context = {num: String, m3: v => `${v} m³`, esc: s => String(s).replace(/</g, '&lt;')};
+  vm.createContext(context);
+  vm.runInContext(render.slice(render.indexOf('// One "restart every'), render.indexOf('// opts.steps')), context);
+  const feeder = {kind: 'miner', upkeep: {visit_every_days: 3.1, restart_every_days: 3, capacity_m3: 22000,
+                                          why: 'feeds Pilot <B>’s Polyaramids factory'}};
+  assert.equal(context.upkeepLine(feeder),
+    'restart every 3 days · collect every 3.1 days (feeds Pilot &lt;B>’s Polyaramids factory): 22000 m³ storage');
+  const chain = {kind: 'factory', upkeep: {visit_every_days: 2, restart_every_days: null, capacity_m3: 100, why: 'feeds C’s Coolant factory'}};
+  assert.equal(context.upkeepLine(chain), 'restock every 2 days (feeds C’s Coolant factory): 100 m³ storage');
+});
+
 // Market demand as figures (#369): a share bar, a day-count strip, price levels walked and the reason behind a disclosure.
 test('market demand rows draw the share, trading days and price levels as figures', () => {
   const html = demandRow({side: 'buy', status: 'thin', volume_share: 0.55, history: {days: 14, window: 30, avg_volume: 50550},

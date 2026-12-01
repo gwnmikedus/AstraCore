@@ -432,6 +432,45 @@ def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], drop
     return rows, unresolved
 
 
+def courier_round_fees(rows: List[dict], plan: Optional[dict], dropoff: str,
+                       routes: Optional[List[dict]] = None) -> List[dict]:
+    """Price the freight of one buying round (`plan_input_rows`) with what the courier really charges for the batch
+    shipped, in place: the route's fee for the round's m³ and goods value, its minimum fee per contract included,
+    shared over the rows by volume. The saved per-unit allowance only carries the per-m³ part, so a small round on a
+    route with a 5M minimum fee looked cheaper than it is. Rows whose older quote combines goods and freight, and
+    rows nothing is couriered for, keep what they have. Returns one line per courier batch."""
+    groups: Dict[str, List[dict]] = defaultdict(list)    # hub -> its couriered rows (instant buys and buy orders)
+    for row in rows:
+        channel = row.get("channel") or ""
+        if (row.get("plan_quote") and row.get("goods_isk") is not None and row.get("m3")
+                and not channel.endswith("_self") and row.get("market") in ("jita", "amarr")):
+            groups[row["market"]].append(row)
+    out = []
+    for hub, members in sorted(groups.items()):
+        r = selling.input_route(members[0]["channel"], plan, dropoff, routes)
+        if not r:
+            continue
+        m3 = sum(row["m3"] for row in members)
+        value = sum(row["goods_isk"] for row in members)
+        fee = carrier.shipment_fee(r, m3, value)
+        n = carrier.contracts_needed(r, m3, value)
+        p = carrier.route_provider(r)
+        floor = bool(r.get("min_fee")) and fee <= n * float(r["min_fee"]) + 0.5
+        given = 0
+        for i, row in enumerate(members):
+            share = fee - given if i == len(members) - 1 else round(fee * row["m3"] / m3)
+            given += share
+            row["haul_isk"] = share
+            row["landed_isk"] = row["goods_isk"] + share
+            row["haul_note"] = (f"{p.name if p else 'The courier'}’s fee for this round’s {m3:,.0f} m³ from "
+                                f"{LABELS.get(hub, hub)}" + (", its minimum fee" if floor else "")
+                                + f", shared by volume. Confirm the fee and cargo limits before contracting.")
+        out.append({"provider": p.name if p else "the courier", "market": LABELS.get(hub, hub),
+                    "to": r.get("dest"), "m3": round(m3, 1), "fee": round(fee), "contracts": n,
+                    "minimum": floor, "frequency": (r.get("frequency") or "").lower()})
+    return out
+
+
 def _compat(col: dict, tpl: Optional[dict], skill: int) -> dict:
     """Does the plan's DalShooth template fit this planet and this character?"""
     min_ccu = int(col.get("min_ccu") or 0)

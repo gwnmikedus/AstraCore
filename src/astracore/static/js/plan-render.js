@@ -314,7 +314,7 @@ function upkeepLine(c) {
   const u = c.upkeep;
   if (u.restart_every_days === undefined)   // saved before restarts were told apart (#481): its own line
     return `${c.kind === 'miner' ? 'visit' : 'restock'} every ${num(u.visit_every_days, 1)} days · ${m3(u.capacity_m3)} buffer`;
-  const visit = u.visit_every_days ? `${c.kind === 'miner' ? 'collect at least' : 'restock'} every ${num(u.visit_every_days, 1)} days: ${m3(u.capacity_m3)} storage` : '';
+  const visit = u.visit_every_days ? `${c.kind === 'miner' ? (u.why ? 'collect' : 'collect at least') : 'restock'} every ${num(u.visit_every_days, 1)} days${u.why ? ` (${esc(u.why)})` : ''}: ${m3(u.capacity_m3)} storage` : '';
   const restart = c.kind === 'miner' && u.restart_every_days ? `restart every ${num(u.restart_every_days, 1)} days` : '';
   return [restart, visit].filter(Boolean).join(' · ');
 }

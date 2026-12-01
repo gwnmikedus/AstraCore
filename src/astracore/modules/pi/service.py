@@ -988,8 +988,104 @@ def _run_plan(ctx) -> dict:
     (`_never_negative`). When couriers start at a pickup a few jumps away and a courier also picks up at the drop-off
     itself (#429), the pickup path has to pay for its round trips (#475): if this plan's own cargo would cost less
     shipped from the drop-off, the plan is solved again from there and the one that earns more after the trips' time
-    is kept."""
-    return _zero_values_cause(ctx, _never_negative(ctx, _plan_from_best_origin(ctx)))
+    is kept.
+
+    When nothing pays (#545), it tries what the answers allow before saying so: each courier market alone
+    (`_paying_plan`), then the guided Batches step's biggest batch when a smaller one can't pay for a courier contract
+    (`_mark_bigger_batch`). Both only run for a plan that doesn't pay, so a plan that works costs no extra solve."""
+    res = _paying_plan(ctx)
+    tried_big = False
+    if _no_pay(res) and _bigger_batch_may_pay(ctx):
+        tried_big = True
+        big = _paying_plan(_variant(ctx, ship_every_days=BIG_BATCH_DAYS))
+        if not _no_pay(big):
+            res = _mark_bigger_batch(ctx, big)
+    return _zero_values_cause(ctx, _never_negative(ctx, res, tried_big=tried_big))
+
+
+def _no_pay(res: dict) -> bool:
+    """A result the answers may still have a paying plan for: no colonies, a losing headline, or a search that ended
+    without a whole plan. Other errors (no characters, no area, a home that can't be found) don't change with markets
+    or batches."""
+    if "error" in res:
+        return res["error"] == optimizer.NO_WHOLE_PLAN or str(res["error"]).startswith("Solver:")
+    return not res.get("colonies") or float((res.get("totals") or {}).get("isk_per_day") or 0) <= 0
+
+
+def _variant(ctx: dict, **answers) -> dict:
+    """The planning context with these answers changed, in the pilot's settings and the solve's, priced again."""
+    out = dict(ctx)
+    out["s"], out["solve_s"] = copy.deepcopy(ctx["s"]), copy.deepcopy(ctx["solve_s"])
+    for k, v in answers.items():
+        setattr(out["s"], k, v)
+        setattr(out["solve_s"], k, v)
+    _price_from(out, ctx.get("origin"), ctx.get("origin_jumps") or 0)
+    out["buy_cap"] = demand.buy_limits(ctx["pi"], out["s"], ctx["books"], ctx["history"], ctx["local"],
+                                       optimizer.capital_days(out["s"])) if out["buy"] else {}
+    return out
+
+
+def _courier_markets(s: Settings) -> List[str]:
+    """The trade hubs a plan may courier to on its own (each with coalition markets off), when the answers courier
+    to more than one market: Jita and Amarr, or one of them and coalition markets. Empty otherwise."""
+    if s.use_self_haul:
+        return []
+    hubs = [k for k in selling.HUB_SYSTEMS if getattr(s, f"use_{k}")]
+    return hubs if len(hubs) + int(_coalition_used(s)) > 1 else []
+
+
+def _coalition_used(s: Settings) -> bool:
+    return selling.coalition_on(s) and len(selling.courier_dests()) > len(selling.HUB_SYSTEMS)
+
+
+def _paying_plan(ctx) -> dict:
+    """`_plan_from_best_origin`, and when that doesn't pay with several courier markets on, the plan with each market
+    alone (#545): a superset of markets never plans worse than one of them. Each courier market priced per contract
+    adds a whole number of contracts to the search, and with two the search can stop on an empty plan although one
+    market alone pays (Perimeter, a jump from Jita: Jita alone 44M a week, Jita and Amarr nothing). A market-alone
+    plan is one the answers allow; it says which market it ships to (`market_alone`)."""
+    res = _plan_from_best_origin(ctx)
+    markets = _courier_markets(ctx["s"]) if _no_pay(res) else []
+    for key in markets:
+        alone = {f"use_{k}": k == key for k in selling.HUB_SYSTEMS}
+        other = _plan_from_best_origin(_variant(ctx, use_coalition=False, **alone))
+        if _no_pay(other) or (not _no_pay(res) and areas.utility(other, ctx["s"]) <= areas.utility(res, ctx["s"])):
+            continue
+        res = _mark_market_alone(other, key, markets, _coalition_used(ctx["s"]))
+    return res
+
+
+def _mark_market_alone(res: dict, key: str, markets: List[str], coalition: bool) -> dict:
+    hub = selling.HUB_SYSTEMS[key]
+    others = notices.names([selling.HUB_SYSTEMS[k] for k in markets if k != key] +
+                           (["coalition markets"] if coalition else []))
+    res.setdefault("warnings", []).append(notices.note(
+        "market_alone", f"This plan ships only to {hub}: with {others} on as well, the planner found no plan that "
+        f"pays, and {hub} alone does. Your answers are unchanged.", steps=("sell",), level="info"))
+    return res
+
+
+def _bigger_batch_may_pay(ctx) -> bool:
+    """Whether a bigger batch could make a courier pay: the pilot couriers, a courier picks up within reach and the
+    batch is smaller than the Batches step's biggest. A flat price per contract or a minimum fee is spread over the
+    batch, so one character's weekly batch often can't pay what a 4-weekly one does."""
+    s = ctx["s"]
+    origin = ctx.get("origin") or ctx.get("dropoff")
+    return (not s.use_self_haul and bool(origin) and int(s.ship_every_days) < BIG_BATCH_DAYS
+            and any(carrier.route(origin, hub) for hub in (carrier.JITA, carrier.AMARR)))
+
+
+def _mark_bigger_batch(ctx, res: dict) -> dict:
+    """A plan made with a batch every BIG_BATCH_DAYS for answers that ship more often (#545): it says so, and the
+    pilot's Batches answer is unchanged until they change it."""
+    asked = int(ctx["s"].ship_every_days)
+    origin = (res.get("selling") or {}).get("origin") or ctx.get("origin") or ctx["dropoff"]
+    text = (f"This plan ships a batch every {BIG_BATCH_DAYS} days: a batch every {notices.plural(asked, 'day')} doesn't "
+            f"pay for a courier contract from {origin}, so nothing would pay. Your Batches answer is still every "
+            f"{notices.plural(asked, 'day')}: change it to follow this plan.")
+    res["batch_assumed"] = {"asked_days": asked, "planned_days": BIG_BATCH_DAYS}
+    res.setdefault("warnings", []).insert(0, notices.note("batch_assumed", text, steps=("batch",), level="warn"))
+    return res
 
 
 def _zero_values_cause(ctx, res: dict) -> dict:
@@ -1029,10 +1125,11 @@ def _plan_from_best_origin(ctx) -> dict:
 BIG_BATCH_DAYS = 28   # the guided Batches step's biggest answer (every 4 weeks)
 
 
-def _never_negative(ctx, res: dict) -> dict:
+def _never_negative(ctx, res: dict, tried_big: bool = False) -> dict:
     """A plan whose headline loses ISK is never the result (#474): it says plainly that nothing pays with the
     couriers available from the drop-off, and what would help. So does an empty plan when the only couriers are
-    priced per contract (a jump freighter's flat price no batch of this plan pays for)."""
+    priced per contract (a jump freighter's flat price no batch of this plan pays for). `tried_big`: a batch every
+    BIG_BATCH_DAYS didn't pay either (`_run_plan`), so it isn't suggested."""
     if "error" in res:
         return res
     dropoff = ctx["dropoff"]
@@ -1048,7 +1145,8 @@ def _never_negative(ctx, res: dict) -> dict:
     if cheapest and carrier.per_contract(cheapest):
         who = carrier.route_provider(cheapest).name if carrier.route_provider(cheapest) else "The courier"
         fee = carrier.shipment_fee(cheapest, carrier.REFERENCE_M3, carrier.REFERENCE_COLLATERAL)
-        why = (f"{who} charges about {fmt.isk(fee)} a contract from {origin}, more than a batch of this plan earns, "
+        batch = f"a batch every {BIG_BATCH_DAYS} days" if tried_big else "a batch of this plan"
+        why = (f"{who} charges about {fmt.isk(fee)} a contract from {origin}, more than {batch} earns, "
                "and no cheaper courier picks up within reach")
     else:
         why = f"no courier from {origin} pays for what this plan would ship"
@@ -1056,7 +1154,7 @@ def _never_negative(ctx, res: dict) -> dict:
     help_ = [{"text": "a home or drop-off nearer a courier pickup", "step": "home"},
              {"text": "your own courier rates", "link": "own_couriers"},
              {"text": "hauling it yourself", "step": "sell"}]
-    if cheapest and carrier.per_contract(cheapest) and int(ctx["s"].ship_every_days) < BIG_BATCH_DAYS:
+    if cheapest and carrier.per_contract(cheapest) and int(ctx["s"].ship_every_days) < BIG_BATCH_DAYS and not tried_big:
         # a flat price per contract is spread over a bigger batch: one character's weekly batch often can't pay it
         help_.insert(0, {"text": "a bigger batch less often", "step": "batch"})
     listed = [h["text"] for h in help_]

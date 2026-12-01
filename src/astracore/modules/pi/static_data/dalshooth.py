@@ -30,6 +30,7 @@ REPO = "DalShooth/EVE_PI_Templates"
 REPO_URL = f"https://github.com/{REPO}"
 TREE_API = f"https://api.github.com/repos/{REPO}/git/trees/HEAD?recursive=1"
 RAW = f"https://raw.githubusercontent.com/{REPO}/main/"
+TREE_PREFIX = "PlanetaryInteractionTemplates/"
 TEMPLATE_DIR = STATIC_DIR / "dalshooth"
 CACHE_KEY = "dalshooth_index_v1"
 
@@ -137,18 +138,30 @@ def find(index: List[dict], kind: str, product_id: int, security: Optional[float
     return cands[0]
 
 
+def missing(files: List[str]) -> List[str]:
+    """The plan's template files that aren't downloaded here (a failed or removed download)."""
+    return sorted(f for f in set(files or []) if f and not (TEMPLATE_DIR / f).exists())
+
+
 def zip_pack(files: List[str]) -> bytes:
+    """The plan's DalShooth templates as a zip. A template that isn't downloaded here is never left out silently:
+    the README names it with its link in DalShooth's repository, and the zip's name says so (#543)."""
+    gone = missing(files)
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in sorted(set(files)):
-            local = TEMPLATE_DIR / f
-            if local.exists():
-                z.write(local, f)
-        z.writestr("README.txt", (
-            "PI templates from https://github.com/DalShooth/EVE_PI_Templates\n"
-            "Copy these .json files into Documents/EVE/PlanetaryInteractionTemplates\n"
-            "(or OneDrive/Documents/EVE/PlanetaryInteractionTemplates), then refresh\n"
-            "the templates menu in game.\n"))
+            if f and f not in gone:
+                z.write(TEMPLATE_DIR / f, f)
+        readme = ("PI templates from https://github.com/DalShooth/EVE_PI_Templates\n"
+                  "Copy these .json files into Documents/EVE/PlanetaryInteractionTemplates\n"
+                  "(or OneDrive/Documents/EVE/PlanetaryInteractionTemplates), then refresh\n"
+                  "the templates menu in game.\n")
+        if gone:
+            readme = (f"MISSING: {len(gone)} of this plan's {len(set(f for f in files if f))} templates could not be "
+                      "included (not downloaded).\nDownload them from DalShooth's repository yourself:\n"
+                      + "".join(f"  {f}\n    {file_url({'path': TREE_PREFIX + f})}\n" for f in gone)
+                      + f"All templates: {REPO_URL}/tree/main/{TREE_PREFIX.rstrip('/')}\n\n" + readme)
+        z.writestr("README.txt", readme)
     return buf.getvalue()
 
 

@@ -1127,13 +1127,37 @@ def _where_md(x: dict) -> str:
 
 
 def _haul_md(x: dict) -> str:
+    note = " ".join(n for n in (x.get("haul_note"), x.get("note")) if n)
     if x.get("haul_isk"):
-        return fmt.isk(x["haul_isk"]) + (f" ({x['haul_note']})" if x.get("haul_note") else "")
-    return x.get("haul_note") or "–"
+        return fmt.isk(x["haul_isk"]) + (f" ({note})" if note else "")
+    return note or "–"
 
 
 def _template_credit_md(source: Optional[str]) -> str:
     return f"[Template by DalShooth]({source or dalshooth.REPO_URL})"
+
+
+def _bought_md(res: dict) -> list:
+    """The recurring "Inputs you buy", as the plan page shows them (#543): without it a pilot working from the .md
+    runs a factory on bought inputs at about zero."""
+    rows = [r for r in res.get("bought") or [] if float(r.get("units_per_day") or 0) > 0]
+    if not rows:
+        return []
+    b, t = res.get("buying") or {}, res.get("totals") or {}
+    rd = float(b.get("restock_days") or 0)
+    days = f" · {fmt.num(rd, 0 if rd.is_integer() else 1)} days per restock" if rd else ""
+    budget = f" (your budget: {fmt.isk(b['budget_isk'])})" if b.get("budget_isk") else ""
+    capital = (f" About **{fmt.isk(t['capital_isk'])} ISK** stays tied up until the products are sold{budget}."
+               if t.get("capital_isk") else "")
+    out = [f"## Inputs you buy ({fmt.isk(t.get('buy_isk_per_day') or 0)}/day{days})", "",
+           f"Your factories run partly on inputs from the market: buy these every restock, or they stop.{capital} "
+           "Operate lists what to buy for each restock.", "",
+           "| Input | Per day | Per restock | Where | ISK/unit | ISK/day |", "|---|---|---|---|---|---|"]
+    for r in rows:
+        restock = fmt.num(r["per_restock"]) if r.get("per_restock") is not None else "–"
+        out.append(f"| {r['item']} | {fmt.num(r['units_per_day'])} | {restock} | {r.get('where') or '–'} "
+                   f"| {fmt.num(r.get('isk_per_unit') or 0, 2)} | {fmt.isk(r.get('isk_per_day') or 0)} |")
+    return out + [""]
 
 
 def _first_build_md(k: Optional[dict], trip_note: Optional[str] = None) -> list:
@@ -1153,8 +1177,10 @@ def _first_build_md(k: Optional[dict], trip_note: Optional[str] = None) -> list:
         out += [f"**{_plural(k['blocked'], 'colony', 'colonies')} can't be built as planned yet** "
                 "(see Train first / Template missing below).", ""]
     when = f" Market prices from {fmt.ago(k['prices_at'])}." if k.get("prices_at") else ""
+    capital = (f" Bought inputs also keep ≈ {fmt.isk(c['working_capital'])} ISK of working capital tied up until the "
+               "products sell (see Inputs you buy)." if c.get("working_capital") else "")
     out += [f"**Estimated startup cost: {fmt.isk(c['total'])} ISK** (without starter stock).{when} "
-            "Customs import tax isn't included.", "",
+            f"Customs import tax isn't included.{capital}", "",
             f"- Command centers (market): {fmt.isk(c['command_centers'])}"
             + (" (includes an estimate: no cached market price for some)" if c.get("estimated_cc") else ""),
             f"- Command center upgrades (wallet, in game): {fmt.isk(c['upgrades'])}",
@@ -1181,10 +1207,16 @@ def _first_build_md(k: Optional[dict], trip_note: Optional[str] = None) -> list:
                 f"| {('Included in combined quote' if x.get('combined_quote') else fmt.isk(x['isk'])) if x['where'] else '–'} | {_haul_md(x) if x['where'] else '–'} "
                 f"| {fmt.isk(x.get('landed_isk', x['isk'])) if x['where'] else '–'} | {', '.join(x['for'])} |"
                 for x in k["supplies"]]
+        if k.get("first_load"):
+            own = "" if k.get("all_bought") else (" The rest your own miners make: buy a starter stock of those only to "
+                                                  "run the factories from day one instead of after the first pickup.")
+            why = (f"**Same goods as the first restock round:** the starter stock of {', '.join(k['first_load'])} is the "
+                   "first load of Inputs you buy, so buy it once, not twice." + own)
+        else:
+            why = ("Your miners in this plan make these inputs. Buy a starter stock only to run the factories from "
+                   "day one instead of after the first pickup.")
         out += ["", "Multibuy list:", "", "```", k["supplies_multibuy"], "```", "",
-                "Your miners in this plan make these inputs. Buy a starter stock only to run the factories from "
-                "day one instead of after the first pickup."
-                + (f" No seller cached for {', '.join(k['unpriced'])}." if k.get("unpriced") else ""), ""]
+                why + (f" No seller cached for {', '.join(k['unpriced'])}." if k.get("unpriced") else ""), ""]
     hl = k.get("hauling") or {}
     if hl.get("contracts") or hl.get("self_haul"):
         out += [f"### Hauling to {hl.get('dropoff')}", ""]
@@ -1235,8 +1267,13 @@ async def export_templates(request: Request):
         res = await _export_plan(request)
     except (Busy, Superseded, service.PlanningDataChanged):
         return Response("AstraCore is busy. Try again in a moment.", status_code=503)
-    return Response(dalshooth.zip_pack(res.get("templates_needed", [])), media_type="application/zip",
-                    headers={"Content-Disposition": 'attachment; filename="astracore-pi-templates.zip"'})
+    files = res.get("templates_needed", [])
+    gone = dalshooth.missing(files)
+    # a template that couldn't be included is named in the README; the file name and a header say so too (#543)
+    name = "astracore-pi-templates-incomplete.zip" if gone else "astracore-pi-templates.zip"
+    return Response(dalshooth.zip_pack(files), media_type="application/zip",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"',
+                             "X-AstraCore-Missing-Templates": str(len(gone))})
 
 
 @router.get("/export/plan.md")
@@ -1259,13 +1296,14 @@ async def export_md(request: Request):
         out += [f"## {ch['name']} ({ch['used']}/{ch['slots']})", ""]
         if ch.get("route"):
             out += ["Route: " + " → ".join(ch["route"]["order"]), ""]
-        out += ["| Planet | Template | Product/day | ISK/day | Action |", "|---|---|---|---|---|"]
+        out += ["| Planet | Template | Inputs/day | Product/day | ISK/day | Action |", "|---|---|---|---|---|---|"]
         for r in ex["rows"]:
             c = r["colony"]
             if c["character_id"] == ch["character_id"]:
+                ins = ", ".join(f"{k} {fmt.num(v)}" for k, v in (c.get("in_per_day") or {}).items() if v) or "–"
                 outs = ", ".join(f"{k} {fmt.num(v)}" for k, v in c["out_per_day"].items())
                 out.append(f"| {c['planet']} ({c['planet_type']}) | {c['template']} · "
-                           f"{_template_credit_md(c.get('template_url'))} | {outs} "
+                           f"{_template_credit_md(c.get('template_url'))} | {ins} | {outs} "
                            f"| {fmt.isk(r['isk_per_day'])} | {c['action']} |")
         out.append("")
     if ex["rows"]:
@@ -1279,6 +1317,7 @@ async def export_md(request: Request):
         if ex.get("contracts"):
             line += f" {ex['contracts_label']}: {fmt.isk(ex['contracts'])}/day."
         out += [line, ""]
+    out += _bought_md(res)
     sp = res.get("selling")
     if sp:
         out += [f"## How you get paid (every {fmt.num(sp['every_days'])} days from {sp['dropoff']})", ""]
@@ -1364,26 +1403,28 @@ async def export_shopping(request: Request):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["section", "item", "qty", "where", "unit_isk", "isk", "estimated", "for",
-                "haul_isk", "landed_isk", "hauling", "pickup", "quote_basis"])
+                "haul_isk", "landed_isk", "hauling", "pickup", "quote_basis", "notes"])
 
     def haul(x):
+        # `hauling` says how it travels in a few words; caveats go in `notes` (#543)
         return ["" if x.get("combined_quote") else x.get("haul_isk", ""),
                 x.get("landed_isk", ""), x.get("haul_note") or "",
                 (x.get("pickup") or {}).get("text", ""),
-                "saved plan unit quote" if x.get("plan_quote") else "current cached quote"]
+                "saved plan unit quote" if x.get("plan_quote") else "current cached quote", x.get("note") or ""]
     for c in k.get("command_centers", []):
         w.writerow(["command_center", c["name"], c["qty"], c["where"], c["unit_isk"], c["isk"],
                     int(bool(c["estimated"])), ""] + haul(c))
     for x in k.get("supplies", []):
         priced = bool(x["where"])
         w.writerow(["starter_stock", x["item"], x["qty"], x["where"] or "", x["unit_isk"] if priced else "",
-                    ("" if x.get("combined_quote") else x["isk"]) if priced else "", "", "; ".join(x["for"])] + (haul(x) if priced else ["", "", "", "", ""]))
+                    ("" if x.get("combined_quote") else x["isk"]) if priced else "", "", "; ".join(x["for"])]
+                   + (haul(x) if priced else ["", "", "", "", "", "No seller cached."]))
     if k.get("todo"):
         costs = k["costs"]
         w.writerow(["in_game", "Command center upgrades", "", "Planetary interface", "", costs["upgrades"], "", "",
-                    "", "", "", "", ""])
+                    "", "", "", "", "", ""])
         w.writerow(["in_game", "Structures", "", "Planetary interface", "", costs["structures"], "", "",
-                    "", "", "", "", ""])
+                    "", "", "", "", "", ""])
     return Response(buf.getvalue(), media_type="text/csv",
                     headers={"Content-Disposition": 'attachment; filename="astracore-pi-shopping.csv"'})
 

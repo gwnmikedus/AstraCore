@@ -13,7 +13,7 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from astracore import db
-from astracore.core import fmt
+from astracore.core import fmt, releases
 from astracore.core.solvegate import GATE, Skipped, Superseded, cache_key
 from astracore.esi import errors as esi_errors
 from astracore.esi.client import ESIClient
@@ -1232,12 +1232,14 @@ REFRESH_POLL = 0.5                                  # seconds between checks for
 
 def profile_stamp(profile_id: int) -> tuple:
     """Changes whenever the pilot's or admin's planning data changes (characters, overrides, admin values, SDE,
-    coalition-market access). Starts with the profile id (SolveGate.clear relies on that)."""
+    coalition-market access), or the planner itself does: the running build's commit, so a deploy never serves a plan
+    or answer card the previous build worked out. Starts with the profile id (SolveGate.clear relies on that)."""
     rows = db.list_characters(profile_id)
     chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"]) for c in rows)
     return (profile_id, chars, store.plan_generation(profile_id), tuple(sorted(store.planet_overrides(profile_id).items())),
             tuple(sorted(store.admin_defaults().items())), sde_loader.stamp(),
-            tuple(sorted(destinations.access(rows).items())))   # coalition-market docking access (#272)
+            tuple(sorted(destinations.access(rows).items())),   # coalition-market docking access (#272)
+            releases.build().get("commit") or "")
 
 
 def market_stamp() -> tuple:

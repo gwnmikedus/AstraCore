@@ -230,3 +230,18 @@ def test_income_check_adds_up_the_two_daily_figures():
 def test_income_check_needs_a_selling_plan():
     assert service.income_check({'totals': {'isk_per_day': 1}}) is None
     assert service.income_check({'totals': {'isk_per_day': 1}, 'selling': {'batches': []}}) is None
+
+
+def test_a_new_build_never_serves_a_plan_the_previous_build_worked_out(monkeypatch):
+    """Plans and answer cards are cached by the pilot's data stamp: it includes the running commit, so a deploy plans
+    afresh instead of serving the previous planner's results until the next market refresh."""
+    from astracore.core import releases
+    monkeypatch.setattr(service.db, "list_characters", lambda pid: [])
+    monkeypatch.setattr(service.store, "plan_generation", lambda pid: 0)
+    monkeypatch.setattr(service.store, "planet_overrides", lambda pid: {})
+    monkeypatch.setattr(service.store, "admin_defaults", lambda: {})
+    monkeypatch.setattr(service.sde_loader, "stamp", lambda: "sde")
+    monkeypatch.setattr(releases, "build", lambda: {"patch": 1, "commit": "aaaaaaa"})
+    before = service.profile_stamp(1)
+    monkeypatch.setattr(releases, "build", lambda: {"patch": 2, "commit": "bbbbbbb"})
+    assert service.profile_stamp(1) != before and service.profile_stamp(1)[0] == 1

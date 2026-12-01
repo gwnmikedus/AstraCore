@@ -216,6 +216,17 @@ test('the inputs intro says how the inputs really arrive: courier, your own trip
   assert.doesNotMatch(context.boughtHTML(plan(['jita_self'])), /courier/);
 });
 
+test('the inputs intro states the pilot’s own budget, no limit included (#543)', () => {
+  const context = load();
+  Object.assign(context, {HELP: {}, GLOSSARY: ''});
+  context.AC.helpFor = () => '';
+  const plan = buying => ({hub: 'H', buying, totals: {buy_isk_per_day: 1, capital_isk: 2},
+    bought: [{item: 'Fictional P1', tier: 1, units_per_day: 1, sources: [{channel: 'jita', units_per_day: 1}]}]});
+  assert.match(context.boughtHTML(plan({enabled: true, budget_isk: 5e9})), /\(your budget: 5000000000 ISK\)/);
+  assert.match(context.boughtHTML(plan({enabled: true, budget_isk: 0})), /\(your budget: no limit\)/);
+  assert.doesNotMatch(context.boughtHTML(plan({})), /your budget/);   // older plans without the answer
+});
+
 test('products no courier pays to ship are named apart from held-back batches, not as paying out later', () => {
   const {incomeCheckHTML} = load();
   const html = incomeCheckHTML({income_check: {paid: 0, plan: -33e6, customs: 9e6, inputs: 24e6, held: 0, fuel: 0, unpaid: 74e6, other: 0}});
@@ -418,6 +429,10 @@ test('all character cards share one layout, also a card of miners only', () => {
     colonies: [miner(1, 1), factory, miner(2, 2), miner(2, 3)]};
   const cards = renderPlan(res).split('<div class="who">').slice(1);
   assert.equal(cards.length, 2);
+  // #543: templates the zip can't include are said next to its button, never lost silently
+  assert.doesNotMatch(renderPlan(res), /not downloaded/);
+  assert.match(renderPlan({...res, templates_needed: ['a.json', 'b.json'], templates_missing: ['b.json']}),
+    /Templates for this plan \(2\)<\/a><span class="warn">1 not downloaded: the zip’s README links them on DalShooth’s GitHub<\/span>/);
   for (const card of cards) {
     assert.match(card, /<th>Needs \/ day<\/th>/);
     assert.doesNotMatch(card.slice(0, card.indexOf('</div>')), /visit every/);       // never in a header

@@ -113,9 +113,10 @@ def test_startup_costs_split_market_from_planetary_interface(pi):
     miner = 45_000 + 8 * 75_000 + 900_000
     factory = 12 * 250_000 + 900_000
     assert costs["structures"] == 3 * miner + factory
-    # starter stock: two days of the factory's inputs, priced where they're cheapest
+    # starter stock: two days of the factory's inputs, priced where they're cheapest once your own trip counts:
+    # Amarr's 50 ISK less per Biofuel doesn't pay for a trip there when the command centers come from Jita (#543)
     assert {s["item"]: s["qty"] for s in k["supplies"]} == {"Biofuels": 1920, "Precious Metals": 1920}
-    assert costs["supplies"] == 1920 * 550 + 1920 * 700
+    assert costs["supplies"] == 1920 * 600 + 1920 * 700
     assert k["supplies_multibuy"] == "Biofuels\t1920\nPrecious Metals\t1920"
     assert costs["total"] == costs["command_centers"] + costs["upgrades"] + costs["structures"]   # stock is optional
 
@@ -335,8 +336,8 @@ def test_shopping_csv_export_lists_purchases_and_in_game_costs(browser, eve, pi,
     # landed cost columns from the hauling check (#23): goods + hauling = landed, with how it gets there
     assert int(cc[0]["landed_isk"]) == int(cc[0]["isk"]) + int(cc[0]["haul_isk"] or 0) and cc[0]["hauling"]
     stock = {x["item"]: x for x in rows if x["section"] == "starter_stock"}
-    assert stock["Biofuels"]["qty"] == "1920" and stock["Biofuels"]["where"] == "Amarr VIII"
-    assert stock["Biofuels"]["isk"] == str(1920 * 550) and stock["Biofuels"]["for"] == "Planet 21"
+    assert stock["Biofuels"]["qty"] == "1920" and stock["Biofuels"]["where"] == "Jita 4-4"   # no extra trip (#543)
+    assert stock["Biofuels"]["isk"] == str(1920 * 600) and stock["Biofuels"]["for"] == "Planet 21"
     in_game = {x["item"]: int(x["isk"]) for x in rows if x["section"] == "in_game"}
     assert in_game["Command center upgrades"] == R.upgrade_isk(0, 4) + R.upgrade_isk(0, 5)
     assert in_game["Structures"] == (45_000 + 8 * 75_000 + 900_000) + (12 * 250_000 + 900_000)
@@ -596,3 +597,142 @@ def test_a_courier_fee_above_the_goods_value_suggests_flying_it_yourself(pi):
     k = _build(pi, _cc_only(), local=False, area=AREA, courier_routes=ROUTES)
     c = k["hauling"]["contracts"][0]
     assert c["fee"] > c["collateral"] and c["self_haul_trips"] == 1      # 3,000 m3: one DST trip
+
+
+# --------------------------------------------------------------------------- #543: exports and build steps
+def test_an_own_trip_to_another_hub_is_never_free(pi):
+    """Jita drop-off: Amarr command centers 100k cheaper each don't pay for a trip to Amarr and back. Only a saving
+    bigger than that trip sends you there."""
+    books = {**CC_BOOKS, BARREN: {"jita_sell": 200_000.0, "amarr_sell": 100_000.0}}
+    k = _build(pi, _cc_only(n=30, hub="Jita"), books=books)
+    (cc,) = k["command_centers"]
+    assert cc["where"] == "Jita 4-4" and cc["qty"] == 30 and "drop-off is here" in cc["haul_note"]
+    assert k["hauling"]["self_haul"] == []
+    hauls = checklist.purchases(pi, {"Barren": 30}, {}, books, False, "Jita", None,
+                                settings={"use_self_haul": False})["hauls"]
+    assert hauls["jita"]["status"] == "free" and hauls["amarr"]["status"] == "unpriced"
+    assert hauls["amarr"]["trip_isk"] > 3_000_000                  # 30 x 100k saved doesn't cover it
+    cheap = {**CC_BOOKS, BARREN: {"jita_sell": 3_000_000.0, "amarr_sell": 100_000.0}}   # 87M saved: worth the trip
+    assert _build(pi, _cc_only(n=30, hub="Jita"), books=cheap)["command_centers"][0]["where"] == "Amarr VIII"
+
+
+def test_an_unpriced_trip_is_charged_once_for_command_centers_and_starter_stock_together():
+    hauls = {"jita": {"status": "unpriced", "trip_isk": 40e6, "load_m3": 350_000},
+             "amarr": {"status": "unpriced", "trip_isk": 40e6, "load_m3": 350_000}}
+    line = {"key": "Biofuels", "qty": 100, "vol": 1.0, "offers": {"jita": {"unit": 600}, "amarr": {"unit": 550}}}
+    choice, _ = checklist.allocate([line], hauls, base={"jita": (3000.0, 0.0)})
+    assert choice == {"Biofuels": "jita"}                            # the command centers' trip takes it along
+    choice, _ = checklist.allocate([line], hauls)
+    assert choice == {"Biofuels": "amarr"}                           # one trip either way: the cheaper hub
+    old = {"jita": {"status": "unpriced"}, "amarr": {"status": "unpriced"}}
+    assert checklist.allocate([line], old)[0] == {"Biofuels": "amarr"}   # callers without a trip cost: unchanged
+
+
+def test_build_steps_submit_the_colony_before_importing_the_starter_stock(pi):
+    k = _build(pi)
+    factory = next(p for ch in k["characters"] for p in ch["planets"] if p["kind"] == "factory")["steps"]
+    submit = factory.index("Submit the colony layout.")
+    imports = next(i for i, s in enumerate(factory) if s.startswith("Import the starter stock"))
+    assert submit < imports == len(factory) - 1 and "refresh AstraCore" in factory[imports]
+    shared = k["steps"]
+    first_submit = next(i for i, s in enumerate(shared) if s.startswith("Submit"))
+    imports = next(i for i, s in enumerate(shared) if "import any starter stock" in s)
+    assert first_submit < imports
+    assert not any("import" in s for s in shared[:first_submit])
+
+
+def test_command_center_steps_use_an_before_a_vowel(pi):
+    plan = {**PLAN, "colonies": [_col(1, "Pilot One", 51, "Ice", "HUB", "miner"),
+                                 _col(1, "Pilot One", 52, "Oceanic", "HUB", "miner"),
+                                 _col(1, "Pilot One", 53, "Gas", "HUB", "miner")]}
+    steps = [p["steps"][0] for p in _build(pi, plan)["characters"][0]["planets"]]
+    assert any("with an Ice Command Center" in s for s in steps)
+    assert any("with an Oceanic Command Center" in s for s in steps)
+    assert any("with a Gas Command Center" in s for s in steps)
+
+
+def _bought_plan(plan, items=("Biofuels", "Precious Metals")):
+    return {**plan, "totals": {**plan.get("totals", {}), "capital_isk": 132_500_000, "buy_isk_per_day": 13_300_000},
+            "buying": {"enabled": True, "budget_isk": 0.0, "restock_days": 2.0},
+            "bought": [{"item": item, "type_id": tid, "tier": 1, "units_per_day": 960.0, "per_restock": 1920,
+                        "where": "Jita 4-4 (haul it yourself)", "isk_per_unit": 600.0, "isk_per_day": 576_000,
+                        "sources": [{"channel": "jita_self", "units_per_day": 960.0, "isk_per_unit": 600.0}]}
+                       for item, tid in (("Biofuels", 2396), ("Precious Metals", 2399)) if item in items]}
+
+
+def test_starter_stock_of_bought_inputs_is_the_first_restock_round_not_extra(pi):
+    k = _build(pi, _bought_plan(PLAN))
+    assert k["first_load"] == ["Biofuels", "Precious Metals"] and k["all_bought"]
+    assert k["costs"]["working_capital"] == 132_500_000
+    assert k["costs"]["total"] == k["costs"]["command_centers"] + k["costs"]["upgrades"] + k["costs"]["structures"]
+    part = _build(pi, _bought_plan(PLAN, items=("Biofuels",)))
+    assert part["first_load"] == ["Biofuels"] and not part["all_bought"]
+    own = _build(pi)
+    assert own["first_load"] == [] and not own["all_bought"] and not own["costs"]["working_capital"]
+
+
+def test_plan_md_lists_the_inputs_you_buy_and_the_inputs_per_colony(browser, eve, pi, monkeypatch):
+    """A pilot working from the .md alone needs the recurring purchases, not only the optional starter stock."""
+    c = browser()
+    pid, plan = _saved_plan(c, eve, pi, monkeypatch, "Buyer")
+    run = store.save_plan_run(pid, "Bought", Settings(cycle_days=2), _bought_plan(plan), active=True)
+    md = c.get(f"/pi/export/plan.md?plan={run}").text
+    assert "## Inputs you buy (13.3M/day · 2 days per restock)" in md
+    assert "About **132.5M ISK** stays tied up until the products are sold" in md
+    assert "| Input | Per day | Per restock | Where | ISK/unit | ISK/day |" in md
+    assert "| Biofuels | 960 | 1,920 | Jita 4-4 (haul it yourself) | 600.00 | 576k |" in md
+    assert md.index("## Inputs you buy") < md.index("## First build")
+    assert "| Planet | Template | Inputs/day | Product/day | ISK/day | Action |" in md
+    assert "| Biofuels 960, Precious Metals 960 |" in md                 # the factory row's inputs
+    # the optional starter stock is the same first load, and the startup cost names the working capital
+    assert "**Same goods as the first restock round:** the starter stock of Biofuels, Precious Metals" in md
+    assert "buy it once, not twice" in md and "132.5M ISK of working capital" in md
+    html = c.get("/pi/operate").text
+    assert "Same goods as the first restock round:" in html and "working capital in bought inputs" in html
+    # a plan that buys nothing keeps its .md as it was
+    run = store.save_plan_run(pid, "Own", Settings(cycle_days=2), plan, active=True)
+    assert "## Inputs you buy" not in c.get(f"/pi/export/plan.md?plan={run}").text
+
+
+def test_shopping_csv_keeps_caveats_out_of_the_hauling_column(browser, eve, pi, monkeypatch):
+    import csv
+    import io
+    c = browser()
+    pid, plan = _saved_plan(c, eve, pi, monkeypatch, "Noter")
+    plan = _bought_plan(plan)
+    for row in plan["bought"]:
+        row["sources"] = [{"channel": "jita", "units_per_day": 960.0, "isk_per_unit": 650.0,
+                           "goods_isk_per_unit": 600.0}]
+    run = store.save_plan_run(pid, "Noted", Settings(cycle_days=2, use_self_haul=False), plan, active=False)
+    rows = list(csv.DictReader(io.StringIO(c.get(f"/pi/export/shopping.csv?plan={run}").text)))
+    fuel = next(r for r in rows if r["item"] == "Biofuels")
+    assert fuel["hauling"] == "Courier delivery assumed."
+    assert "not a current contract quote" in fuel["notes"]
+    assert all(len(r["hauling"]) <= 60 for r in rows)
+
+
+def test_templates_zip_names_templates_it_could_not_include(browser, eve, pi, monkeypatch, tmp_path):
+    import io
+    import zipfile
+    from astracore.modules.pi.static_data import dalshooth
+
+    monkeypatch.setattr(dalshooth, "TEMPLATE_DIR", tmp_path)
+    (tmp_path / FILES["miner"]).write_text("{}")
+    assert dalshooth.missing([FILES["miner"], FILES["factory"]]) == [FILES["factory"]]
+    z = zipfile.ZipFile(io.BytesIO(dalshooth.zip_pack([FILES["miner"], FILES["factory"]])))
+    assert sorted(z.namelist()) == ["README.txt", FILES["miner"]]
+    readme = z.read("README.txt").decode()
+    assert readme.startswith("MISSING: 1 of this plan's 2 templates")
+    assert ("https://github.com/DalShooth/EVE_PI_Templates/blob/main/PlanetaryInteractionTemplates/"
+            "factory%20-%20Biocells.json") in readme
+    full = zipfile.ZipFile(io.BytesIO(dalshooth.zip_pack([FILES["miner"]])))
+    assert "MISSING" not in full.read("README.txt").decode()
+
+    c = browser()
+    pid, plan = _saved_plan(c, eve, pi, monkeypatch, "Zipper")
+    plan["templates_needed"] = [FILES["miner"], FILES["factory"]]
+    run = store.save_plan_run(pid, "Zipped", Settings(), plan, active=False)
+    r = c.get(f"/pi/export/templates.zip?plan={run}")
+    assert r.headers["x-astracore-missing-templates"] == "1"
+    assert "astracore-pi-templates-incomplete.zip" in r.headers["content-disposition"]
+    assert "MISSING" in zipfile.ZipFile(io.BytesIO(r.content)).read("README.txt").decode()

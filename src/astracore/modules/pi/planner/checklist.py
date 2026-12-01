@@ -20,7 +20,7 @@ from collections import defaultdict
 from itertools import combinations
 from typing import Dict, List, Optional, Tuple
 
-from . import compare, demand, selling
+from . import compare, demand, haul, selling
 from ..settings import hour_value
 from ..static_data import pi_rules as R
 from ..static_data import carrier, markets
@@ -122,14 +122,41 @@ def offers(book: Optional[dict], qty: float, local: bool, estimate: Optional[flo
     return out
 
 
+def _own_trips(h: dict, m3: float) -> int:
+    """Round trips of your own to carry `m3` from an unpriced hub."""
+    load = float(h.get("load_m3") or 0) or haul.TRIP_CAPACITY_M3
+    return math.ceil(m3 / load) if m3 > 0 else 0
+
+
+def _trip_isk(lines: List[dict], choice: Dict[str, Optional[str]], hauls: Dict[str, dict],
+              base: Dict[str, Tuple[float, float]]) -> float:
+    """What your own trips to unpriced hubs cost: only the trips the chosen lines add to what `base` already
+    carries there (the command centers' trip takes the starter stock along)."""
+    total = 0.0
+    for m, h in hauls.items():
+        if h["status"] != "unpriced" or h.get("trip_isk") is None:
+            continue
+        chosen = [ln for ln in lines if choice.get(ln["key"]) == m]
+        if not chosen:
+            continue
+        m3 = sum(ln["qty"] * ln["vol"] for ln in chosen)
+        b_m3 = base.get(m, (0.0, 0.0))[0]
+        trips = _own_trips(h, b_m3 + m3) - _own_trips(h, b_m3) if b_m3 else max(1, _own_trips(h, m3))
+        total += trips * float(h["trip_isk"])
+    return total
+
+
 def allocate(lines: List[dict], hauls: Dict[str, dict], base: Optional[Dict[str, Tuple[float, float]]] = None):
     """Pick a market per line for the lowest landed cost: goods + courier fees, minimum fee included.
     Every combination of courier hubs is tried (two hubs: four cases), so a handful of command centers
     doesn't pay a 10M minimum fee to save a few ISK each. `base` = (m3, collateral) per hub already in a
-    contract (the command centers, when pricing the optional starter stock): only the extra fee counts.
+    contract or on a trip (the command centers, when pricing the optional starter stock): only the extra counts.
+    A hub with no courier route (`unpriced`) is never free once it carries a `trip_isk` (#543): buying there costs
+    your own round trip, so it only wins when the saving pays for that trip.
     Returns ({line key: market or None}, {hub: contract})."""
     base = base or {}
-    couriers = [k for k, h in hauls.items() if h["status"] == "courier"]
+    couriers = [k for k, h in hauls.items()
+                if h["status"] == "courier" or (h["status"] == "unpriced" and h.get("trip_isk") is not None)]
     best = None
     for n in range(len(couriers) + 1):
         for used in combinations(couriers, n):
@@ -144,6 +171,8 @@ def allocate(lines: List[dict], hauls: Dict[str, dict], base: Optional[Dict[str,
                         cands[m] = o["unit"] + _variable(hauls[m], ln["vol"], o["unit"])
                     elif status == "unpriced" and "home" in ln["offers"]:
                         continue          # a home-market seller saves a haul we can't price
+                    elif status == "unpriced" and m in couriers and m not in used:
+                        continue          # this case makes no trip there
                     elif status == "home":
                         trip = ln.get("trip")
                         cands[m] = o["unit"] + (trip["isk"] / ln["qty"] if trip and ln["qty"] else 0.0)
@@ -164,6 +193,7 @@ def allocate(lines: List[dict], hauls: Dict[str, dict], base: Optional[Dict[str,
             total = sum(ln["qty"] * ln["offers"][choice[ln["key"]]]["unit"] for ln in lines if choice[ln["key"]])
             total += sum((ln.get("trip") or {}).get("isk", 0) for ln in lines if choice[ln["key"]] == "home")
             total += sum(c["fee"] for c in contracts.values())
+            total += _trip_isk(lines, choice, hauls, base)
             if best is None or total < best[0] - 0.5:
                 best = (total, choice, contracts)
     return (best[1], best[2]) if best else ({ln["key"]: None for ln in lines}, {})
@@ -251,6 +281,11 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
                  for tid, book in books.items()}
     hauls = hauling_routes(dropoff, area, routes, self_haul=settings is not None and settings.get("use_self_haul") is not False,
                            settings=settings, plan=plan)
+    trips = haul.trip_isk(settings, dropoff)
+    for key, h in hauls.items():
+        if h["status"] == "unpriced":
+            # your own round trip from the drop-off to that hub, as the solve charges it (#543): never free
+            h.update(trip_isk=round(trips.get(key) or 0.0), load_m3=haul.capacity_m3(settings))
     dist: dict = {}
     cc_lines = []
     for ptype, qty in sorted(cc_count.items()):
@@ -270,6 +305,10 @@ def purchases(pi: PIData, cc_count: Dict[str, int], supply_need: Dict[str, float
             ln["trip"] = own_trip(ln["pickup"].get("jumps"), ln["qty"] * ln["vol"], hour_isk)
     cc_choice, cc_contracts = allocate(cc_lines, hauls)
     base = {m: (c["m3"], c["collateral"]) for m, c in cc_contracts.items()}
+    for m, h in hauls.items():         # the command centers' own trip there: the starter stock rides along
+        m3 = sum(ln["qty"] * ln["vol"] for ln in cc_lines if cc_choice.get(ln["key"]) == m)
+        if h["status"] == "unpriced" and m3:
+            base[m] = (m3, 0.0)
     st_choice, st_contracts = allocate(st_lines, hauls, base)
 
     def rows(lines, choice, contracts):
@@ -368,22 +407,26 @@ def plan_input_rows(pi: PIData, need: Dict[str, float], bought: List[dict], drop
             total_isk = round(unit * qty)
             goods = None if goods_unit is None else round(goods_unit * qty)
             freight = None if freight_unit is None else total_isk - goods
+            # `haul_note` says how it travels in a few words (the shopping list's hauling column); `note` keeps the
+            # caveats (its notes column, #543).
             if own:
-                note = "Own hauling (not priced)."
+                haul_note, note = "Own hauling (not priced).", ""
             elif market == "home":
-                note = "Home-market pickup; confirm seller location and access."
+                haul_note, note = "Home-market pickup.", "Confirm seller location and access."
             elif free:
-                note = "No transport: the drop-off is this trade hub."
+                haul_note, note = "No transport: the drop-off is this trade hub.", ""
             else:
-                note = ("Courier delivery assumed; saved unit allowance, not a current contract quote. "
+                haul_note = "Courier delivery assumed."
+                note = ("Saved unit allowance, not a current contract quote. "
                         "Confirm minimum fees and cargo limits before contracting.")
             if freight is None:
-                note += " Goods and freight are combined in this older quote."
+                note = (note + " Goods and freight are combined in this older quote.").strip()
             rows.append({"key": item, "qty": qty, "market": market, "channel": channel,
                          "where": LABELS[market] + (" · buy order" if "_order" in channel else ""),
                          "unit_isk": round(unit, 2), "isk": goods if goods is not None else total_isk,
                          "goods_isk": goods, "haul_isk": freight or 0, "landed_isk": total_isk,
-                         "haul_note": note, "combined_quote": goods is None, "plan_quote": True,
+                         "haul_note": haul_note, "note": note or None, "combined_quote": goods is None,
+                         "plan_quote": True,
                          "pickup": staged if not (own or free) else None, "trip": None, "estimated": False,
                          "short": 0, "m3": qty * pi.volume(planned.get("type_id") or pi.by_name.get(item.lower()))})
     return rows, unresolved
@@ -431,7 +474,9 @@ def _steps(col: dict, compat: dict, upgrade: dict, structures: List[dict], suppl
         steps.append(f"Empty the launchpad and storage on {col['planet']}, then decommission the old structures "
                      f"(keep the command center).")
     else:
-        steps.append(f"Fly to {col['system']} with a {col['planet_type']} Command Center in your cargo and "
+        ptype = col["planet_type"]
+        article = "an" if str(ptype)[:1].upper() in "AEIOU" else "a"
+        steps.append(f"Fly to {col['system']} with {article} {ptype} Command Center in your cargo and "
                      f"place it on {col['planet']}.")
     if upgrade["isk"]:
         steps.append(f"Upgrade the command center from level {upgrade['from']} to {upgrade['to']} in the "
@@ -446,8 +491,12 @@ def _steps(col: dict, compat: dict, upgrade: dict, structures: List[dict], suppl
     else:
         steps.append(f"Check that every factory is set to {col['product']} and routed from the launchpad.")
         if supplies:
+            # In game the launchpad only exists once the layout is submitted: submit first, then import (#543).
             items = ", ".join(f"{q:,} {k}" for k, q in sorted(supplies.items()))
-            steps.append(f"Import the starter stock ({items}) through the customs office to the launchpad.")
+            steps.append("Submit the colony layout.")
+            steps.append(f"Import the starter stock ({items}) through the customs office to the launchpad, then "
+                         f"refresh AstraCore so Operate can see the colony.")
+            return steps
     steps.append("Submit, then refresh AstraCore so Operate can see the colony.")
     return steps
 
@@ -469,8 +518,12 @@ def generic_steps(new: bool, rebuild: bool, miners: bool, factories: bool) -> Li
                      "start a program of the length shown.")
     if factories:
         steps.append("Factory colony: check that every factory is set to the product shown and routed from the "
-                     "launchpad; import any starter stock through the customs office.")
+                     "launchpad.")
     steps.append("Submit, then refresh AstraCore so Operate can see the colony.")
+    if factories:
+        # the launchpad takes imports only once the colony is submitted (#543)
+        steps.append("Factory colony: after you submit, import any starter stock through the customs office to the "
+                     "launchpad.")
     return steps
 
 
@@ -593,6 +646,11 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
     for row in supplies:
         supply_totals[row["item"]] += row["qty"]
     cc_qty = sum(cc_count.values())
+    # Inputs the plan buys every restock anyway: their starter stock is the first restock round, the same goods,
+    # not extra (#543). The ISK they keep tied up is working capital on top of the startup cost.
+    restocked = {r.get("item") for r in plan.get("bought") or [] if float(r.get("units_per_day") or 0) > 0}
+    first_load = sorted(item for item in supply_totals if item in restocked)
+    capital = float((plan.get("totals") or {}).get("capital_isk") or 0)
     return {
         "todo": len(todo), "new": sum(1 for c in todo if c["action"] == "new"),
         "rebuild": sum(1 for c in todo if c["action"] == "rebuild"),
@@ -601,6 +659,7 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
         "cc_local": any(c["where"] == LOCAL_MARKET for c in command_centers),
         "multibuy": carrier.paste_list({c["name"]: c["qty"] for c in command_centers}),
         "supplies": supplies, "supply_days": cycle_days,
+        "first_load": first_load, "all_bought": bool(supply_totals) and len(first_load) == len(supply_totals),
         "supplies_multibuy": carrier.paste_list(supply_totals),
         "unpriced": unpriced,
         "purchase_note": ("Recorded bought inputs use the saved plan’s source mix and unit quotes; optional quantities are scaled. "
@@ -611,6 +670,7 @@ def build(pi: PIData, plan: dict, characters: List[dict], books: Dict[int, dict]
                   "supplies": round(supply_isk), "supplies_landed": round(sum(r["landed_isk"] for r in supplies)),
                   "estimated_cc": estimated,
                   "hauling": round(cc_haul), "supplies_hauling": round(st_haul),
+                  "working_capital": round(capital),      # bought inputs, tied up until sold: not in `total`
                   "total": round(cc_isk + cc_haul + upgrades_isk + structures_isk)},   # starter stock is optional
         "hauling": {"contracts": buy["contracts"], "self_haul": self_haul, "dropoff": dropoff,
                     "approx": any(c["approx"] for c in buy["contracts"])},

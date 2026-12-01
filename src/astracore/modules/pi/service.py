@@ -1757,6 +1757,10 @@ def reconcile_plan_cards(profile_id: int, base: Settings, options: List[dict], c
         result["comparison_fallback"] = {"expires": valid_until}
         if result.get("tier_need"):
             result["tier_need"]["allowed"] = requested.max_tier
+        if result.get("buying"):
+            # the pilot's own Buying answer, not the contained card's ("your budget: 5.00B" under no limit, #543)
+            result["buying"].update(enabled=bool(requested.buy_inputs),
+                                    budget_isk=float(requested.input_budget_isk or 0))
         changed_area = requested.max_systems != source.max_systems or requested.max_jumps != source.max_jumps
         if result.get("home_anchor"):
             result["home_anchor"].update(max_jumps=requested.max_jumps, max_systems=requested.max_systems)

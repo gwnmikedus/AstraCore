@@ -202,6 +202,36 @@ def test_the_current_answer_shows_a_contained_plan_that_earns_more(pilot, monkey
     assert len(cards) == 5 and cards[-1]['id'] == 4 and cards[-1]['same_as'] == 3   # the correction follows
 
 
+def test_a_borrowed_plan_keeps_the_pilots_own_buying_answer(pilot, monkeypatch):
+    """#543: "Buy whatever pays" showing the 5B card's plan said "your budget: 5.00B" once opened. The opened plan
+    keeps the budget the pilot chose: no limit."""
+    client, headers = pilot
+    monkeypatch.setattr(service, "data_stamp", lambda pid: (pid, "fictional comparison"))
+    monkeypatch.setattr(service.prices, "cached", lambda: {"at": time.time(), "failed": 0})
+    monkeypatch.setattr(service.prices, "history_cached", lambda: {"at": None})
+    isk = {'own': 50e6, 'b1': 80e6, 'b5': 95.4e6, 'free': 89.7e6}
+    planned = {}
+
+    async def whatif_card(pid, base, opt):
+        row = card(opt['id'], isk[opt['id']])
+        stamp = service.fallback_stamp(pid)
+        settings = routes._whatif_settings(base, opt)
+        result = {**row, "colonies": [], "hub": "Fictional drop-off", "warnings": [], "comparison_stamp": stamp,
+                  "buying": {"enabled": settings.buy_inputs, "budget_isk": settings.input_budget_isk}}
+        routes.GATE.remember(service.plan_key(pid, settings), result)
+        planned[opt['id']] = (pid, settings)
+        return {**row, "_comparison_stamp": stamp}
+    monkeypatch.setattr(routes, '_whatif_card', whatif_card)
+    rows = client.post('/pi/api/whatif', json={'base': {'buy_inputs': True}, 'options': BUYS}, headers=headers).json()
+    assert rows[3]['same_as'] == 'b5'
+    pid, settings = planned['free']
+    opened = service.cached_plan(routes.GATE, service.plan_key(pid, settings))
+    assert opened['totals']['isk_per_day'] == 95.4e6                       # the 5B card's plan...
+    assert opened['buying'] == {"enabled": True, "budget_isk": 0.0}       # ...under the pilot's own answer
+    pid, settings = planned['b5']
+    assert service.cached_plan(routes.GATE, service.plan_key(pid, settings))['buying']['budget_isk'] == 5e9
+
+
 def test_every_card_carries_the_answers_key_it_was_planned_for(pilot, monkeypatch):
     """#408: the page drops a card planned for answers it no longer shows, so each card names its answers."""
     client, headers = pilot

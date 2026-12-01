@@ -74,6 +74,15 @@ def speed(channel: str, dropoff: Optional[str] = None) -> str:
     return SPEED.get(channel) or ("weekly or daily courier" if destinations.channel_market(channel) else "")
 
 
+def route_speed(channel: str, r: Optional[dict]) -> Optional[str]:
+    """A Jita / Amarr courier batch's speed from its route's frequency, when the tariff gives one: a weekly
+    route (Humpback O4T-Z5 → Amarr) isn't "~3 days" (#543). None keeps `speed`."""
+    freq = str((r or {}).get("frequency") or "").strip().lower()
+    if not freq.startswith("weekly"):
+        return None
+    return "weekly courier" + (" + listing" if channel.endswith("_sell") else "")
+
+
 def coalition_on(s: Settings) -> bool:
     """Coalition markets are courier destinations: used when the pilot couriers at all (Jita or Amarr on,
     no own trips) and hasn't switched them off."""
@@ -739,6 +748,8 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                     batch["note"] = (f"Docking access at the {coalition.system} market isn't confirmed for any of "
                                      f"your characters yet. You sell from the structure the courier delivers to, so "
                                      f"check you can dock there before you ship.")
+            elif route_speed(c, r):
+                batch["speed"] = route_speed(c, r)
             fee = carrier.shipment_fee(r, m3, jita_value)
             variable = carrier.courier_variable(r, m3, jita_value)
             net -= max(0.0, fee - variable)

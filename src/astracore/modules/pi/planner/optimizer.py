@@ -1613,6 +1613,8 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         "colonies": colonies, "characters": chars_out, "fleet_routes": fleet_routes, "removals": removals,
         "transfers": transfer_rows, "sold": sold, "kept": kept, "bought": bought, "totals": totals, "warnings": warnings,
         "templates_needed": sorted({x["template_file"] for x in colonies}),
+        # not downloaded here: the zip can't include them, so the page says so (#543)
+        "templates_missing": dalshooth.missing([x["template_file"] for x in colonies]),
         "tier_need": tier_need(pi, s, templates, colonies, prices, buy, buy_cap=buy_cap, characters=eligible,
                                planet_types={p["type"] for p in planets.values()
                                              if p["system_id"] in scope and p.get("type")},

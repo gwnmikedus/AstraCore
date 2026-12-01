@@ -144,6 +144,13 @@ test('a plan below its allowed tier says how many miners a factory needs', () =>
   assert.match(p1.text, /about 1 miner’s output/);
 });
 
+test('a plan from a lower tier says the search gave up, not that higher tiers did not pay (#524)', () => {
+  const {AC} = page();
+  const t = AC.tierHelp({allowed: 4, used: 2, fallback: 2, miners: 9, factory_miners: {3: 14}});
+  assert.match(t.text, /^The planner couldn’t finish its search for chains up to P4 in your area, so this is the best plan it found up to P2\./);
+  assert.doesNotMatch(t.text, /only when the ISK justifies/);
+});
+
 test('a buying plan explains the tier with the best step margin, not miners', () => {
   const {AC} = page();
   const need = {allowed: 4, used: 2, miners: 9, factory_miners: {3: 14}, buying: true, teamwork: true,

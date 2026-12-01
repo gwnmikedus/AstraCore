@@ -261,6 +261,45 @@ def plan_origin(plan: Optional[dict], dropoff: str) -> Optional[Tuple[Optional[s
     return (dropoff, 0) if served else (None, 0)
 
 
+def input_route(channel: str, plan: Optional[dict], dropoff: str, routes: Optional[List[dict]] = None) -> Optional[dict]:
+    """The courier route a bought input's channel comes in on: from its hub to where the plan's couriers start
+    (`plan_origin`). None when nothing is couriered (hauled yourself, bought at home or at the drop-off itself) or the
+    plan doesn't say where couriers start."""
+    channel = channel or ""
+    if channel.endswith("_self") or channel.startswith("local") or at_hub(channel, dropoff):
+        return None
+    hub = {"jita": carrier.JITA, "amarr": carrier.AMARR}.get(channel.split("_", 1)[0])
+    origin = (plan_origin(plan, dropoff) or (None, 0))[0]
+    return carrier.route(hub, origin, routes) if hub and origin else None
+
+
+def restock_round(plan: Optional[dict], cycle_days: float, routes: Optional[List[dict]] = None) -> dict:
+    """How many days of bought inputs one buying round covers, the one figure the plan and Operate both use: the
+    restock rhythm of the factories that buy (their `upkeep.visit_every_days`, the shortest), never shorter than the
+    courier that brings them runs (a weekly route: one round a week, the factories restocked from the hangar in
+    between). Plans without that rhythm use the extractor cycle. {"days", "factory_days", "courier_days", "courier"}."""
+    plan = plan or {}
+    rhythm = [float((c.get("upkeep") or {}).get("visit_every_days") or 0) for c in plan.get("colonies") or []
+              if c.get("bought_per_day")]
+    rhythm = [d for d in rhythm if d > 0]
+    factory = min(rhythm) if rhythm else max(1.0, float(cycle_days or 1))
+    dropoff = plan.get("hub") or ""
+    courier, who = None, None
+    for row in plan.get("bought") or []:
+        for src in row.get("sources") or []:
+            if not src.get("units_per_day"):
+                continue
+            r = input_route(src.get("channel"), plan, dropoff, routes)
+            d = carrier.frequency_days(r)
+            if d and (courier is None or d > courier):
+                courier, who = d, r
+    p = carrier.route_provider(who)
+    return {"days": round(max(factory, courier or 0.0), 1), "factory_days": round(factory, 1),
+            "courier_days": courier,
+            "courier": None if who is None else {"name": p.name if p else "the courier",
+                                                 "frequency": (who.get("frequency") or "").lower()}}
+
+
 def shipping_cost(origin: str, jumps: int, s=None) -> float:
     """What a typical shipment (carrier.REFERENCE_M3 worth REFERENCE_COLLATERAL) costs to ship from `origin` to the
     cheaper hub you sell at, plus the round trip of `jumps` gates to take it there (none from the drop-off itself).

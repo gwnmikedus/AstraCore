@@ -200,7 +200,9 @@ def test_operate_lists_one_restock_round_of_bought_inputs(monkeypatch):
     out = service.restock_purchases(ctx, active)
     rows = {r['item']: r for r in out['rows']}
     smart = next(r for r in res['bought'] if r['type_id'] == SMARTFAB)
-    assert rows['Smartfab Units']['qty'] == int(-(-smart['units_per_day'] * 2 // 1))
-    assert out['cycle_days'] == 2 and 'Smartfab Units\t' in out['multibuy']
+    # one round covers the buying factories' own restock rhythm (the plan card's), not the 2-day extractor cycle
+    every = min(c['upkeep']['visit_every_days'] for c in res['colonies'] if c['bought_per_day'])
+    assert out['cycle_days'] == every != 2 and 'Smartfab Units\t' in out['multibuy']
+    assert rows['Smartfab Units']['qty'] == int(-(-smart['units_per_day'] * every // 1))
     assert out['capital_isk'] == res['totals']['capital_isk']
     assert service.restock_purchases(ctx, {'result': {**res, 'bought': []}, 'settings': {}}) is None

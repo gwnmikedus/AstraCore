@@ -1417,6 +1417,7 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
         col["bought_per_day"] = {k: round(q, 1) for k, q in sorted(from_market.get(col["idx"], {}).items())}
     for c in colonies:
         c["upkeep"] = upkeep.plan_buffer(pi, c, s.cycle_days)
+    upkeep.align_feeders(colonies, links)   # a feeder is emptied as often as the factory it feeds is restocked
     tight = [c for c in colonies if c["upkeep"]["issues"]]
     if tight:
         warnings.append(notices.storage([(c["planet"], c["product"]) for c in tight], s.cycle_days))

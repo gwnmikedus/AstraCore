@@ -278,9 +278,9 @@
       · {% if u.next_hours <= 0 %}<b>now</b>{% else %}{{ u.next_hours|hours }}{% endif %}{% else %}<span class="muted">nothing scheduled</span>{% endif %}</td>
     <td>{% if u.program_days or u.visit_every_days %}
       {%- if u.program_days %}restart every {{ u.program_days|num(1) }} days{% if u.visit_every_days %}<br>{% endif %}{% endif %}
-      {%- if u.visit_every_days %}{{ 'restock' if u.has_imports else 'collect at least' }} every {{ u.visit_every_days|num(1) }} days{% endif %}
+      {%- if u.visit_every_days %}{{ 'restock' if u.has_imports else ('collect' if u.why else 'collect at least') }} every {{ u.visit_every_days|num(1) }} days{% if u.why %} <span class="muted">({{ u.why }})</span>{% endif %}{% endif %}
       {% if u.restock %}<br><span class="muted itemlist">bring {% for k, v in u.restock.items() %}<span>{{ eve_img(k, 16) }}{{ v|num }} {{ k }}</span>{% endfor %}</span>
-        <br><span class="muted">{{ u.restock_m3|m3 }}, sized to the storage on its routes{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
+        <br><span class="muted">{{ u.restock_m3|m3 }}, {% if u.restock_capped %}<span class="warn">capped to the {{ u.restock_room_m3|m3 }} still free on its routes</span>{% else %}sized to the storage on its routes{% endif %}{% if u.pickup_m3 %}: take the {{ u.pickup_m3|m3 }} of products off first{% endif %}</span>{% endif %}
       {% else %}<span class="muted">–</span>{% endif %}</td>
     <td>{% if u.capacity_m3 is none %}<span class="muted">unknown</span>{% elif not u.capacity_m3 %}<span class="warn">none on a route</span>{% else %}{{ u.used_m3|m3 }} / {{ u.capacity_m3|m3 }}
       <span class="muted">· {{ u.fill_pct }}%</span>{% endif %}</td>
@@ -318,6 +318,10 @@
     couriered to {{ rb.stage.pickup }}. You carry them {{ rb.stage.jumps }} jumps home to {{ rb.dropoff }} on your trips to the pickup,
     with the products going out: {{ rb.stage.text }}.
     {% else %}Every {{ rb.cycle_days|num(1) }} days, bring these inputs to {{ rb.dropoff }}.{% endif %}
+    {% if rb.round and rb.round.courier_days and rb.round.courier_days > rb.round.factory_days %}{{ rb.round.courier.name }}’s courier runs {{ rb.round.courier.frequency }}, so one round covers {{ rb.cycle_days|num(1) }} days: restock each factory from that stock at its own rhythm (Colony visits).
+    {% endif %}
+    {% for f in rb.freight %}Freight: {{ f.provider }} from {{ f.market }}, {{ f.m3|m3 }} for {{ f.fee|isk }}{% if f.contracts > 1 %} in {{ f.contracts }} contracts{% endif %}{% if f.minimum %} (its minimum fee){% endif %}.
+    {% endfor %}
     Purchase and delivery allowance: ≈ {{ rb.landed|isk }} per round{% if rb.hauling %}, including {{ rb.hauling|isk }} of recorded or quoted freight{% endif %}.
     {% if rb.combined_quotes %}Some older source quotes combine goods and freight without recording their split.{% endif %}
     {% if rb.capital_isk %}Saved plan working capital: {{ rb.capital_isk|isk }}{% if rb.budget_isk %} (budget: {{ rb.budget_isk|isk }}){% endif %}.{% endif %}</p>

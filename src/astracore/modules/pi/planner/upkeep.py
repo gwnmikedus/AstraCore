@@ -133,6 +133,47 @@ def plan_buffer(pi: PIData, col: dict, cycle_days: float) -> dict:
             "pace": pace, "issues": issues}
 
 
+def feeds_text(character: str, product: str) -> str:
+    return f"feeds {character}’s {product} factory"
+
+
+def _set_visit(u: dict, every: float, why: str, in_per_day: Optional[dict] = None) -> None:
+    """A colony's visit brought forward to `every` days because of the factory it feeds (`why`)."""
+    u["visit_every_days"] = round(every, 1)
+    u["why"] = why
+    if in_per_day is not None:
+        u["restock"] = {n: round(q * every) for n, q in in_per_day.items()} if every else {}
+
+
+def align_feeders(colonies: List[dict], links: List[tuple]) -> None:
+    """A colony that supplies a factory (feeder links: producer idx, consumer idx, type, units/day) is visited at
+    least as often as that factory is restocked, in place: the factory only gets these inputs when the feeder is
+    emptied, so a miner left for its own 60-day storage fill would idle a factory restocked every 3 days. Feeding
+    several factories, the shortest restock wins; a feeder of a feeder follows down the chain. The plan's card says
+    why (`why`: "feeds X's Y factory")."""
+    by_idx = {c.get("idx"): c for c in colonies if c.get("upkeep")}
+    fed: Dict[int, set] = defaultdict(set)
+    for p, c, _t, q in links:
+        if p in by_idx and c in by_idx and p != c and q > 0:
+            fed[p].add(c)
+    for _ in range(len(by_idx)):
+        changed = False
+        for p, factories in fed.items():
+            u = by_idx[p]["upkeep"]
+            cands = [(by_idx[c]["upkeep"].get("visit_every_days"), by_idx[c]) for c in factories]
+            cands = [(d, f) for d, f in cands if d]
+            if not cands:
+                continue
+            every, fac = min(cands, key=lambda x: (x[0], x[1].get("idx")))
+            if u.get("visit_every_days") and u["visit_every_days"] <= every:
+                continue
+            _set_visit(u, every, feeds_text(fac.get("character", ""), fac.get("product", "")),
+                       by_idx[p].get("in_per_day") if by_idx[p].get("kind") != "miner" else None)
+            changed = True
+        if not changed:
+            break
+
+
 def _extractors(pins: List[dict], now: float, idle: frozenset = frozenset()) -> List[dict]:
     """Extractor programs; `idle` pins (output not routed) still need restarts but deliver nothing."""
     out = []
@@ -262,6 +303,31 @@ def _exports(produced, consumed) -> Dict[int, float]:
     return {t: produced[t] - consumed[t] for t in produced if produced[t] - consumed[t] > 0.01}
 
 
+def _run_down(pi: PIData, schems: Dict[int, int], need: Dict[int, float], base: Dict[int, float],
+              imports: Dict[int, float], stock: Dict[int, float], days: float) -> tuple:
+    """Run the colony forward `days` from its snapshot: (imported stock left, exports made, imports used), per type.
+
+    A factory only starts a cycle with every input of its batch there, so once one imported input runs out the
+    factories that need it stop taking the others too: 12,000 Industrial Fibers and 6,000 Silicon at 11,520/day
+    each leave 6,000 Industrial Fibers, not 2,400. Other factories keep running on what they still have."""
+    left = {t: max(0.0, float(stock.get(t, 0.0))) for t in imports}
+    made, used = defaultdict(float), defaultdict(float)
+    rest = max(0.0, days)
+    for _ in range(len(imports) + 1):
+        if rest <= 0:
+            break
+        produced, consumed = _run_chain(pi, schems, need, base, imports, lambda t: left[t] > 0)
+        rates = {t: consumed[t] for t in imports if consumed[t] > 0}
+        step = min([left[t] / q for t, q in rates.items()] + [rest])
+        for t, q in rates.items():
+            used[t] += min(left[t], q * step)
+            left[t] = 0.0 if q * step >= left[t] * (1 - 1e-9) else left[t] - q * step
+        for t, q in _exports(produced, consumed).items():
+            made[t] += q * step
+        rest -= step
+    return left, made, used
+
+
 def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -> dict:
     """Measured flows, projected stock and the next visit for one synced colony.
 
@@ -306,20 +372,20 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
         for c in p.get("contents", []) or []:
             held[c["type_id"]] += c["amount"]
     used = _m3(pi, held)
-    stock_now = {t: max(0.0, stock.get(t, 0.0) - q * age_days) for t, q in imports.items()}
+    # since the snapshot, products kept arriving and inputs kept leaving, until the first input a factory needs ran out
+    stock_now, made, spent = _run_down(pi, schems, need, mined, imports, stock, age_days if updated else 0.0)
 
     produced, consumed = _run_chain(pi, schems, need, mined, imports, lambda t: stock_now[t] > 0)
     exports = _exports(produced, consumed)
     full = _exports(*_run_chain(pi, schems, need, mined, imports, lambda t: True))   # fully stocked
 
     in_m3, out_m3, full_out_m3 = _m3(pi, imports), _m3(pi, exports), _m3(pi, full)
-    if updated:   # products kept arriving and inputs kept leaving since the snapshot
-        used += out_m3 * age_days - sum(min(stock.get(t, 0.0), q * age_days) * pi.volume(t) for t, q in imports.items())
+    used += _m3(pi, made) - _m3(pi, spent)
     used = max(0.0, min(cap, used) if recognised else used)
 
     # what a visit takes away (products) and what stays (inputs, anything else)
     products = set(full) | set(exports)
-    pickup = min(used, _m3(pi, {t: q for t, q in held.items() if t in products}) + out_m3 * age_days)
+    pickup = min(used, _m3(pi, {t: q for t, q in held.items() if t in products}) + _m3(pi, made))
     inputs_now = sum(min(stock_now[t], held.get(t, 0.0)) * pi.volume(t) for t in imports)
     other = max(0.0, used - pickup - inputs_now)
     free = max(0.0, cap - other)
@@ -331,8 +397,6 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
                      for t, q in imports.items())
         fill = max(0.0, free - excess) / flow
     programs = [e["program_days"] for e in extractors if e["program_days"]]
-    # extractors restart from anywhere: only collecting products and restocking inputs need a visit
-    every = fill or None
 
     events = []
     hours_left = [e["hours_left"] for e in extractors if e["hours_left"] is not None]
@@ -388,19 +452,31 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
         "expects": pi.name(expects) if expects is not None else None,
         "state": "soon" if expects is not None else (
             "ok" if pct is None or pct >= ON_PLAN * 100 else ("soon" if pct >= 50 else "expired"))}
+
+    # extractors restart from anywhere: only collecting products and restocking inputs need a visit. A factory the
+    # plan paces below full speed (`plan_buffer`) is restocked at the plan's rhythm: one load that fits the storage
+    # lasts the plan's average days, the plants finish it early at full speed and then wait. The load is the same.
+    busy = fill or None
+    paced = planned / full_speed if planned and imports and full_speed > planned * 1.005 else 1.0
+    every = busy / paced if busy else None
     pace = None
-    if planned and full_speed > planned * 1.05 and imports and every:
-        # the plan averages its daily output over the visit rhythm; stocked, the plants run flat out
+    if planned and full_speed > planned * 1.05 and imports and busy:
         def n(x):
             return f"{x:,.1f}".removesuffix(".0")
         pace = (f"The plan averages {n(planned)} {pi.name(product)}/day. Fully stocked, these plants make "
-                f"{n(full_speed)}/day: one load that fits the storage keeps them busy {every:.1f} days, "
+                f"{n(full_speed)}/day: one load that fits the storage keeps them busy {busy:.1f} days, "
                 "then they wait for the next restock.")
 
-    restock = {}
-    if every and imports:
-        restock = {pi.name(t): int(max(0.0, q * every - stock_now[t])) for t, q in imports.items()}
-        restock = {k: v for k, v in restock.items() if v > 0}
+    restock, room, capped = {}, None, False
+    if busy and imports:
+        restock = {t: max(0.0, q * busy - stock_now[t]) for t, q in imports.items()}
+        # never more than the free space holds next to the inputs still there (products leave on the same visit)
+        room = max(0.0, free - inputs_now)
+        want = _m3(pi, restock)
+        if want > room + 1:
+            capped = True
+            restock = {t: q * room / want for t, q in restock.items()}
+        restock = {pi.name(t): int(q) for t, q in restock.items() if int(q) > 0}
 
     return {"capacity_m3": round(cap) if recognised else None, "used_m3": round(used, 1),
             "fill_pct": round(used / cap * 100) if recognised and cap else None,
@@ -409,11 +485,13 @@ def colony_upkeep(pi: PIData, col: dict, plan_col: Optional[dict], now: float) -
             "fill_days": None if fill is None else round(fill, 1),
             "visit_every_days": None if every is None else round(every, 1),
             "restock": restock, "restock_m3": round(_m3(pi, {pi.by_name[k.lower()]: v for k, v in restock.items()}), 1),
+            "restock_capped": capped, "restock_room_m3": None if room is None else round(room, 1), "why": None,
             "pickup_m3": round(pickup, 1) if imports and pickup >= 1 else 0,
             "pace": pace,
             "next": reason, "next_hours": None if next_h is None else round(next_h, 1), "state": _due(next_h),
             "restart_hours": round(min(hours_left), 1) if hours_left else None,
             "restock_hours": round(min(days_left.values()) * 24, 1) if days_left else None,
+            "runs_out_hours": {pi.name(t): round(d * 24, 1) for t, d in days_left.items()},
             "collect_hours": None if collect_h is None else round(collect_h, 1),
             "program_days": round(min(programs), 1) if programs else None,
             "has_extractors": bool(extractors), "has_imports": bool(imports),
@@ -456,6 +534,35 @@ def _has_stock_to_ship(pi: PIData, characters: List[dict], plan: Optional[dict] 
                for ch in characters for a in ch.get("assets", []))
 
 
+def _feeder_visits(planned: Dict[tuple, dict], synced: Dict[tuple, dict]) -> None:
+    """Operate's side of `align_feeders`, in place: a synced colony the plan says feeds a factory (`feeds`) is visited
+    at least as often as that factory is restocked, and is due to be emptied when the factory is due a restock. The
+    factory's rhythm is its synced row's, or the plan's while it isn't built yet."""
+    factories = defaultdict(list)    # (character name, product) -> planned factories
+    for key, pc in planned.items():
+        if pc.get("kind") != "miner":
+            factories[(pc.get("character"), pc.get("product"))].append((key, pc))
+    for _ in range(len(synced)):
+        changed = False
+        for key, u in synced.items():
+            for f in (planned.get(key) or {}).get("feeds") or []:
+                for fkey, pc in factories.get((f.get("character"), f.get("product")), []):
+                    if fkey == key:
+                        continue
+                    row = synced.get(fkey)
+                    every = (row or {}).get("visit_every_days") or (pc.get("upkeep") or {}).get("visit_every_days")
+                    why = feeds_text(f.get("character", ""), f.get("product", ""))
+                    if every and (not u.get("visit_every_days") or every < u["visit_every_days"]):
+                        u["visit_every_days"], u["why"], changed = round(every, 1), why, True
+                    # due when the factory runs out of what this colony brings it (any input, for older rows)
+                    due = ((row or {}).get("runs_out_hours") or {}).get(f.get("item"), (row or {}).get("restock_hours"))
+                    if due is not None and (u.get("next_hours") is None or due < u["next_hours"]):
+                        u.update(next="collect", next_hours=round(due, 1), state=_due(due), why=u.get("why") or why)
+                        changed = True
+        if not changed:
+            break
+
+
 def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dict],
              area: Optional[dict] = None, now: Optional[float] = None) -> dict:
     """The Operate page's upkeep schedule across every character's colonies."""
@@ -463,6 +570,7 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
     names = planet_names(area)
     planned = {(c.get("character_id"), c.get("planet_id")): c for c in (plan or {}).get("colonies", [])}
     rows, shortages, freshness = [], [], []
+    seen: Dict[tuple, dict] = {}     # (character id, planet id) -> row, for the feeders below
     for ch in characters:
         updates = []
         for col in ch.get("colonies", []):
@@ -473,13 +581,15 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
             if col.get("details_missing"):
                 # ESI returned the colony but not its layout (#405): no visit, output or shortage conclusions
                 u.update(output=None, shortages=[], issues=[], next=None, next_hours=None, state="ok",
-                         restart_hours=None, restock_hours=None, collect_hours=None, program_days=None,
+                         restart_hours=None, restock_hours=None, runs_out_hours={}, collect_hours=None, program_days=None,
                          capacity_m3=None, fill_pct=None, fill_days=None, visit_every_days=None, restock={},
                          has_extractors=False, has_imports=False, idle=False, route_issues=0)
             u.update(details_missing=bool(col.get("details_missing")), details_stale=bool(col.get("details_stale")),
                      character=ch["name"], planet=pn["name"], system=pn["system"],
                      value_per_day=(plan_col or {}).get("value_per_day") or 0)
             rows.append(u)
+            if not col.get("details_missing"):
+                seen[(ch.get("character_id"), pid)] = u
             shortages += [{**x, "character": ch["name"], "planet": pn["name"], "system": pn["system"],
                            "value_per_day": u["value_per_day"]}
                           for x in u["shortages"]]
@@ -491,6 +601,7 @@ def schedule(pi: PIData, s: Settings, characters: List[dict], plan: Optional[dic
                           "sync_stale": not synced or now - synced > SYNC_STALE_H * 3600,
                           "colony_update": min(updates) if updates else None,
                           "colony_stale": bool(updates and now - min(updates) > COLONY_STALE_H * 3600)})
+    _feeder_visits(planned, seen)
     rows.sort(key=lambda r: (r["next_hours"] if r["next_hours"] is not None else 1e9))
     shortages.sort(key=lambda r: r["days_left"])
 

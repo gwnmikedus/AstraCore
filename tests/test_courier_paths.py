@@ -362,7 +362,10 @@ def test_the_planner_never_presents_a_losing_plan_and_says_why():
 def test_contract_legs_charge_a_full_contract_and_per_m3_routes_none():
     flat = carrier.black_frog_route(HOME, carrier.JITA, 925 * M)
     assert carrier.per_contract(flat) and carrier.unit_cost(flat, 1.0, 30_000) == 0
-    assert carrier.contract_charge(flat) == {"isk": 925 * M, "load": 340_000.0, "max_collateral": 50 * BN, "route": flat}
+    charge = carrier.contract_charge(flat)
+    assert charge["routes"] == [flat]
+    # #546: a contract at the 1 bn price, up to Black Frog's 50 bn (a higher step is charged by re-pricing the solve)
+    assert charge["options"] == [{"load": 340_000.0, "max_collateral": 50 * BN, "isk": 925 * M, "provider": ""}]
     pickup_in_reach(8)
     hump = carrier.route("R-ARKN", carrier.JITA)
     assert not carrier.per_contract(hump) and carrier.unit_cost(hump, 1.0, 30_000) == pytest.approx(1250 + 300)

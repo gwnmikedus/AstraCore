@@ -129,12 +129,11 @@ def test_a_weekly_hub_route_is_not_labelled_three_days(pi):  # noqa: F811
     s = Settings(use_buyback=False, use_local=False, use_jita=False, use_coalition=False)
     plan = selling.sell_plan(pi, s, {BIOCELLS: {"amarr_buy": 10000.0}}, "O4T-Z5", {BIOCELLS: 10_000})
     (b,) = plan["batches"]
-    assert b["channel"] == "amarr_buy" and b["speed"] == "weekly courier"
+    assert b["channel"] == "amarr_buy" and b["speed"] == "weekly courier, up to 7 days"   # #546: and its terms
+    assert (b["contract"]["expiration"], b["contract"]["completion"]) == ("7 days", "7 days")
     s = Settings(use_buyback=False, use_local=False, use_amarr=False, use_coalition=False)
     (b,) = selling.sell_plan(pi, s, {BIOCELLS: {"jita_buy": 10000.0}}, "O4T-Z5", {BIOCELLS: 10_000})["batches"]
-    assert b["channel"] == "jita_buy" and b["speed"] == "~3 days"
-    assert selling.route_speed("amarr_sell", {"frequency": "Weekly"}) == "weekly courier + listing"
-    assert selling.route_speed("amarr_buy", {"frequency": ""}) is None
+    assert b["channel"] == "jita_buy" and b["speed"] == "daily courier, up to 3 days"
 
 
 def test_sell_plan_ships_to_the_coalition_market_with_its_own_contract(pi):  # noqa: F811
@@ -143,7 +142,7 @@ def test_sell_plan_ships_to_the_coalition_market_with_its_own_contract(pi):  # n
     plan = selling.sell_plan(pi, s, books, "O4T-Z5", {BIOCELLS: 10_000}, market_access={"ualx3": "unknown"})
     b = plan["batches"][0]
     assert b["channel"] == "ualx3_buy" and b["label"] == "Courier → UALX-3, sell to buy orders" and not b.get("hold")
-    assert b["speed"] == "weekly courier" and b["market"]["region"] == "Tenerifis"
+    assert b["speed"] == "weekly courier, up to 7 days" and b["market"]["region"] == "Tenerifis"
     c = b["contract"]
     assert c["to"] == "UALX-3" and c["from"] == "O4T-Z5" and c["assign_to"] == "Humpback Whale Logistic"
     assert c["reward"] == round(s.ship_every_days * 10_000 * pi.volume(BIOCELLS) * 750)   # no collateral fee here

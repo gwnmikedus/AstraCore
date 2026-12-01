@@ -595,7 +595,7 @@ def _buy_side(ctx, res: dict) -> None:
             side = "buy" if "_order" in channel else "sell"
             goods = (ctx["books"].get(r["type_id"]) or {}).get(f"{market}_{side}")
             if goods:
-                broker = 1 + s.broker_fee_pct / 100 if "_order" in channel else 1
+                broker = 1 + selling.broker_pct(s, market) / 100 if "_order" in channel else 1
                 src["goods_isk_per_unit"] = min(src["isk_per_unit"], round(goods * broker, 2))
         r["where"] = "; ".join(src["label"] for src in r.get("sources") or [])
         r["per_restock"] = round(r["units_per_day"] * cycle)
@@ -855,6 +855,28 @@ def isotopes_off(res: dict, trip: dict) -> None:
     sp["fuel_apart_per_day"] = max(0, round(fuel_day - in_batches / days))
 
 
+def held_contracts_off(res: dict) -> None:
+    """A held batch ships with later ones (`selling.batches[].ships_every`, #546), so its per-contract courier is paid
+    once per shipment, not every batch: the headline's courier contracts (`totals.contract_out_isk_per_day`, one a
+    batch from the solve) come down to what it really pays per batch (`contract_per_batch`). Only on a leg where no
+    batch ships every time, and at most one held batch's saving per leg."""
+    sp, totals = res.get("selling") or {}, res.get("totals") or {}
+    batches = [b for b in sp.get("batches") or [] if (b.get("contract") or {}).get("type") == "Courier"]
+    shipping = {b["contract"].get("to") for b in batches if not b.get("hold")}
+    by_leg: Dict[str, float] = {}
+    for b in batches:
+        to = b["contract"].get("to")
+        if b.get("hold") and not b.get("unpaid") and "contract_per_batch" in b and to not in shipping:
+            by_leg[to] = max(by_leg.get(to, 0.0), float(b["contract"].get("reward") or 0) - b["contract_per_batch"])
+    days = max(1.0, float(sp.get("every_days") or 1.0))
+    saving = min(sum(by_leg.values()) / days, float(totals.get("contract_out_isk_per_day") or 0))
+    if saving <= 0:
+        return
+    totals["contract_out_isk_per_day"] = round(totals["contract_out_isk_per_day"] - saving)
+    totals["isk_per_day"] = round(totals["isk_per_day"] + saving)
+    totals["isk_per_week"] = round(totals["isk_per_day"] * 7)
+
+
 def unpaid_off(res: dict) -> None:
     """Products in a batch no courier pays to ship (`selling.batches[].unpaid`) earn nothing: their value comes off
     the plan's ISK/day (`totals.unpaid_isk_per_day`), so the headline only counts income a shipment pays out."""
@@ -959,10 +981,11 @@ def _courier_costs(ctx: dict, res: dict, origin: str, jumps: int) -> float:
         c = b.get("contract") or {}
         if b.get("hold") or c.get("type") != "Courier":
             continue
-        r = carrier.route(origin, c["to"])
+        m3, coll = float(b.get("m3") or 0), float(c.get("collateral") or 0)
+        r = carrier.route(origin, c["to"], None, m3, coll)     # the courier cheapest for this batch (#546)
         if not r:
             return math.inf
-        total += carrier.shipment_fee(r, float(b.get("m3") or 0), float(c.get("collateral") or 0))
+        total += carrier.shipment_fee(r, m3, coll)
     legs = defaultdict(lambda: [0.0, 0.0])
     for row in res.get("bought") or []:
         per_unit = float(row.get("m3_per_week") or 0) / 7 / max(1e-9, float(row.get("units_per_day") or 0))
@@ -973,7 +996,7 @@ def _courier_costs(ctx: dict, res: dict, origin: str, jumps: int) -> float:
                 legs[ch.split("_", 1)[0]][0] += units * per_unit
                 legs[ch.split("_", 1)[0]][1] += units * float(src.get("goods_isk_per_unit") or src.get("isk_per_unit") or 0)
     for hub, (m3, value) in legs.items():
-        r = carrier.route(carrier.JITA if hub == "jita" else carrier.AMARR, origin)
+        r = carrier.route(carrier.JITA if hub == "jita" else carrier.AMARR, origin, None, m3, value)
         if not r:
             return math.inf
         total += carrier.shipment_fee(r, m3, value)
@@ -1340,6 +1363,7 @@ def _plan_at(ctx) -> dict:
             f"({notices.plural(ctx['origin_jumps'], 'jump')}) and ship them with {carrier.pickup_name(ctx['origin'])} "
             f"from there.", steps=("area",), level="info"))
     unpaid_off(res)
+    held_contracts_off(res)   # #546: a held batch pays its contract once per shipment
     res["income_check"] = income_check(res)
     if (res.get("tier_need") or {}).get("dropouts"):   # #410: a higher tier whose buyers can't take a shipment
         dropouts.thin_bids(ctx["pi"], ctx["s"], ctx["books"], ctx.get("sell_channels"), res["tier_need"]["dropouts"])

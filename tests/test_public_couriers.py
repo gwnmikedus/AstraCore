@@ -84,9 +84,13 @@ def test_a_shipment_is_split_where_a_contract_limit_says_so():
     assert carrier.contracts_needed(red, 900_000, BN) == 2                # 845,000 m³ per contract
     black = carrier.black_frog_route(NULL, carrier.JITA, 600 * M)
     assert carrier.shipment_fee(black, 400_000, 2 * BN) == 2 * 600 * M    # two contracts of 1 bn each
-    # A route priced per m³ costs the same either way and keeps its one minimum fee.
+    # A route priced per m³ costs the same split or not, until a contract's share falls under the minimum fee:
+    # each contract pays at least that (#546).
     per_m3 = {"min_fee": 5 * M, "per_m3": 1250, "collateral_pct": 1, "max_m3": 60_000}
-    assert carrier.shipment_fee(per_m3, 130_000, BN) == carrier.courier_fee(per_m3, 130_000, BN)
+    assert carrier.shipment_fee(per_m3, 130_000, BN) == pytest.approx(carrier.courier_fee(per_m3, 130_000, BN))
+    cheap = {"min_fee": 5 * M, "per_m3": 50, "collateral_pct": 0, "max_m3": 60_000}
+    assert carrier.contracts_needed(cheap, 61_000, 0) == 2
+    assert carrier.shipment_fee(cheap, 61_000, 0) == 2 * 5 * M          # not one 5M minimum for both
 
 
 def test_valuing_products_spreads_a_flat_contract_price_over_a_full_contract():

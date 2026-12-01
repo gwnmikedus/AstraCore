@@ -48,6 +48,10 @@ NO_WHOLE_PLAN = ("The planner couldn't find a whole plan for these answers withi
 NO_CHARACTERS = ("No character is included in this plan. Include one under Characters in this plan, at the top of "
                  "the page.")
 NO_FIT = "No templates fit the planets in your area. Allow more systems or more jumps from the drop-off."
+# #546: a courier leg whose real fee comes out more than this share above what the solve charged is re-priced, and
+# the plan solved again (at most REPRICE_ROUNDS times) when it no longer pays at the real fees.
+REPRICE_TOLERANCE = 0.01
+REPRICE_ROUNDS = 2
 MINER_CCU = 4  # DalShooth nullsec miners fit a level-4 command center (lowsec miners need 5)
 BUFFER_HEADROOM = 0.99  # factories are planned to fill at most 99% of their space in one cycle
 # A bought input that only tops up your own production by less than this share of what the factories use of
@@ -352,15 +356,20 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
             hub_coll[k].append(buy[t][ch] * v)
     trip_cost, contract_n = [], {}
     for hub in sorted(set(hub_out) | set(hub_in)):
-        n_trips = pulp.LpVariable(f"trips_{hub}", lowBound=0, cat="Integer")
-        load = float(legs[hub]["load"])
-        prob += n_trips * load >= days * pulp.lpSum(hub_out[hub])
-        prob += n_trips * load >= days * pulp.lpSum(hub_in[hub])
-        if float(legs[hub].get("max_collateral") or 0) > 0:
-            prob += n_trips * float(legs[hub]["max_collateral"]) >= days * pulp.lpSum(hub_coll[hub])
-        trip_cost.append(legs[hub]["isk"] / days * n_trips)
+        # A contract leg offers several contracts (#546, carrier.contract_options: each courier's ship classes and
+        # collateral steps), a whole number of each; an own trip is one kind. "trips_<leg>" is the first kind.
+        kinds = legs[hub].get("options") or [legs[hub]]
+        n_kind = [pulp.LpVariable(f"trips_{hub}" + (f"_{i}" if i else ""), lowBound=0, cat="Integer")
+                  for i in range(len(kinds))]
+        room = pulp.lpSum(n * float(o["load"]) for n, o in zip(n_kind, kinds))
+        prob += room >= days * pulp.lpSum(hub_out[hub])
+        prob += room >= days * pulp.lpSum(hub_in[hub])
+        if all(float(o.get("max_collateral") or 0) > 0 for o in kinds):
+            prob += (pulp.lpSum(n * float(o["max_collateral"]) for n, o in zip(n_kind, kinds))
+                     >= days * pulp.lpSum(hub_coll[hub]))
+        trip_cost.append(pulp.lpSum(n * float(o["isk"]) for n, o in zip(n_kind, kinds)) / days)
         if hub in contract_legs:
-            contract_n[hub] = n_trips
+            contract_n[hub] = list(zip(n_kind, kinds))
     travel, loads = _travel(prob, w, dist, scope, y, by_planet, by_system, tight, n_chars, max_slots, per_planet)
     # Hauling beyond the load each character's round carries anyway (compare.HAULER_LOAD_M3, #497)
     haul_extra = pulp.LpVariable("haul_extra", lowBound=0)
@@ -473,23 +482,29 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
         q = pulp.value(market[t]) or 0.0
         if q > 1e-6:
             realized[t] = (sum(val * (p.value() or 0.0) for val, p in split) + rest_value * (rest.value() or 0.0)) / q
-    # The solve priced each contract at up to 1 bn collateral (carrier.contract_charge), an approximation for
-    # choosing; the headline charges what the batch it carries really pays, its collateral step included.
+    # The solve chose among the leg's contracts (carrier.contract_charge), an approximation for choosing; the headline
+    # charges what the batch it carries really pays with its cheapest courier, ship class and collateral step included.
     contracts = {"out": 0.0, "in": 0.0}
-    for k, var in contract_n.items():
-        n = round(var.value() or 0.0)
-        if n <= 0:
+    gap = {}   # leg -> what its batch really pays over what the solve charged (> 1: the solve was too cheap)
+    extra = 0.0   # ISK a day the real fees add to what the solve charged
+    for k, chosen in contract_n.items():
+        charged = sum(round(n.value() or 0.0) * float(o["isk"]) for n, o in chosen)
+        if charged <= 0:
             continue
-        fee = n * float(contract_legs[k]["isk"])
-        if contract_legs[k].get("route"):
+        fee = charged
+        if contract_legs[k].get("routes"):
             m3 = days * (pulp.value(pulp.lpSum(hub_out[k] + hub_in[k])) or 0.0)
             coll = days * (pulp.value(pulp.lpSum(hub_coll[k])) or 0.0)
-            fee = max(fee, carrier.shipment_fee(contract_legs[k]["route"], m3, coll))
+            fee = max(fee, carrier.leg_fee(contract_legs[k], m3, coll))
+        if fee > charged * (1 + REPRICE_TOLERANCE):
+            gap[k] = fee / charged
+            extra += (fee - charged) / days
         contracts[k.split("_", 1)[0]] += fee / days
     rounds_bound = _rounds_cost_more(pi, s, w, cands, planets, dist, instances, prices, poco,
                                      max_slots, total_slots)
     return (instances, planets, scope, dict(sources), None, realized, contracts,
-            {"rounds_bound": rounds_bound, "timed_out": timed_out,
+            {"rounds_bound": rounds_bound, "timed_out": timed_out, "contract_gap": gap,
+             "loses_at_real_fees": bool(gap) and (pulp.value(prob.objective) or 0.0) - extra <= 0,
              "kept": {t: (k.value() or 0.0, value) for t, (k, value) in kept_vars.items() if (k.value() or 0.0) > 1e-6}})
 
 
@@ -1338,9 +1353,32 @@ def _plan_once(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], ch
     slots_by_ccu: Dict[int, int] = defaultdict(int)
     for c in eligible:
         slots_by_ccu[int(c["ccu_level"])] += int(c["slots"])
-    instances, planets, scope, sources, err, realized, contracts, flags = _solve(
-        pi, s, systems, hub["system_id"], area, len(eligible), total_slots, max_slots, slots_by_ccu, prices, templates,
-        overrides, head_yield, eligible, buy or {}, buy_cap or {}, sell_channels, drop)
+    def solve_with(settings: Settings):
+        return _solve(pi, settings, systems, hub["system_id"], area, len(eligible), total_slots, max_slots,
+                      slots_by_ccu, prices, templates, overrides, head_yield, eligible, buy or {}, buy_cap or {},
+                      sell_channels, drop)
+
+    instances, planets, scope, sources, err, realized, contracts, flags = solve_with(s)
+    # #546: the solve prices a leg's contracts at their class's first collateral step (carrier.contract_options);
+    # the headline charges the batch's real fee, its collateral step and cheapest courier included. When the plan
+    # no longer pays for itself at those real fees, solve again with the legs that came out dearer priced that much
+    # higher, so the solve never keeps a plan its own headline shows losing. A re-solve that finds no whole plan
+    # keeps the one before.
+    for _ in range(REPRICE_ROUNDS):
+        if err or not (flags or {}).get("loses_at_real_fees"):
+            break
+        repriced = copy.copy(s)
+        repriced.contract_legs = {k: ({**leg, "options": [{**o, "isk": o["isk"] * flags["contract_gap"][k]}
+                                                          for o in leg["options"]]}
+                                      if k in flags["contract_gap"] and leg.get("options") else leg)
+                                  for k, leg in (getattr(s, "contract_legs", None) or {}).items()}
+        again = solve_with(repriced)
+        if again[4]:
+            break
+        timed_out = flags.get("timed_out")   # a search that didn't finish stays so: lower tiers get their try
+        s = repriced
+        instances, planets, scope, sources, err, realized, contracts, flags = again
+        flags["timed_out"] = bool(flags.get("timed_out") or timed_out)
     if err:
         return {"error": err, "warnings": warnings, **({"error_steps": ["area"]} if err == NO_FIT else {})}
     # #474: a product a per-contract courier leg could carry is worth what the solve's split of it earns (the leg, or

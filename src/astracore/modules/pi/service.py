@@ -670,16 +670,22 @@ def demand_replan(pi, solve_with, res: dict, base: Dict[int, float]) -> dict:
     most REPLAN_PASSES more solves, so a product a re-plan adds is checked too). Keeps the plan that earns most counted that way, and counts it that way:
     its headline (`totals`, `sold`) and batches never count a product above what sells in the cycle, also when the
     passes run out. Says which products were priced lower or left out in `demand` and a "replan" note.
-    `solve_with(values)` = a full solve with its sell side; `res` = the solve at `base`."""
-    tried, used, marks = [(res, base)], base, {}
+    `solve_with(values, caps)` = a full solve with its sell side, `caps` = demand.volume_caps; `res` = the solve at `base`."""
+    tried, used, marks, caps = [(res, base)], base, {}, {}
     for _ in range(REPLAN_PASSES):
         over = _overcounted(tried[-1][0], used)
         isk = float(tried[-1][0]["totals"]["isk_per_day"])
         if not over or isk - _honest_isk(tried[-1][0], used) < REPLAN_MATERIAL * max(1.0, abs(isk)):
             break
-        marks = {**marks, **{t: min(v, marks.get(t, v)) for t, v in over.items()}}
+        # #515: more than buyers take a day is a cap on the product (`demand.volume_caps`), not a lower value for
+        # every unit: the next solve keeps what sells within it at its price
+        checked = tried[-1][0]["demand"]
+        new_caps = demand.volume_caps(checked)
+        caps = {**caps, **{t: c for t, c in new_caps.items() if t not in caps or c[0] < caps[t][0]}}
+        lower = demand.realistic_values(checked, used, capped=True)
+        marks = {**marks, **{t: min(v, marks.get(t, v)) for t, v in lower.items()}}
         used = {**base, **marks}
-        again = solve_with(used)
+        again = solve_with(used, caps)
         if "error" in again:
             break
         tried.append((again, used))
@@ -1111,8 +1117,12 @@ def _plan_at(ctx) -> dict:
     s = ctx["solve_s"]
     base = ctx["values"]
 
-    def solve_with(values):
-        r = optimizer.plan(ctx["pi"], s, ctx["area"], ctx["systems"], ctx["chars"], values,
+    def solve_with(values, caps=None):
+        solve_s = s
+        if caps:   # #515: what buyers take a day of each product (demand.volume_caps)
+            solve_s = copy.copy(s)
+            solve_s.sell_caps = caps
+        r = optimizer.plan(ctx["pi"], solve_s, ctx["area"], ctx["systems"], ctx["chars"], values,
                            ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"),
                            capped_channels(ctx.get("sell_channels"), values, base))
         if "error" not in r:

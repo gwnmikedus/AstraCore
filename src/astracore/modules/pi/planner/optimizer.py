@@ -318,6 +318,14 @@ def _solve(pi: PIData, s: Settings, systems: Dict[int, dict], hub_id: int, area:
     worth, hub_out, hub_in, hub_coll = [], defaultdict(list), defaultdict(list), defaultdict(list)
     splits = {}   # product -> ([(value, part)], rest value, rest), for products a contract leg could carry
     worth += [value * k for k, value in kept_vars.values()]
+    # #515: buyers take only so much of a product a day (demand.volume_caps, set by the demand re-plan): the units
+    # above that cap earn its next-best buyer's value, not the quoted one. One penalty per product, whatever channel.
+    for t, (cap, alt) in (getattr(s, "sell_caps", None) or {}).items():
+        lost = prices.get(t, 0.0) - alt
+        if t in market and lost > 0:
+            excess = pulp.LpVariable(f"x{t}", lowBound=0)
+            prob += excess >= market[t] - cap
+            worth.append(-lost * excess)
     for t, v in market.items():
         ch = (sell_channels or {}).get(t) or {}
         on_leg: Dict[str, float] = {}

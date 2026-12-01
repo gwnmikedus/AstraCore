@@ -40,7 +40,7 @@
         <option value="">Auto: nearest courier pickup within 3 jumps of the best spot, otherwise the best PI system</option>
         {% for n in systems %}<option>{{ n }}</option>{% endfor %}
       </select>
-      <div class="hint">Couriers pick up at {{ courier_hubs|join(', ') }}.</div>
+      <div class="hint">{% if selling_coverage.trade_hub %}Your drop-off is a trade hub: products sell there without a courier.{% else %}Courier pickups AstraCore knows: {{ courier_hubs|join(', ') }}.{% endif %}</div>
     </div>
     <div class="ctl">
       <label>Max systems <output id="o-max_systems"></output></label>

@@ -285,9 +285,17 @@ def _courier(channel: str) -> bool:
     return courier_channel(channel)
 
 
-def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
+def _in_transit(channel: str, dropoff: Optional[str] = None) -> bool:
+    """Whether goods sold through `channel` spend days on their way to the buyer (a courier or your own trip to
+    Jita / Amarr), so prices can move meanwhile. Not when the drop-off is that hub: they sell where they are."""
+    from .selling import at_hub   # late import, as in _courier
+    return not at_hub(channel, dropoff) and (channel.startswith(("jita", "amarr")) or _courier(channel))
+
+
+def income_shares(batches: List[dict], dropoff: Optional[str] = None) -> Dict[str, Optional[float]]:
     """Share of the shipped income from sell orders and from couriers, and the held share of all
-    product value. `None` where the batches carry no values (old saved plans)."""
+    product value. `None` where the batches carry no values (old saved plans). `dropoff` = the plan's drop-off:
+    a hub channel there is no courier."""
     shipped = [b for b in batches if not b.get("hold")]
     held = [b for b in batches if b.get("hold") and not b.get("unpaid")]
     if not all(isinstance(b.get("net"), (int, float)) for b in shipped):
@@ -301,7 +309,7 @@ def income_shares(batches: List[dict]) -> Dict[str, Optional[float]]:
 
     held_value = sum(float(b.get("jita_value") or 0) for b in held)
     return {"sell": part(lambda c: c.endswith("_sell")),
-            "courier": part(lambda c: c.startswith(("jita", "amarr")) or _courier(c)),
+            "courier": part(lambda c: _in_transit(c, dropoff)),
             "held": held_value / (total + held_value) if held_value else None}
 
 
@@ -348,11 +356,11 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
     y = res.get("yield")
     yield_measured = bool(y.get("calibrated")) if isinstance(y, dict) and "calibrated" in y else None
     sell_orders = any(c.endswith("_sell") for c in channels)
-    courier = any(c.startswith(("jita", "amarr")) or _courier(c) for c in channels)
+    courier = any(_in_transit(c, selling.get("dropoff")) for c in channels)
     held = sum(1 for b in batches if b.get("hold") and not b.get("unpaid"))
     unpaid = sum(1 for b in batches if b.get("unpaid"))
     unsellable = len(selling.get("unsellable") or [])
-    shares = income_shares(batches)
+    shares = income_shares(batches, selling.get("dropoff"))
     used = characters_used(res)
     systems = sorted({c.get("system") for c in res.get("colonies") or [] if c.get("system")})
     stage = stage_jumps(res)

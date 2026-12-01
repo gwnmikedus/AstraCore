@@ -289,3 +289,30 @@ def test_a_new_build_never_serves_a_plan_the_previous_build_worked_out(monkeypat
     before = service.profile_stamp(1)
     monkeypatch.setattr(releases, "build", lambda: {"patch": 2, "commit": "bbbbbbb"})
     assert service.profile_stamp(1) != before and service.profile_stamp(1)[0] == 1
+
+
+def test_a_narrower_answer_shows_a_wider_answers_plan_that_fits_it():
+    """#553: Up to P4 made 315M with only P2 factories; Up to P2 showed 240M and Up to P3 304M. A plan built only up
+    to P2 is an Up to P2 plan: Up to P2 and Up to P3 show it as their own (no "same as": the wider cards then say
+    "Same plan as Up to P2"). A plan that buys nothing fits "own production only"; one within a budget fits it."""
+    def tier_card(oid, isk, used):
+        c = card(oid, isk)
+        c['totals'].update(max_tier_used=used, buy_isk_per_day=0, capital_isk=0)
+        c['tier_need'] = {'allowed': oid, 'used': used}
+        return c
+    fixed = {c['id']: c for c in service.same_plan_cards(
+        TIERS, [tier_card(1, 240e6, 1), tier_card(2, 240.4e6, 2), tier_card(3, 304e6, 3), tier_card(4, 315e6, 2)])}
+    assert set(fixed) == {2, 3}
+    assert all(fixed[i]['totals']['isk_per_day'] == 315e6 and 'same_as' not in fixed[i] for i in (2, 3))
+    assert fixed[2]['_found_by'] == 4 and fixed[2]['tier_need']['allowed'] == 2
+    # a P4 plan that does build P4 fits no narrower answer
+    assert service.same_plan_cards(TIERS, [tier_card(2, 240e6, 2), tier_card(4, 315e6, 4)]) == []
+    # Buying: an unlimited plan that buys nothing is an own-production plan; one tying up 0.8B fits a 1B budget
+    def buy_card(oid, isk, bought, capital):
+        c = card(oid, isk)
+        c['totals'].update(buy_isk_per_day=bought, capital_isk=capital)
+        return c
+    fixed = {c['id']: c for c in service.same_plan_cards(
+        BUYS, [buy_card('own', 10e6, 0, 0), buy_card('b1', 12e6, 1e6, 0.5e9), buy_card('b5', 12e6, 1e6, 0.5e9),
+               buy_card('free', 20e6, 5e6, 0.8e9)])}
+    assert fixed['b1']['_found_by'] == 'free' and fixed['b5']['_found_by'] == 'free' and 'own' not in fixed

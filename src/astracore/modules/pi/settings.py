@@ -221,7 +221,7 @@ GOAL_EFFORT = {"passive": 0, "balanced": 50, "max": 100}
 HOUR_DEFAULTS = {"passive": 90e6, "balanced": 45e6, "max": 0.0}
 
 
-AUTO_TEAMWORK_TIER = 3   # from this tier up a factory chain rarely fits one character's slots
+AUTO_TEAMWORK_TIER = 2   # from this tier up there are factories, which other characters' miners can feed
 
 
 def keep_amounts(s) -> List[Tuple[str, float]]:
@@ -242,9 +242,10 @@ def keep_amounts(s) -> List[Tuple[str, float]]:
 
 
 def auto_teamwork(s: "Settings", characters: int) -> bool:
-    """Whether the planner lets characters supply each other although the setting is off: a P3/P4 chain
-    rarely fits one character's slots, so for "Up to P3/P4" it follows the tier until the pilot has
-    chosen Teamwork themselves. Never for one character."""
+    """Whether the planner lets characters supply each other although the setting is off: as soon as factories are
+    allowed (Up to P2 and up), until the pilot has chosen Teamwork themselves. Never for one character. It used to
+    start at P3, so Up to P2 planned without it and could show far less than an Up to P4 plan that builds only P2
+    (#553): two answers that differ in a setting nobody chose."""
     return (not s.cross_character and not s.cross_character_set and int(s.max_tier) >= AUTO_TEAMWORK_TIER
             and characters > 1)
 

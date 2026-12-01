@@ -30,8 +30,9 @@ const SELL = {
   self: {use_self_haul: true, use_buyback: false, use_local: false, use_jita: true, use_amarr: true, use_sell_orders: false},
   orders: {use_self_haul: false, use_buyback: false, use_local: false, use_jita: true, use_amarr: true, use_sell_orders: true},
 };
-// settings.auto_teamwork: for "Up to P3/P4" characters supply each other until the pilot chooses Teamwork.
-const autoTeamwork = st => !st.cross_character && !st.cross_character_set && +st.max_tier >= 3 && PLANNABLE > 1;
+// settings.auto_teamwork: once factories are allowed (Up to P2 and up) characters supply each other until the pilot
+// chooses Teamwork (#553: from P3 only, Up to P2 planned without it and showed less than a P2-only Up to P4 plan).
+const autoTeamwork = st => !st.cross_character && !st.cross_character_set && +st.max_tier >= 2 && PLANNABLE > 1;
 const STEPS = [
   // #497: PI takes two kinds of time. Restarts and logins fit in any login, from anywhere, and are never weighed;
   // trips (stops, customs-office pickups, hauling, restocks) are, at what the goal asks per hour of them.
@@ -128,7 +129,7 @@ const EXTRAS = Object.fromEntries([
   {id: 'chain', title: 'Teamwork', q: 'May your characters supply each other?',
    intro: 'A factory needs inputs from several miners. Without this, each factory is fed only by miners of the same character. With it, one character’s P1 can go to another character’s factory: you move it with 0 ISK contracts between your own characters.',
    options: [
-     {id: false, icon: 'user', label: 'No, each character on its own', patch: {cross_character: false, cross_character_set: true}, blurb: 'No contracts between your characters. A P3/P4 chain must then fit one character, or run on bought inputs.'},
+     {id: false, icon: 'user', label: 'No, each character on its own', patch: {cross_character: false, cross_character_set: true}, blurb: 'No contracts between your characters. Each factory must then be fed by its own character, or run on bought inputs.'},
      {id: true, icon: 'handshake', label: 'Yes, they can trade', patch: {cross_character: true, cross_character_set: true}, blurb: 'More factories fit, but there are contracts to create on every haul.'}],
    match: st => !!st.cross_character || autoTeamwork(st)},
   {id: 'batch', title: 'Batches', q: 'How often do you want to sell a batch?',
@@ -419,7 +420,7 @@ function fineTuneHTML(step) {
       return `<fieldset class="fine-tune-part" data-extra="${esc(x.id)}">
         <legend>${esc(x.q)}</legend>
         <p>${extraIntro(x)}</p>
-        ${x.id === 'chain' && autoTeamwork(st) ? '<p>This is on right now because you chose Up to P3 or P4: those chains rarely fit one character’s slots. Pick an answer to decide yourself.</p>' : ''}
+        ${x.id === 'chain' && autoTeamwork(st) ? '<p>This is on right now because your plan may build factories: one character’s miners rarely make every input they need. Pick an answer to decide yourself.</p>' : ''}
         <div class="fine-tune-options" role="radiogroup" aria-label="${esc(x.q)}">${options.map(o =>
           `<button type="button" class="outline${o.id === now ? ' on' : ''}" role="radio" aria-checked="${o.id === now}"
             data-extra-option="${esc(JSON.stringify(o.id))}">${esc(o.label)}</button>`).join('')}</div>
@@ -1633,7 +1634,7 @@ function emptyPlanNoteHTML(o) {
 // Products step: a card planned with Teamwork turned on for its tier says so, when its plan uses it.
 function teamworkNoteHTML(r) {
   if (!r.teamwork_auto || !r.totals.transfers) return '';
-  return `<div class="same-plan">Your characters supply each other here (${r.totals.transfers} transfer${r.totals.transfers === 1 ? '' : 's'}): turned on for P3/P4. Change it at Buying, under Fine-tune.</div>`;
+  return `<div class="same-plan">Your characters supply each other here (${r.totals.transfers} transfer${r.totals.transfers === 1 ? '' : 's'}): turned on because your plan has factories. Change it at Buying, under Fine-tune.</div>`;
 }
 // A contained plan can be the best current result while the wider requested answer stays allowed.
 function sameAsHTML(step, r) {

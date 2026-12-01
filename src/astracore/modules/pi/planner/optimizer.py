@@ -1230,9 +1230,7 @@ def plan(pi: PIData, s: Settings, area: dict, systems: Dict[int, dict], characte
 
 def _gave_up(res: dict) -> bool:
     """Whether the search stopped before it finished: no whole plan within its node limit, or out of time."""
-    error = res.get("error") or ""
-    return error == NO_WHOLE_PLAN or error.startswith("Solver: ") or \
-        any(w.get("code") == "solver_time" for w in res.get("warnings") or [])
+    return res.get("error") == NO_WHOLE_PLAN or any(w.get("code") == "solver_time" for w in res.get("warnings") or [])
 
 
 def _lower_tier_fallback(args: tuple, best: dict, utility) -> dict:
@@ -1251,9 +1249,10 @@ def _lower_tier_fallback(args: tuple, best: dict, utility) -> dict:
         other.pop("_cut", None)
         gave_up = _gave_up(other)
         if "error" not in other and ("error" in best or utility(other, s) > utility(best, s) + 1.0):
-            if other.get("tier_need"):
-                other["tier_need"]["allowed"] = int(s.max_tier)
-            other["warnings"] = [w for w in other.get("warnings") or [] if w.get("code") != "solver_time"]
+            if other.get("tier_need"):   # the pilot's answer, and why the plan stops below it (AC.tierHelp)
+                other["tier_need"].update(allowed=int(s.max_tier), fallback=tier)
+            # solver_time: this search finished; keep_tier: it names the lower tier as the one the pilot allowed
+            other["warnings"] = [w for w in other.get("warnings") or [] if w.get("code") not in ("solver_time", "keep_tier")]
             other["warnings"].append(notices.lower_tier(int(s.max_tier), tier))
             best = other
         if not gave_up:

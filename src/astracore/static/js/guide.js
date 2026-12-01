@@ -232,11 +232,7 @@ const goalLabel = () => (optOf(STEPS[0], goalId()) || {}).label || 'Balanced';
 const net = (step, o, r) => value(step, r) - tripMinutes(o, r) / 7 / 60 * iskPerHour();   // ISK/day minus trip cost
 const byEffort = (step, res) => step.options.filter(o => res[o.id] && !res[o.id].error)
   .sort((a, b) => tripMinutes(a, res[a.id]) - tripMinutes(b, res[b.id]));
-const labelOf = step => {
-  const o = answerOf(step, picks[step.id] ?? step.match(st));
-  if (o && step.id === 'sell' && SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier) return atHubOption(o).label;   // home in a hub
-  return o ? o.label : (step.custom ? step.custom(st).label : 'custom');
-};
+const labelOf = step => { const o = answerOf(step, picks[step.id] ?? step.match(st)); return o ? o.label : (step.custom ? step.custom(st).label : 'custom'); };
 
 // Buying: ISK tied up isn't a daily cost, so the suggestion is the smallest stake that earns at least
 // BUY_ENOUGH of the best answer, not simply the biggest budget.
@@ -2060,4 +2056,13 @@ function setSaved(r) {
   $('tpl-link').href = EXPORT + '/templates.zip' + EXPORT_Q;
 }
 
+// Home in a trade hub (#512): the tracker names the Selling answer as its step shows it from the first paint, not
+// "Courier to Jita / Amarr". stepOptions() keeps working from the original answers (allOptions).
+{
+  const sell = STEPS.find(s => s.id === 'sell');
+  if (SELL_COVERAGE.trade_hub && !SELL_COVERAGE.courier) {
+    sell.allOptions = [...sell.options];
+    sell.options = sell.options.map(atHubOption);
+  }
+}
 go(cur, false);

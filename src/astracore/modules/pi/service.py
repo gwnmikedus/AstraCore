@@ -557,8 +557,9 @@ def _sell_side(ctx, res: dict) -> None:
                                             list(units), ctx["local"], ctx["origin"], history, units,
                                             selling.contract_paid_legs(res["selling"]))
     available = {k for row in res["channels"] for k in row["channels"]}
-    res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
-    res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
+    res["channel_labels"] = {k: selling.label(k, ctx["dropoff"]) for k in selling.PLANNER_CHANNELS if k in available}
+    res["channel_labels"].update({k: selling.label(k, ctx["dropoff"])
+                                  for k in sorted(available - set(selling.PLANNER_CHANNELS))})
     res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"], res)
     res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
@@ -581,7 +582,9 @@ def _buy_side(ctx, res: dict) -> None:
         for src in r.get("sources") or []:
             src["label"] = selling.BUY_LABELS.get(src["channel"], src["channel"])
             channel = src["channel"]
-            if (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
+            if selling.at_hub(channel, ctx.get("dropoff")):   # bought where you are: no courier (#512)
+                src["label"] = src["label"].split(",")[0]
+            elif (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
                     and not channel.endswith("_self")):
                 # the courier delivers to the pickup: you collect it there on your staging trip
                 src["label"] = src["label"].replace(

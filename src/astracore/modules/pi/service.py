@@ -13,7 +13,7 @@ from collections import defaultdict
 from typing import Dict, List, Optional
 
 from astracore import db
-from astracore.core import fmt
+from astracore.core import fmt, releases
 from astracore.core.solvegate import GATE, Skipped, Superseded, cache_key
 from astracore.esi import errors as esi_errors
 from astracore.esi.client import ESIClient
@@ -557,8 +557,9 @@ def _sell_side(ctx, res: dict) -> None:
                                             list(units), ctx["local"], ctx["origin"], history, units,
                                             selling.contract_paid_legs(res["selling"]))
     available = {k for row in res["channels"] for k in row["channels"]}
-    res["channel_labels"] = {k: selling.label(k) for k in selling.PLANNER_CHANNELS if k in available}
-    res["channel_labels"].update({k: selling.label(k) for k in sorted(available - set(selling.PLANNER_CHANNELS))})
+    res["channel_labels"] = {k: selling.label(k, ctx["dropoff"]) for k in selling.PLANNER_CHANNELS if k in available}
+    res["channel_labels"].update({k: selling.label(k, ctx["dropoff"])
+                                  for k in sorted(available - set(selling.PLANNER_CHANNELS))})
     res["selling_coverage"] = selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"], res)
     res["home_sale_unverified"] = selling.home_sale_unverified(res)
     res["self_haul"] = any(b["channel"].endswith("_self") for b in res["selling"]["batches"])
@@ -581,7 +582,9 @@ def _buy_side(ctx, res: dict) -> None:
         for src in r.get("sources") or []:
             src["label"] = selling.BUY_LABELS.get(src["channel"], src["channel"])
             channel = src["channel"]
-            if (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
+            if selling.at_hub(channel, ctx.get("dropoff")):   # bought where you are: no courier (#512)
+                src["label"] = src["label"].split(",")[0]
+            elif (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
                     and not channel.endswith("_self")):
                 # the courier delivers to the pickup: you collect it there on your staging trip
                 src["label"] = src["label"].replace(
@@ -1014,6 +1017,9 @@ def _plan_from_best_origin(ctx) -> dict:
     return again if after_trips(again) > after_trips(res) else res
 
 
+BIG_BATCH_DAYS = 28   # the guided Batches step's biggest answer (every 4 weeks)
+
+
 def _never_negative(ctx, res: dict) -> dict:
     """A plan whose headline loses ISK is never the result (#474): it says plainly that nothing pays with the
     couriers available from the drop-off, and what would help. So does an empty plan when the only couriers are
@@ -1041,9 +1047,13 @@ def _never_negative(ctx, res: dict) -> dict:
     help_ = [{"text": "a home or drop-off nearer a courier pickup", "step": "home"},
              {"text": "your own courier rates", "link": "own_couriers"},
              {"text": "hauling it yourself", "step": "sell"}]
+    if cheapest and carrier.per_contract(cheapest) and int(ctx["s"].ship_every_days) < BIG_BATCH_DAYS:
+        # a flat price per contract is spread over a bigger batch: one character's weekly batch often can't pay it
+        help_.insert(0, {"text": "a bigger batch less often", "step": "batch"})
+    listed = [h["text"] for h in help_]
     # Only this message and what would help: the solve's notes (unused slots, a re-plan around thin markets) give
     # the wrong reason here and point at sections a result without a plan doesn't show.
-    return {"error": f"{lead} What would help: {help_[0]['text']}, {help_[1]['text']}, or {help_[2]['text']}.",
+    return {"error": f"{lead} What would help: {', '.join(listed[:-1])}, or {listed[-1]}.",
             "error_lead": lead, "error_help": help_, "error_steps": ["sell", "home", "area"], "warnings": [],
             "selling_coverage": res.get("selling_coverage")}
 
@@ -1116,15 +1126,21 @@ def _plan_at(ctx) -> dict:
     up to REPLAN_PASSES more solves, each mix checked again) and keeps whichever plan earns more that way."""
     s = ctx["solve_s"]
     base = ctx["values"]
+    fallback = {"tier": None}   # #524: the tier the first solve fell back to; the re-plan's solves start there
 
     def solve_with(values, caps=None):
         solve_s = s
-        if caps:   # #515: what buyers take a day of each product (demand.volume_caps)
+        if fallback["tier"] or caps:
             solve_s = copy.copy(s)
-            solve_s.sell_caps = caps
+            if fallback["tier"]:
+                solve_s.max_tier = fallback["tier"]
+            if caps:   # #515: what buyers take a day of each product (demand.volume_caps)
+                solve_s.sell_caps = caps
         r = optimizer.plan(ctx["pi"], solve_s, ctx["area"], ctx["systems"], ctx["chars"], values,
                            ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"),
                            capped_channels(ctx.get("sell_channels"), values, base))
+        if fallback["tier"] and "error" not in r:
+            optimizer.mark_lower_tier(r, int(s.max_tier), (r.get("tier_need") or {}).get("fallback") or fallback["tier"])
         if "error" not in r:
             _sell_side(ctx, r)
             _buy_side(ctx, r)
@@ -1133,6 +1149,7 @@ def _plan_at(ctx) -> dict:
     res = solve_with(base)
     if "error" in res:
         return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])}
+    fallback["tier"] = (res.get("tier_need") or {}).get("fallback")
     res = demand_replan(ctx["pi"], solve_with, res, base)   # the GATE slot is held for every pass
     if ctx.get("teamwork_auto"):
         res["teamwork_auto"] = True
@@ -1242,12 +1259,14 @@ REFRESH_POLL = 0.5                                  # seconds between checks for
 
 def profile_stamp(profile_id: int) -> tuple:
     """Changes whenever the pilot's or admin's planning data changes (characters, overrides, admin values, SDE,
-    coalition-market access). Starts with the profile id (SolveGate.clear relies on that)."""
+    coalition-market access), or the planner itself does: the running build's commit, so a deploy never serves a plan
+    or answer card the previous build worked out. Starts with the profile id (SolveGate.clear relies on that)."""
     rows = db.list_characters(profile_id)
     chars = tuple((c["character_id"], c.get("synced_at"), c["enabled"], c["status"]) for c in rows)
     return (profile_id, chars, store.plan_generation(profile_id), tuple(sorted(store.planet_overrides(profile_id).items())),
             tuple(sorted(store.admin_defaults().items())), sde_loader.stamp(),
-            tuple(sorted(destinations.access(rows).items())))   # coalition-market docking access (#272)
+            tuple(sorted(destinations.access(rows).items())),   # coalition-market docking access (#272)
+            releases.build().get("commit") or "")
 
 
 def market_stamp() -> tuple:
@@ -1489,8 +1508,10 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
     the wider one can come out lower. Such a card shows the best contained answer's plan instead, with
     `same_as` = that answer's id. The requested answer stays unchanged; the server retains the
     qualified full result separately. Returns only the cards that changed. `cards` = whatif cards with their option's id.
-    A plan with `doubts` (compare.doubts: buyers flagged short, thin or slow, or mostly resale of bought inputs) is
-    never shown on another answer's card: its headline is weaker evidence than the wider answer's own plan."""
+    A plan whose buyers are flagged (compare.doubts "demand": short, thin or slow) is never shown on another answer's
+    card: its headline is weaker evidence than the wider answer's own plan. A resale-heavy plan is (#522): buying most
+    inputs is a normal way to run factories and its "inputs dominate" warning goes with it, while a wider card that
+    shows less ISK than an answer it contains reads as if the wider choice were worse."""
     by_id = {c.get("id"): c for c in cards if "error" not in c and (c.get("totals") or {}).get("isk_per_day") is not None}
     patches = [(o.get("id"), o.get("patch") or {}) for o in options if o.get("id") in by_id]
     out = []
@@ -1498,7 +1519,7 @@ def same_plan_cards(options: List[dict], cards: List[dict]) -> List[dict]:
         isk = by_id[oid]["totals"]["isk_per_day"]
         best = None
         for cid, cpatch in patches:
-            if answer_contains(patch, cpatch) and not by_id[cid].get("doubts") and \
+            if answer_contains(patch, cpatch) and "demand" not in (by_id[cid].get("doubts") or []) and \
                     (best is None or by_id[cid]["totals"]["isk_per_day"] > by_id[best]["totals"]["isk_per_day"]):
                 best = cid
         if best is not None and by_id[best]["totals"]["isk_per_day"] > isk:

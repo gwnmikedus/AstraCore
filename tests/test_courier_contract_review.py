@@ -116,8 +116,12 @@ def test_the_losing_plan_message_names_the_kept_plans_origin():
     assert f"a contract from {HOME}" in res["error"] and f"a contract from {HOME}" in res["error_lead"]
     # only this message and what would help: no unused-slots or re-plan notes, no pointer to a missing section
     assert res["warnings"] == []
-    assert [h.get("step") or h.get("link") for h in res["error_help"]] == ["home", "own_couriers", "sell"]
+    assert [h.get("step") or h.get("link") for h in res["error_help"]] == ["batch", "home", "own_couriers", "sell"]
     assert "(Couriers)" not in res["error"] and "(Selling)" not in res["error"]
+    # a flat price per contract is spread over a bigger batch: suggested until batches are as big as Batches goes
+    assert "a bigger batch less often, a home or drop-off" in res["error"]
+    monthly = service._never_negative({**ctx, "s": Settings(hub_system=HOME, ship_every_days=28)}, losing)
+    assert [h.get("step") or h.get("link") for h in monthly["error_help"]] == ["home", "own_couriers", "sell"]
 
 
 # --- the contract the plan pays is charged once (review of 54a380f) -----------------------------------------

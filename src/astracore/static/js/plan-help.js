@@ -36,6 +36,9 @@
     const short = same && sameLabel ? `Same plan as ${sameLabel}`
       : need.used === 1 ? 'Uses no factories' : `Builds up to P${need.used} only`;
     const parts = [];
+    // #524: the search for the tiers the pilot allows gave up, so the plan comes from need.fallback
+    if (need.fallback) parts.push(`The planner couldn’t finish its search for chains up to P${need.allowed} in your area, ` +
+      `so this is the best plan it found up to P${need.fallback}. A smaller area, fewer products or a lower tier lets it search further.`);
     if (m) parts.push(`The best P${next} step, ${m.product}, ${m.pct > 0 ? `earns ${m.pct}%` : `earns nothing (${m.pct}%)`} over its inputs after customs, ` +
       (m.buying ? 'each input at the cheaper of buying it or selling your own.' : 'valuing your own inputs at what they would sell for.'));
     if (!need.buying) parts.push(n && miners
@@ -44,7 +47,7 @@
     parts.push(...dropoutLines(need));
     if (need.buying === false) parts.push('Buying inputs is off, so every input must come from your own colonies.');
     if (need.teamwork === false) parts.push('Your characters don’t supply each other, so a chain must fit one character’s slots.');
-    parts.push('The planner adds a factory only when the ISK justifies its colonies, purchases and logistics.');
+    if (!need.fallback) parts.push('The planner adds a factory only when the ISK justifies its colonies, purchases and logistics.');
     return {short, question: `Why no P${next} factories?`, text: parts.join(' ')};
   }
 

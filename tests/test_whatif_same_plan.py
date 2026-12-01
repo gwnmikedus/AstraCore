@@ -92,19 +92,26 @@ def test_a_higher_goal_never_shows_less_isk():
     assert service.same_plan_cards(GOALS, [card('passive', 10e6), card('balanced', 12e6), card('max', 15e6)]) == []
 
 
-def test_a_wider_card_never_borrows_a_doubtful_plan():
-    """A narrower plan whose buyers are flagged (slow, thin, short) or that mostly resells bought inputs is never
-    shown on a wider answer's card: the wider answer keeps its own plan, or borrows the best clean one."""
-    slow = {**card('compact', 80e6), 'doubts': ['demand']}
-    resale = {**card('compact', 80e6), 'doubts': ['resale']}
-    for doubtful in (slow, resale):
-        assert service.same_plan_cards(AREAS, [doubtful, card('near', 30e6), card('wide', 40e6)]) == []
-        fixed = service.same_plan_cards(AREAS, [doubtful, card('near', 50e6), card('wide', 40e6)])
+def test_a_wider_card_never_borrows_a_plan_with_flagged_buyers():
+    """A narrower plan whose buyers are flagged (slow, thin, short) is never shown on a wider answer's card: the
+    wider answer keeps its own plan, or borrows the best clean one."""
+    for slow in ({**card('compact', 80e6), 'doubts': ['demand']}, {**card('compact', 80e6), 'doubts': ['demand', 'resale']}):
+        assert service.same_plan_cards(AREAS, [slow, card('near', 30e6), card('wide', 40e6)]) == []
+        fixed = service.same_plan_cards(AREAS, [slow, card('near', 50e6), card('wide', 40e6)])
         assert [(c['id'], c['same_as']) for c in fixed] == [('wide', 'near')]
     # a doubtful wider plan may still borrow a clean narrower one
     fixed = service.same_plan_cards(AREAS, [card('compact', 60e6), card('near', 50e6),
                                             {**card('wide', 40e6), 'doubts': ['demand']}])
     assert [(c['id'], c['same_as']) for c in fixed] == [('near', 'compact'), ('wide', 'compact')]
+
+
+def test_a_wider_card_shows_a_resale_heavy_plan_it_contains():
+    """#522: Up to P2 made 531M on mostly bought inputs, Up to P3/P4 solved to 228M of their own. A plan that resells
+    bought inputs is a normal factory setup (its warning goes with it): the wider cards show it, not less ISK."""
+    resale = {**card('compact', 80e6), 'doubts': ['resale']}
+    fixed = service.same_plan_cards(AREAS, [resale, card('near', 30e6), card('wide', 40e6)])
+    assert [(c['id'], c['same_as']) for c in fixed] == [('near', 'compact'), ('wide', 'compact')]
+    assert all(c['doubts'] == ['resale'] for c in fixed)
 
 
 def test_doubts_name_flagged_buyers_and_resale():
@@ -115,6 +122,14 @@ def test_doubts_name_flagged_buyers_and_resale():
     for status in ('slow', 'thin', 'short'):
         flagged = {**clean, 'demand': {'rows': [{'status': 'ok'}, {'status': status, 'hold': True}]}}
         assert compare.doubts(flagged) == ['demand']
+    # #522: a batch today's book can't take at once, but that buyers take a day's output at a time within the share
+    # they take a day, is counted that way in the headline: no doubt about the ISK
+    day_by_day = {'status': 'short', 'side': 'buy', 'volume_share': 0.2, 'immediate': {'daily': {'short': 0}}}
+    assert compare.doubts({**clean, 'demand': {'rows': [day_by_day]}}) == []
+    from astracore.modules.pi.planner.demand import BUY_VOLUME_CAPTURE
+    for row in ({**day_by_day, 'volume_share': BUY_VOLUME_CAPTURE + 0.05}, {**day_by_day, 'immediate': {'daily': {'short': 5}}},
+                {**day_by_day, 'immediate': {}}, {**day_by_day, 'side': 'sell'}):
+        assert compare.doubts({**clean, 'demand': {'rows': [row]}}) == ['demand']
     resale = {**clean, 'totals': {'buy_isk_per_day': 80e6}}
     assert compare.doubts(resale) == ['resale']
     assert compare.doubts({'totals': {'buy_isk_per_day': 1e6}, 'sold': []}) == ['resale']
@@ -230,3 +245,18 @@ def test_income_check_adds_up_the_two_daily_figures():
 def test_income_check_needs_a_selling_plan():
     assert service.income_check({'totals': {'isk_per_day': 1}}) is None
     assert service.income_check({'totals': {'isk_per_day': 1}, 'selling': {'batches': []}}) is None
+
+
+def test_a_new_build_never_serves_a_plan_the_previous_build_worked_out(monkeypatch):
+    """Plans and answer cards are cached by the pilot's data stamp: it includes the running commit, so a deploy plans
+    afresh instead of serving the previous planner's results until the next market refresh."""
+    from astracore.core import releases
+    monkeypatch.setattr(service.db, "list_characters", lambda pid: [])
+    monkeypatch.setattr(service.store, "plan_generation", lambda pid: 0)
+    monkeypatch.setattr(service.store, "planet_overrides", lambda pid: {})
+    monkeypatch.setattr(service.store, "admin_defaults", lambda: {})
+    monkeypatch.setattr(service.sde_loader, "stamp", lambda: "sde")
+    monkeypatch.setattr(releases, "build", lambda: {"patch": 1, "commit": "aaaaaaa"})
+    before = service.profile_stamp(1)
+    monkeypatch.setattr(releases, "build", lambda: {"patch": 2, "commit": "bbbbbbb"})
+    assert service.profile_stamp(1) != before and service.profile_stamp(1)[0] == 1

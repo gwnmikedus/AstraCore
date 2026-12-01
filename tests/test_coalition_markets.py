@@ -124,6 +124,19 @@ def test_coalition_markets_only_go_with_a_courier_and_the_setting(pi, off):  # n
     assert "ualx3_buy" not in ch
 
 
+def test_a_weekly_hub_route_is_not_labelled_three_days(pi):  # noqa: F811
+    """#543: Humpback runs O4T-Z5 → Amarr weekly, so an Amarr batch doesn't arrive in "~3 days"; Jita is daily."""
+    s = Settings(use_buyback=False, use_local=False, use_jita=False, use_coalition=False)
+    plan = selling.sell_plan(pi, s, {BIOCELLS: {"amarr_buy": 10000.0}}, "O4T-Z5", {BIOCELLS: 10_000})
+    (b,) = plan["batches"]
+    assert b["channel"] == "amarr_buy" and b["speed"] == "weekly courier"
+    s = Settings(use_buyback=False, use_local=False, use_amarr=False, use_coalition=False)
+    (b,) = selling.sell_plan(pi, s, {BIOCELLS: {"jita_buy": 10000.0}}, "O4T-Z5", {BIOCELLS: 10_000})["batches"]
+    assert b["channel"] == "jita_buy" and b["speed"] == "~3 days"
+    assert selling.route_speed("amarr_sell", {"frequency": "Weekly"}) == "weekly courier + listing"
+    assert selling.route_speed("amarr_buy", {"frequency": ""}) is None
+
+
 def test_sell_plan_ships_to_the_coalition_market_with_its_own_contract(pi):  # noqa: F811
     s = Settings(**COURIER_ONLY)
     books = {BIOCELLS: {"jita_buy": 10000.0, "amarr_buy": 9500.0, "ualx3_buy": 12000.0}}

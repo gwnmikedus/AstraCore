@@ -112,6 +112,19 @@ def test_buy_orders_only_for_pilots_who_trade_with_orders():
     assert abs(ch['jita_order'] - (90_000.0 * 1.03 + PI.volume(SMARTFAB) * 1000 + 92_700.0 * 0.01)) < 0.01
 
 
+def test_a_lowball_bid_is_no_buy_order_price():
+    """Nullsec audit: the plan bought 2,797 Hermetic Membranes a day by buy order at 11.29 ISK, a junk 11 ISK bid on a
+    109,200 ISK item, and the wizard suggested that plan. A bid far below the cheapest sell order is no price a buy
+    order fills at: only instant buys are offered then (and none without a sell order to compare)."""
+    s = Settings(use_sell_orders=True, broker_fee_pct=3.0, use_local=False, use_amarr=False)
+    junk = {SMARTFAB: {'jita_buy': 11.12, 'jita_sell': 109_200.0}}
+    ch = selling.buy_channels(PI, s, junk, SMARTFAB, 'Jita')
+    assert 'jita_order' not in ch and ch['jita'] == 109_200.0
+    assert 'jita_order' not in selling.buy_channels(PI, s, {SMARTFAB: {'jita_buy': 90_000.0}}, SMARTFAB, 'Jita')
+    real = selling.buy_channels(PI, s, {SMARTFAB: {'jita_buy': 100_000.0, 'jita_sell': 109_200.0}}, SMARTFAB, 'Jita')
+    assert real['jita_order'] == 100_000.0 * 1.03
+
+
 def test_self_haul_prices_the_goods_only():
     s = Settings(use_self_haul=True, use_local=False)
     ch = selling.buy_channels(PI, s, books(), SMARTFAB, 'Fictional system 1', [], local=False)

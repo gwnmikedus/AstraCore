@@ -74,6 +74,15 @@ def speed(channel: str, dropoff: Optional[str] = None) -> str:
     return SPEED.get(channel) or ("weekly or daily courier" if destinations.channel_market(channel) else "")
 
 
+def route_speed(channel: str, r: Optional[dict]) -> Optional[str]:
+    """A Jita / Amarr courier batch's speed from its route's frequency, when the tariff gives one: a weekly
+    route (Humpback O4T-Z5 → Amarr) isn't "~3 days" (#543). None keeps `speed`."""
+    freq = str((r or {}).get("frequency") or "").strip().lower()
+    if not freq.startswith("weekly"):
+        return None
+    return "weekly courier" + (" + listing" if channel.endswith("_sell") else "")
+
+
 def coalition_on(s: Settings) -> bool:
     """Coalition markets are courier destinations: used when the pilot couriers at all (Jita or Amarr on,
     no own trips) and hasn't switched them off."""
@@ -459,6 +468,9 @@ def charged_values(channels: Dict[str, float], per_m3: Dict[str, float], volume:
     return {c: v - haul_charge(per_m3, c, volume) for c, v in channels.items()}
 
 
+# A best bid below this share of the cheapest sell order is a lowball, not a price a buy order fills at (buy_channels).
+BID_MIN_SHARE = 0.5
+
 BUY_LABELS = {
     "jita": "Buy in Jita, courier to your drop-off",
     "amarr": "Buy in Amarr, courier to your drop-off",
@@ -488,10 +500,13 @@ def buy_channels(pi: PIData, s: Settings, books: Dict[int, dict], type_id: int, 
 
     def prices(market: str) -> Dict[str, float]:
         p = {}
-        if b.get(f"{market}_sell"):
-            p[""] = b[f"{market}_sell"]
-        if s.use_sell_orders and b.get(f"{market}_buy"):
-            p["_order"] = b[f"{market}_buy"] * (1 + broker)
+        ask, bid = b.get(f"{market}_sell"), b.get(f"{market}_buy")
+        if ask:
+            p[""] = ask
+        # A buy order only fills at a real bid: one far below the cheapest sell order is a lowball (an 11 ISK bid on
+        # a 109,000 ISK item), not a price you can buy at, so with no sell order to compare it says nothing either.
+        if s.use_sell_orders and bid and ask and bid >= BID_MIN_SHARE * ask:
+            p["_order"] = bid * (1 + broker)
         return p
 
     for hub_key, src in (("jita", carrier.JITA), ("amarr", carrier.AMARR)):
@@ -663,7 +678,7 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
     origin = origin or dropoff
     days = max(1.0, float(s.ship_every_days)) if per_day else 1.0
     fuel = haul.fuel_per_trip(s, dropoff)   # a jump freighter's isotopes per round trip: cash (#448)
-    load = haul.capacity_m3(s)
+    load = haul.capacity_m3(s, dropoff)
     per_item = {}
     fallback = []
     for t, q in units_per_day.items():
@@ -772,6 +787,8 @@ def sell_plan(pi: PIData, s: Settings, books: Dict[int, dict], dropoff: str,
                     batch["note"] = (f"Docking access at the {coalition.system} market isn't confirmed for any of "
                                      f"your characters yet. You sell from the structure the courier delivers to, so "
                                      f"check you can dock there before you ship.")
+            elif route_speed(c, r):
+                batch["speed"] = route_speed(c, r)
             fee = carrier.shipment_fee(r, m3, jita_value)
             variable = carrier.courier_variable(r, m3, jita_value)
             net -= max(0.0, fee - variable)

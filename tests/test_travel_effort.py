@@ -229,8 +229,11 @@ def test_unused_slots_notice_names_the_rhythm_or_the_area():
     plain = notices.unused_slots(2, 0, 6, 1)
     assert plain["steps"] == ["area", "share", "goal"] and "rounds" not in plain["text"]
     # every planet in reach is taken: the room is the reason, not the trips
-    full = notices.unused_slots(2, 0, 6, 1, planets=10, colonies=10, characters=3, rounds_every=3.0)
-    assert full["steps"] == ["area", "share"] and "room for only 10 colonies" in full["text"]
+    full = notices.unused_slots(2, 0, 6, 1, planets=10, colonies=30, characters=3, rounds_every=3.0)
+    assert full["steps"] == ["area"] and "room for only 30 colonies" in full["text"]
+    # every planet holds the miners the pilot allows (#520: their setting, factories may still share)
+    mined = notices.unused_slots(2, 0, 6, 1, planets=10, colonies=10, characters=3, rounds_every=3.0, miners=10)
+    assert mined["steps"] == ["area", "share"] and "room for only 10 miners" in mined["text"]
 
 
 def test_a_relaxed_answer_is_never_used_as_a_plan(pi, monkeypatch):

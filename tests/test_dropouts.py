@@ -165,3 +165,13 @@ def test_a_tiny_budget_is_the_reason_even_when_restock_time_makes_that_speed_los
     assert row['code'] == 'budget' and 'At that speed one colony would lose about' in row['text']
     assert 'It can run at 2%' in row['text']
     assert dropouts._pct(0.003) == 'under 1%' and dropouts._pct(0) == '0%'
+
+
+def test_thin_bids_name_a_coalition_market_without_crashing():
+    """A coalition market (UALX-3, on by default) is no key of demand.MARKET_LABELS: the reason names it through
+    demand.market_label instead of failing the whole plan with a KeyError (nullsec audit, 2026-12-01)."""
+    rows = {'4': [judge(per_colony=1e9)]}
+    books = {STERILE: {'ualx3_buy': 1.3e6, 'ualx3_buy_depth': [[1.3e6, 50]]}}
+    dropouts.thin_bids(PI, settings(), books, {STERILE: {'ualx3_buy': 1.25e6}}, rows)
+    row = rows['4'][0]
+    assert row['code'] == 'thin_book' and 'take only 50 of the 192 Sterile Conduits' in row['text']

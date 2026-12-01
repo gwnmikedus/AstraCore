@@ -158,7 +158,7 @@ function boughtHTML(res) {
   const days = b.restock_days ? ` · ${num(b.restock_days, 1)} days per restock` : '';
   return `<h5>Inputs you buy <span class="muted">· ${isk(t.buy_isk_per_day)}/day${days}</span>${AC.helpFor(HELP.buy, {glossary: GLOSSARY})}</h5>
     <p class="muted text-small">Your factories run partly on inputs from the market${inputsArrive(res)}.
-      About <b>${isk(t.capital_isk)}</b> stays tied up until the products are sold${b.budget_isk ? ` (your budget: ${isk(b.budget_isk)})` : ''};
+      About <b>${isk(t.capital_isk)}</b> stays tied up until the products are sold${b.budget_isk ? ` (your budget: ${isk(b.budget_isk)})` : b.enabled ? ' (your budget: no limit)' : ''};
       the plan buys at most ${Math.round((b.share || 0.1) * 100)}% of what a market trades a day. Operate lists what to buy for each restock.</p>
     <div class="scroll"><table><thead><tr><th>Input</th><th>Per day</th><th>Per restock</th><th>Where</th><th>ISK / unit</th><th>ISK / day</th></tr></thead><tbody>` +
     rows.map(r => `<tr><td>${AC.eveImg(r.item, 16)}${esc(r.item)} <span class="muted">P${r.tier}</span></td><td>${num(r.units_per_day)}</td>
@@ -360,7 +360,7 @@ function planHTML(res, opts = {}) {
   // The Assumptions strip already says the home-sale and own-trip caveats: the notes box doesn't repeat them.
   h += AC.planWarningsHTML((res.warnings || []).filter(w => !(w && ['home_sale_unverified', 'self_haul'].includes(w.code))), opts);
   h += `<div class="toolbar">
-    <a href="${EXPORT}/templates.zip${EXPORT_Q}" data-export="templates.zip" role="button">${AC.icon('download')} Templates for this plan (${res.templates_needed.length})</a>
+    <a href="${EXPORT}/templates.zip${EXPORT_Q}" data-export="templates.zip" role="button">${AC.icon('download')} Templates for this plan (${res.templates_needed.length})</a>${(res.templates_missing || []).length ? `<span class="warn">${res.templates_missing.length} not downloaded: the zip’s README links them on DalShooth’s GitHub</span>` : ''}
     <a href="${EXPORT}/plan.md${EXPORT_Q}" data-export="plan.md" role="button" class="outline">Export .md</a>
     <a href="${EXPORT}/plan.csv${EXPORT_Q}" data-export="plan.csv" role="button" class="outline">Export .csv</a>
     <button type="button" class="outline" data-print-checklist title="One table per character with tick boxes: planet, template and upkeep. Print it or save it as PDF.">${AC.icon('printer')} Print build checklist</button>

@@ -46,7 +46,8 @@ def test_courier_snapshot_breakdown_is_an_allowance_not_a_new_contract(pi):
     quote = service.restock_purchases(_context(pi), _active([_source('jita', unit=600, goods=500)], use_self_haul=False))
     assert quote['isk'] == 1000000 and quote['hauling'] == 200000 and quote['landed'] == 1200000
     assert quote['contracts'] == [] and not quote['combined_quotes']
-    assert 'not a current contract quote' in quote['rows'][0]['haul_note']
+    assert quote['rows'][0]['haul_note'] == 'Courier delivery assumed.'          # the caveat is a note (#543)
+    assert 'not a current contract quote' in quote['rows'][0]['note']
 
 
 def test_legacy_courier_combined_cost_is_never_invented_as_goods_or_extra_freight(pi):
@@ -54,7 +55,7 @@ def test_legacy_courier_combined_cost_is_never_invented_as_goods_or_extra_freigh
     row = quote['rows'][0]
     assert quote['landed'] == 1200000 and quote['combined_quotes']
     assert row['goods_isk'] is None and row['haul_isk'] == 0
-    assert 'combined' in row['haul_note']
+    assert 'combined' in row['note']
 
 
 def test_mixed_sources_stay_split_and_whole_quantities_sum_to_one_round(pi):
@@ -150,7 +151,8 @@ def test_real_shopping_exports_keep_split_source_quantities_and_unknown_componen
     if mode == 'legacy':
         assert len(rows) == 1 and rows[0]['isk'] == rows[0]['haul_isk'] == ''
         assert rows[0]['landed_isk'] == '1152000'
-        assert 'combined' in rows[0]['hauling'] and 'Included in combined quote' in md
+        assert 'combined' in rows[0]['notes'] and 'Included in combined quote' in md
+        assert rows[0]['hauling'] == 'Courier delivery assumed.'             # a short column; notes apart (#543)
     else:
         assert len(rows) == 2 and rows[0]['where'] != rows[1]['where']
 

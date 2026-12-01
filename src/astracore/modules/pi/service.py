@@ -582,7 +582,9 @@ def _buy_side(ctx, res: dict) -> None:
         for src in r.get("sources") or []:
             src["label"] = selling.BUY_LABELS.get(src["channel"], src["channel"])
             channel = src["channel"]
-            if (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
+            if selling.at_hub(channel, ctx.get("dropoff")):   # bought where you are: no courier (#512)
+                src["label"] = src["label"].split(",")[0]
+            elif (ctx.get("origin") and ctx["origin"] != ctx.get("dropoff") and channel.startswith(("jita", "amarr"))
                     and not channel.endswith("_self")):
                 # the courier delivers to the pickup: you collect it there on your staging trip
                 src["label"] = src["label"].replace(

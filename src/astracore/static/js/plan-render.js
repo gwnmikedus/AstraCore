@@ -128,12 +128,15 @@ function colonyNotesHTML(c) {
 // How the bought inputs reach the drop-off, from their sources (#476): all by courier names where it delivers, all
 // hauled yourself or all bought at home say so, and a mix says nothing here (each row's Where says it).
 function inputsArrive(res) {
+  const dropoff = (res.selling && res.selling.dropoff) || res.hub || '';
+  const hubOf = ch => ({jita: 'Jita', amarr: 'Amarr'})[ch.split('_')[0]];
   const ways = new Set((res.bought || []).flatMap(r => (r.sources || []).filter(s => !(s.units_per_day <= 0)).map(s => {
     const ch = s.channel || '';
-    return ch.startsWith('local') ? 'home' : ch.endsWith('_self') ? 'self' : 'courier';
+    return ch.startsWith('local') ? 'home' : ch.endsWith('_self') ? 'self' : hubOf(ch) === dropoff ? 'here' : 'courier';
   })));
   if (ways.size !== 1) return '';
   const way = [...ways][0];
+  if (way === 'here') return `, bought in ${esc(dropoff)} where you are`;   // home in a trade hub (#512)
   if (way === 'courier') return `, priced with the courier to ${esc((res.selling && res.selling.origin) || res.hub)}`;
   return way === 'self' ? ', bought at the trade hub and hauled in yourself' : ', bought on the home market';
 }

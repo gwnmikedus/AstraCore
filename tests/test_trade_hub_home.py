@@ -42,3 +42,13 @@ def test_the_same_batch_from_elsewhere_still_counts_its_transit():
     facts = compare.plan_facts({'totals': {'colonies': 1, 'miners': 0}, 'colonies': [], 'characters': [],
                                 'selling': plan})
     assert 'courier' in [f['key'] for f in facts['uncertainty']['factors']]
+
+
+def test_inputs_bought_in_the_hub_you_live_in_name_no_courier():
+    from astracore.modules.pi import service
+    res = {'bought': [{'type_id': 1, 'units_per_day': 10, 'sources': [
+        {'channel': 'jita', 'isk_per_unit': 5.0}, {'channel': 'jita_order', 'isk_per_unit': 4.0},
+        {'channel': 'amarr', 'isk_per_unit': 6.0}]}]}
+    service._buy_side({'s': Settings(), 'dropoff': 'Jita', 'origin': 'Jita', 'books': {}}, res)
+    labels = [src['label'] for src in res['bought'][0]['sources']]
+    assert labels == ['Buy in Jita', 'Buy order in Jita', selling.BUY_LABELS['amarr']]

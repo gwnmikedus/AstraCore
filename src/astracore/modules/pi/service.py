@@ -1110,11 +1110,18 @@ def _plan_at(ctx) -> dict:
     up to REPLAN_PASSES more solves, each mix checked again) and keeps whichever plan earns more that way."""
     s = ctx["solve_s"]
     base = ctx["values"]
+    fallback = {"tier": None}   # #524: the tier the first solve fell back to; the re-plan's solves start there
 
     def solve_with(values):
-        r = optimizer.plan(ctx["pi"], s, ctx["area"], ctx["systems"], ctx["chars"], values,
+        solve_s = s
+        if fallback["tier"]:
+            solve_s = copy.copy(s)
+            solve_s.max_tier = fallback["tier"]
+        r = optimizer.plan(ctx["pi"], solve_s, ctx["area"], ctx["systems"], ctx["chars"], values,
                            ctx["tpl"], ctx["overrides"], ctx["head_yield"], ctx.get("buy"), ctx.get("buy_cap"),
                            capped_channels(ctx.get("sell_channels"), values, base))
+        if fallback["tier"] and "error" not in r:
+            optimizer.mark_lower_tier(r, int(s.max_tier), (r.get("tier_need") or {}).get("fallback") or fallback["tier"])
         if "error" not in r:
             _sell_side(ctx, r)
             _buy_side(ctx, r)
@@ -1123,6 +1130,7 @@ def _plan_at(ctx) -> dict:
     res = solve_with(base)
     if "error" in res:
         return {**res, "selling_coverage": selling.coverage(ctx["dropoff"], ctx["area"], ctx["s"])}
+    fallback["tier"] = (res.get("tier_need") or {}).get("fallback")
     res = demand_replan(ctx["pi"], solve_with, res, base)   # the GATE slot is held for every pass
     if ctx.get("teamwork_auto"):
         res["teamwork_auto"] = True

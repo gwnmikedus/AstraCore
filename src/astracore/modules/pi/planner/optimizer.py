@@ -1249,15 +1249,22 @@ def _lower_tier_fallback(args: tuple, best: dict, utility) -> dict:
         other.pop("_cut", None)
         gave_up = _gave_up(other)
         if "error" not in other and ("error" in best or utility(other, s) > utility(best, s) + 1.0):
-            if other.get("tier_need"):   # the pilot's answer, and why the plan stops below it (AC.tierHelp)
-                other["tier_need"].update(allowed=int(s.max_tier), fallback=tier)
-            # solver_time: this search finished; keep_tier: it names the lower tier as the one the pilot allowed
-            other["warnings"] = [w for w in other.get("warnings") or [] if w.get("code") not in ("solver_time", "keep_tier")]
-            other["warnings"].append(notices.lower_tier(int(s.max_tier), tier))
-            best = other
+            best = mark_lower_tier(other, int(s.max_tier), tier)
         if not gave_up:
             break   # this tier's search finished: the tiers below it are plans it already weighed
     return best
+
+
+def mark_lower_tier(res: dict, allowed: int, tier: int) -> dict:
+    """A plan made up to `tier` for answers that allow up to `allowed` (`_lower_tier_fallback`), in place: the pilot's
+    answer and why the plan stops below it (`tier_need`, AC.tierHelp), and its note. Drops the notes a lower-tier
+    solve makes that don't hold for the answer: solver_time (that search finished) and keep_tier (it names the lower
+    tier as the one allowed)."""
+    if res.get("tier_need"):
+        res["tier_need"].update(allowed=allowed, fallback=tier)
+    res["warnings"] = [w for w in res.get("warnings") or [] if w.get("code") not in ("solver_time", "keep_tier", "lower_tier")]
+    res["warnings"].append(notices.lower_tier(allowed, tier))
+    return res
 
 
 def _without_cut_chains(args: tuple, best: dict, cut, utility) -> dict:

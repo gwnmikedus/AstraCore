@@ -46,7 +46,9 @@ test('the wizard plans Products and Buying with the best route and shows it in t
   assert.match(js, /!!compareBase\(step\)\.use_sell_orders !== !!base\.use_sell_orders\) \{ showQuestion\(step\); return; \}/);
   assert.match(js, /const assumed = cardSelling\(\)\.text \+ buying;/);
   // Products before Buying: not an unlimited budget nobody chose (#530); the line says what the cards assume.
-  assert.match(js, /const base = \{\.\.\.st, \.\.\.\(step && step\.id === 'tier' \? buyBeforeAnswer\(\) : \{\}\)\};/);
+  assert.match(js, /const base = \{\.\.\.st, \.\.\.\(step && step\.id !== 'buy' \? buyBeforeAnswer\(\) : \{\}\)\};/);
+  // every step before Buying says so too (#540)
+  assert.match(js, /Until you answer Buying, they may buy inputs with up to/);
   assert.match(js, /const BUY_ASSUMED = \{buy_inputs: true, input_budget_isk: 5e9\};/);
   assert.match(js, /Until you choose at Buying, these cards may buy inputs with up to/);
 });

@@ -640,14 +640,14 @@ function needsOwnTrip() {
 // The answers comparisons start from. Before Selling is answered: the pilot's own trip when nothing else reaches
 // a market, and for Products and Buying the best-paying route the drop-off has (#391, see cardSelling).
 function compareBase(step) {
-  const base = {...st, ...(step && step.id === 'tier' ? buyBeforeAnswer() : {})};
+  const base = {...st, ...(step && step.id !== 'buy' ? buyBeforeAnswer() : {})};
   if (!answered.has('sell')) {
     if (needsOwnTrip()) return {...base, ...SELL.self};
     if (step && MARKET_STEPS.has(step.id) && cardSelling().route === 'best') return {...base, ...SELL.orders};
   }
   return base;
 }
-// Products comes before Buying: until Buying is answered, its cards don't plan with a budget nobody chose. Buying with
+// Buying comes last: until it is answered, no step's cards plan with a budget nobody chose (#530, #540). Buying with
 // no limit (the saved default) valued a P4 card on tens of billions of ISK tied up; they assume the middle Buying
 // answer instead, and say so (marketAccessHTML). A budget the pilot set, or buying off, stays as it is.
 const BUY_ASSUMED = {buy_inputs: true, input_budget_isk: 5e9};
@@ -1132,7 +1132,7 @@ function showQuestion(step) {
   $('q').innerHTML = `
     <h2 id="question-title" tabindex="-1">${step.q}</h2>
     <p class="intro">${STEP_CONTEXT[step.id]}</p>
-    ${routineOnly(step) ? '' : '<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.</p>'}
+    ${routineOnly(step) ? '' : `<p class="muted comparison-context">Estimates use your answers so far. Later choices can change them.${step.id !== 'tier' && step.id !== 'buy' && buyBeforeAnswer() === BUY_ASSUMED ? ` Until you answer Buying, they may buy inputs with up to ${isk(BUY_ASSUMED.input_budget_isk)} ISK tied up.` : ''}</p>`}
     ${ownTripNoteHTML(step)}
     ${marketAccessHTML(step)}
     ${cur <= 1 ? blockedNote() : ''}

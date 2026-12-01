@@ -229,7 +229,8 @@ def _pct(share: float) -> str:
 def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool, held: int,
                 unsellable: int, sell_share: Optional[float] = None, courier_share: Optional[float] = None,
                 held_share: Optional[float] = None, yield_required: bool = True,
-                home_sale_unverified: bool = False, unpaid: int = 0) -> Dict[str, Any]:
+                home_sale_unverified: bool = False, unpaid: int = 0,
+                transit_days: Optional[int] = None) -> Dict[str, Any]:
     """How far the income can drift from the estimate, with the reasons. Not a probability.
 
     Shares are fractions of the income (held: of all product value). `None` means unknown, for example
@@ -251,8 +252,10 @@ def uncertainty(yield_measured: Optional[bool], sell_orders: bool, courier: bool
         add("sell_orders", f"Sell orders: {_pct(sell)} of income; price and time to sell can change"
             if sell_share is not None else "Sell orders: price and time to sell can change", sell_share)
     if courier:
-        add("courier", f"Courier: {_pct(trip)} of income; prices can move during about 3 days in transit"
-            if courier_share is not None else "Courier: prices can move during about 3 days in transit",
+        # #546: the couriers' own days to complete (Red Frog 7, a weekly route 7), 3 when the batches don't say
+        transit = f"up to {transit_days} days in transit" if transit_days else "about 3 days in transit"
+        add("courier", f"Courier: {_pct(trip)} of income; prices can move during {transit}"
+            if courier_share is not None else f"Courier: prices can move during {transit}",
             courier_share)
     if held:
         part = f" (about {_pct(kept)} of product value)" if held_share is not None else ""
@@ -407,8 +410,18 @@ def plan_facts(res: dict, settings: Any = None) -> Dict[str, Any]:
                                    sell_share=shares["sell"], courier_share=shares["courier"],
                                    held_share=shares["held"], yield_required=uses_extraction(res),
                                    home_sale_unverified=any(b.get("channel") == "local_buy" for b in batches),
-                                   unpaid=unpaid),
+                                   unpaid=unpaid, transit_days=transit_days(batches)),
     }
+
+
+def transit_days(batches: List[dict]) -> Optional[int]:
+    """The longest days to complete among the courier batches' contracts (#546), None when none says."""
+    days = []
+    for b in batches or []:
+        text = str((b.get("contract") or {}).get("completion") or "").split(" ")[0]
+        if (b.get("contract") or {}).get("type") == "Courier" and text.isdigit():
+            days.append(int(text))
+    return max(days) if days else None
 
 
 # A plan whose sales are mostly bought inputs passed through is resale, not the pilot's own PI

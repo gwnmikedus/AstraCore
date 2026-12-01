@@ -248,3 +248,12 @@ def test_sell_plan_says_how_often_a_held_batch_ships_and_its_contract_per_batch(
     b = next(b for b in plan["batches"] if b["channel"] == "jita_buy")
     assert b["hold"] and b["ships_every"] >= 2                            # 35M for a 50M batch: hold it
     assert b["contract_per_batch"] == round(35 * M / b["ships_every"])
+
+
+def test_the_uncertainty_names_the_couriers_own_days_in_transit():
+    from astracore.modules.pi.planner import compare
+    red = {"contract": {"type": "Courier", "completion": "7 days"}}
+    pushx = {"contract": {"type": "Courier", "completion": "3 days"}}
+    assert compare.transit_days([pushx, red, {"channel": "buyback"}]) == 7 and compare.transit_days([]) is None
+    u = compare.uncertainty(True, False, True, 0, 0, courier_share=1.0, transit_days=7)
+    assert "prices can move during up to 7 days in transit" in " ".join(u["reasons"])
